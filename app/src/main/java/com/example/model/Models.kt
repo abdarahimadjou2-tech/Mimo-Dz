@@ -105,6 +105,8 @@ data class Post(
     val cohortKey: String = "3AS_SCI",
     val wilayaCode: Long = 16L,
     val subjectTag: String = "",
+    val title: String = "",
+    val postType: String = "ملخص",
     val content: String = "",
     val imageBase64: String = "",
     val likesCount: Long = 0L,

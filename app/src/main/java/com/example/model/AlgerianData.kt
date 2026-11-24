@@ -128,6 +128,13 @@ object AlgerianData {
         "معلوماتية"
     )
 
+    val postTypes: List<String> = listOf(
+        "ملخص",
+        "درس",
+        "تمرين",
+        "سؤال"
+    )
+
     val reportReasons: List<String> = listOf(
         "شتم أو إساءة لفظية",
         "محتوى عنفي أو تحريضي",

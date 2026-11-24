@@ -737,8 +737,8 @@ private fun MainNavHost(
             currentUser = currentUser,
             isPublishing = isPublishing,
             onDismiss = { showCreatePostSheet = false },
-            onPublish = { subjectTag, content, img ->
-                feedVm.createPost(currentUser, subjectTag, content, img) {
+            onPublish = { subjectTag, title, postType, content, img ->
+                feedVm.createPost(currentUser, subjectTag, title, postType, content, img) {
                     showCreatePostSheet = false
                 }
             }
@@ -791,8 +791,8 @@ private fun MainNavHost(
         EditPostDialog(
             post = postToEdit,
             onDismiss = { editingPost = null },
-            onSave = { subjectTag, content ->
-                feedVm.updatePost(postToEdit.id, subjectTag, content) {
+            onSave = { subjectTag, title, postType, content ->
+                feedVm.updatePost(postToEdit.id, subjectTag, title, postType, content) {
                     editingPost = null
                 }
             }
@@ -805,50 +805,91 @@ private fun MainNavHost(
 private fun EditPostDialog(
     post: Post,
     onDismiss: () -> Unit,
-    onSave: (subjectTag: String, content: String) -> Unit
+    onSave: (subjectTag: String, title: String, postType: String, content: String) -> Unit
 ) {
+    var selectedType by remember(post.id) {
+        mutableStateOf(post.postType.ifBlank { AlgerianData.postTypes.first() })
+    }
     var selectedSubject by remember(post.id) { mutableStateOf(post.subjectTag.ifBlank { "عام" }) }
+    var title by remember(post.id) { mutableStateOf(post.title) }
     var content by remember(post.id) { mutableStateOf(post.content) }
-    var expanded by remember { mutableStateOf(false) }
+    var typeExpanded by remember { mutableStateOf(false) }
+    var subjectExpanded by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("تعديل المنشور") },
+        title = { Text("تعديل الدرس أو الملخص") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = !expanded }
+                    expanded = typeExpanded,
+                    onExpandedChange = { typeExpanded = !typeExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedType,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("نوع المحتوى") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeExpanded) },
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = typeExpanded,
+                        onDismissRequest = { typeExpanded = false }
+                    ) {
+                        AlgerianData.postTypes.forEach { type ->
+                            DropdownMenuItem(
+                                text = { Text(type) },
+                                onClick = {
+                                    selectedType = type
+                                    typeExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                ExposedDropdownMenuBox(
+                    expanded = subjectExpanded,
+                    onExpandedChange = { subjectExpanded = !subjectExpanded }
                 ) {
                     OutlinedTextField(
                         value = selectedSubject,
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("المادة") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = subjectExpanded) },
                         modifier = Modifier
                             .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                             .fillMaxWidth()
                     )
                     ExposedDropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false }
+                        expanded = subjectExpanded,
+                        onDismissRequest = { subjectExpanded = false }
                     ) {
                         (listOf("عام") + AlgerianData.subjects).distinct().forEach { subject ->
                             DropdownMenuItem(
                                 text = { Text(subject) },
                                 onClick = {
                                     selectedSubject = subject
-                                    expanded = false
+                                    subjectExpanded = false
                                 }
                             )
                         }
                     }
                 }
                 OutlinedTextField(
+                    value = title,
+                    onValueChange = { if (it.length <= 140) title = it },
+                    label = { Text("عنوان الدرس أو الملخص") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
                     value = content,
                     onValueChange = { if (it.length <= 4000) content = it },
-                    label = { Text("محتوى المنشور") },
+                    label = { Text("نص المحتوى") },
                     minLines = 4,
                     maxLines = 8,
                     modifier = Modifier.fillMaxWidth()
@@ -857,7 +898,7 @@ private fun EditPostDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (content.isNotBlank()) onSave(selectedSubject, content) },
+                onClick = { if (content.isNotBlank()) onSave(selectedSubject, title, selectedType, content) },
                 enabled = content.isNotBlank()
             ) {
                 Text("حفظ التعديل")

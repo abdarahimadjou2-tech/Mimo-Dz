@@ -12,8 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,12 +21,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AlgerianData
 import com.example.model.UserProfile
 import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.EmeraldGreenContainer
+import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
@@ -70,19 +78,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreatePostSheet(
     currentUser: UserProfile,
     isPublishing: Boolean,
     onDismiss: () -> Unit,
-    onPublish: (subjectTag: String, content: String, imageBase64: String) -> Unit
+    onPublish: (subjectTag: String, title: String, postType: String, content: String, imageBase64: String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
+    var selectedType by remember {
+        mutableStateOf(if (currentUser.isTeacherRole) "درس" else "ملخص")
+    }
     var selectedSubject by remember {
         mutableStateOf(
             currentUser.subject.ifBlank { AlgerianData.subjects.first() }
@@ -122,27 +134,72 @@ fun CreatePostSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "إنشاء منشور جديد",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = SlateText
-                )
+                Column {
+                    Text(
+                        text = "مشاركة درس أو ملخص",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = SlateText
+                    )
+                    Text(
+                        text = "أضف عنواناً واضحاً ومحتوى منظماً ليستفيد زملاؤك",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSlate
+                    )
+                }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = "إغلاق")
                 }
             }
 
             Text(
-                text = "اختر المادة:",
+                text = "نوع المحتوى:",
                 style = MaterialTheme.typography.labelLarge,
                 color = SlateText
             )
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
             ) {
-                AlgerianData.subjects.take(8).forEach { subject ->
+                items(AlgerianData.postTypes) { type ->
+                    val typeIcon = when (type) {
+                        "درس" -> Icons.Filled.MenuBook
+                        "ملخص" -> Icons.Filled.Description
+                        "تمرين" -> Icons.Filled.EditNote
+                        else -> Icons.Filled.HelpOutline
+                    }
+                    FilterChip(
+                        selected = selectedType == type,
+                        onClick = { selectedType = type },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = typeIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(type, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldGreenContainer,
+                            selectedLabelColor = EmeraldGreen,
+                            selectedLeadingIconColor = EmeraldGreen
+                        ),
+                        modifier = Modifier.testTag("post_type_chip_$type")
+                    )
+                }
+            }
+
+            Text(
+                text = "المادة:",
+                style = MaterialTheme.typography.labelLarge,
+                color = SlateText
+            )
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                items(AlgerianData.subjects) { subject ->
                     FilterChip(
                         selected = selectedSubject == subject,
                         onClick = { selectedSubject = subject },
@@ -150,20 +207,45 @@ fun CreatePostSheet(
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = RoyalBlueContainer,
                             selectedLabelColor = RoyalBlue
-                        )
+                        ),
+                        modifier = Modifier.testTag("post_subject_chip_$subject")
                     )
                 }
             }
 
             OutlinedTextField(
-                value = content,
-                onValueChange = { if (it.length <= 4000) content = it },
-                label = { Text("اكتب سؤالك، ملخصك، أو تمريناً للنقاش...") },
+                value = title,
+                onValueChange = { if (it.length <= 140) title = it },
+                label = { Text("عنوان الدرس أو الملخص") },
+                placeholder = { Text("مثال: ملخص الدوال الأسية مع تمارين محلولة") },
+                leadingIcon = {
+                    Icon(Icons.Filled.Title, contentDescription = null, tint = RoyalBlue)
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 130.dp)
+                    .testTag("create_post_title_input")
+            )
+
+            OutlinedTextField(
+                value = content,
+                onValueChange = { if (it.length <= 4000) content = it },
+                label = { Text("نص الدرس، الملخص، أو السؤال") },
+                placeholder = { Text("اكتب الشرح، القوانين الأساسية، أو نقاط المراجعة بالتفصيل...") },
+                supportingText = {
+                    Text(
+                        text = "${content.length} / 4000",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSlate
+                    )
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp)
                     .testTag("create_post_content_input"),
-                maxLines = 8
+                maxLines = 10
             )
 
             if (imageBitmap != null) {
@@ -208,8 +290,10 @@ fun CreatePostSheet(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = EmeraldGreen)
                     Spacer(modifier = Modifier.width(6.dp))
@@ -219,7 +303,7 @@ fun CreatePostSheet(
                 Button(
                     onClick = {
                         if (content.isNotBlank()) {
-                            onPublish(selectedSubject, content, imageBase64)
+                            onPublish(selectedSubject, title, selectedType, content, imageBase64)
                         }
                     },
                     enabled = content.isNotBlank() && !isPublishing,
@@ -227,7 +311,7 @@ fun CreatePostSheet(
                         .weight(1f)
                         .height(48.dp)
                         .testTag("publish_post_button"),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
                 ) {
                     if (isPublishing) {

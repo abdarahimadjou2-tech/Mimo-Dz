@@ -58,6 +58,7 @@ import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.EmeraldGreenContainer
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
@@ -214,20 +215,50 @@ fun PostCard(
                 }
             }
 
-            // Subject Tag Pill
-            if (post.subjectTag.isNotBlank()) {
-                Surface(
-                    color = RoyalBlueContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+            // Post Type + Subject Tag Pills
+            if (post.subjectTag.isNotBlank() || post.postType.isNotBlank()) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = post.subjectTag,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = RoyalBlue,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                    if (post.postType.isNotBlank()) {
+                        Surface(
+                            color = EmeraldGreenContainer,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                text = post.postType,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = EmeraldGreen,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (post.subjectTag.isNotBlank()) {
+                        Surface(
+                            color = RoyalBlueContainer,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                text = post.subjectTag,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = RoyalBlue,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
+            }
+
+            // Optional Content Title
+            if (post.title.isNotBlank()) {
+                Text(
+                    text = post.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = SlateText,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 2.dp)
+                )
             }
 
             // Content body
@@ -235,7 +266,12 @@ fun PostCard(
                 text = post.content,
                 style = MaterialTheme.typography.bodyLarge,
                 color = SlateText,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                modifier = Modifier.padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = if (post.title.isNotBlank()) 4.dp else 10.dp,
+                    bottom = 10.dp
+                )
             )
 
             // Optional image preview
@@ -301,8 +337,9 @@ fun PostCard(
                     tint = MutedSlate,
                     onClick = {
                         val shareText = buildString {
-                            append("📚 ${post.subjectTag} • ${post.authorName}")
+                            append("📚 ${post.postType.ifBlank { "مشاركة" }} • ${post.subjectTag} • ${post.authorName}")
                             if (post.authorVerifiedTeacher) append(" (أستاذ موثق)")
+                            if (post.title.isNotBlank()) append("\n\n📌 ${post.title}")
                             append("\n\n${post.content}\n\n— تمت المشاركة من تطبيق MIMO DZ")
                         }
                         val intent = Intent(Intent.ACTION_SEND).apply {

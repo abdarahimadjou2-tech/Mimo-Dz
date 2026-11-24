@@ -195,6 +195,8 @@ test("Posts, atomic likes, edit post, bookmarks, and reports flow", async () => 
       cohortKey: "3AS_SCI",
       wilayaCode: 16,
       subjectTag: "رياضيات",
+      title: "ملخص المتتاليات العددية",
+      postType: "ملخص",
       content: "هل يمكن شرح درس المتتاليات العددية؟",
       likesCount: 0,
       commentsCount: 0,
@@ -206,6 +208,8 @@ test("Posts, atomic likes, edit post, bookmarks, and reports flow", async () => 
   // Author edits own post
   await assertSucceeds(
     aliDb.collection("posts").doc("post_1").update({
+      title: "ملخص المتتاليات الحسابية",
+      postType: "درس",
       content: "هل يمكن شرح درس المتتاليات الحسابية؟",
       subjectTag: "رياضيات",
       updatedAt: pastDate(1000),

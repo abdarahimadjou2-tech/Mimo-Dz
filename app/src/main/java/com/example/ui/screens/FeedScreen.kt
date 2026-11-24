@@ -378,8 +378,10 @@ fun FeedScreen(
                     } else {
                         val q = searchQuery.trim()
                         subjectFiltered.filter {
-                            it.content.contains(q, ignoreCase = true) ||
+                            it.title.contains(q, ignoreCase = true) ||
+                                it.content.contains(q, ignoreCase = true) ||
                                 it.subjectTag.contains(q, ignoreCase = true) ||
+                                it.postType.contains(q, ignoreCase = true) ||
                                 it.authorName.contains(q, ignoreCase = true) ||
                                 it.authorShortId.contains(q.removePrefix("#"), ignoreCase = true)
                         }

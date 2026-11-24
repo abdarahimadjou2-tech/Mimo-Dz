@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -89,8 +90,10 @@ fun LoginScreen(
                 showAdminDialog = false
                 onAuthSuccess(isAdminFlow)
             }.onFailure { err ->
-                if (err !is GetCredentialCancellationException) {
-                    errorMessage = err.localizedMessage ?: "تعذر تسجيل الدخول عبر Google"
+                errorMessage = if (err is GetCredentialCancellationException) {
+                    "تم إلغاء نافذة تسجيل الدخول. يرجى اختيار حساب Google للمتابعة."
+                } else {
+                    err.localizedMessage ?: "تعذر تسجيل الدخول عبر Google"
                 }
             }
         }
@@ -207,10 +210,30 @@ fun LoginScreen(
                                 strokeWidth = 2.5.dp
                             )
                         } else {
-                            Text(
-                                text = stringResource(R.string.continue_with_google),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    color = Color.White,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "G",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.ExtraBold
+                                            ),
+                                            color = RoyalBlue
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(R.string.continue_with_google),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
                         }
                     }
 

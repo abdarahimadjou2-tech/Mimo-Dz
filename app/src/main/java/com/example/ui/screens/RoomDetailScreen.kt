@@ -1,48 +1,43 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,12 +54,11 @@ import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SlateText
-import com.example.ui.theme.SurfaceBackground
-import com.example.ui.theme.VerifiedTeacherBadge
 import com.example.ui.theme.formatTimestampAr
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,118 +76,97 @@ fun RoomDetailScreen(
     var messageInput by remember { mutableStateOf("") }
     var showAddStudentDialog by remember { mutableStateOf(false) }
     var showLeaveRoomDialog by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
     val room = (roomState as? UiState.Success)?.data
+    val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
+
+    LaunchedEffect(loadedMessages.size) {
+        if (loadedMessages.isNotEmpty()) {
+            listState.animateScrollToItem(loadedMessages.lastIndex)
+        }
+    }
 
     Scaffold(
-        containerColor = SurfaceBackground,
+        containerColor = Color.White,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = room?.title ?: "غرفة الأستاذ",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = SlateText
+            Column {
+                TopAppBar(
+                    title = {
+                        MessengerTopBarHeader(
+                            title = room?.title ?: "غرفة الأستاذ",
+                            subtitle = if (room != null) "${room.subject} • ${room.memberIds.size} أعضاء" else "غرفة خاصة",
+                            icon = Icons.Filled.Groups
                         )
-                        if (room != null) {
-                            Text(
-                                text = "${room.subject} • ${room.memberIds.size} أعضاء",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MutedSlate
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
-                    }
-                },
-                actions = {
-                    if (room != null && room.teacherId == currentUser.uid) {
-                        OutlinedButton(
-                            onClick = { showAddStudentDialog = true },
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .testTag("add_student_by_id_button"),
-                            shape = RoundedCornerShape(20.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
                             Icon(
-                                imageVector = Icons.Filled.PersonAdd,
-                                contentDescription = null,
-                                tint = EmeraldGreen,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "+ إضافة تلميذ عبر ID",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = EmeraldGreen
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع",
+                                tint = RoyalBlue
                             )
                         }
-                    } else if (room != null && currentUser.uid in room.memberIds) {
-                        IconButton(
-                            onClick = { showLeaveRoomDialog = true },
-                            modifier = Modifier.testTag("leave_room_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                contentDescription = "مغادرة الغرفة",
-                                tint = DangerRed
-                            )
+                    },
+                    actions = {
+                        if (room != null && room.teacherId == currentUser.uid) {
+                            OutlinedButton(
+                                onClick = { showAddStudentDialog = true },
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .testTag("add_student_by_id_button"),
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PersonAdd,
+                                    contentDescription = null,
+                                    tint = EmeraldGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "+ تلميذ",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EmeraldGreen
+                                )
+                            }
+                        } else if (room != null && currentUser.uid in room.memberIds) {
+                            IconButton(
+                                onClick = { showLeaveRoomDialog = true },
+                                modifier = Modifier.testTag("leave_room_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                    contentDescription = "مغادرة الغرفة",
+                                    tint = DangerRed
+                                )
+                            }
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
-            )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
+                )
+                HorizontalDivider(color = DividerGray)
+            }
         },
         bottomBar = {
             if (room != null) {
-                Surface(
-                    color = CardWhite,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .imePadding()
-                        .navigationBarsPadding()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = messageInput,
-                            onValueChange = { if (it.length <= 3000) messageInput = it },
-                            placeholder = { Text("اكتب درساً، ملخصاً، أو سؤالاً...") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("room_message_input"),
-                            maxLines = 4,
-                            shape = RoundedCornerShape(24.dp)
-                        )
-                        IconButton(
-                            onClick = {
-                                if (messageInput.isNotBlank()) {
-                                    onSendMessage(room, messageInput) { messageInput = "" }
-                                }
-                            },
-                            enabled = messageInput.isNotBlank(),
-                            modifier = Modifier.testTag("send_room_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "إرسال",
-                                tint = if (messageInput.isNotBlank()) RoyalBlue else MutedSlate
-                            )
+                MessengerChatComposer(
+                    value = messageInput,
+                    onValueChange = { if (it.length <= 3000) messageInput = it },
+                    placeholder = "اكتب درساً، ملخصاً، أو رسالة...",
+                    inputTag = "room_message_input",
+                    sendButtonTag = "send_room_message_button",
+                    onSend = {
+                        if (messageInput.isNotBlank()) {
+                            onSendMessage(room, messageInput) { messageInput = "" }
                         }
+                    },
+                    onQuickLike = {
+                        onSendMessage(room, "👍") {}
                     }
-                }
+                )
             }
         }
     ) { padding ->
@@ -226,81 +199,39 @@ fun RoomDetailScreen(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = "ابدأ المحادثة التعليمية داخل الغرفة",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = SlateText
                             )
                             Text(
-                                text = "يمكن للأستاذ مشاركة التوجيهات والدروس هنا",
+                                text = "يمكن للأستاذ مشاركة التوجيهات والدروس هنا مباشرة",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MutedSlate
                             )
                         }
                     } else {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(messagesState.data, key = { it.id }) { msg ->
                                 val isMine = msg.authorId == currentUser.uid
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (isMine) Color(0xFFE7F3FF) else CardWhite
-                                    )
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = msg.authorName,
-                                                    style = MaterialTheme.typography.labelLarge.copy(
-                                                        fontWeight = FontWeight.Bold
-                                                    ),
-                                                    color = SlateText
-                                                )
-                                                if (msg.authorVerifiedTeacher) {
-                                                    VerifiedTeacherBadge(subject = "")
-                                                }
-                                            }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = formatTimestampAr(msg.createdAt),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MutedSlate
-                                                )
-                                                IconButton(
-                                                    onClick = { onReportMessage(msg) },
-                                                    modifier = Modifier.size(32.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Flag,
-                                                        contentDescription = "إبلاغ",
-                                                        tint = MutedSlate,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            text = msg.content,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = SlateText
-                                        )
-                                    }
-                                }
+                                MessengerChatBubble(
+                                    authorName = msg.authorName,
+                                    isVerifiedTeacher = msg.authorVerifiedTeacher,
+                                    wilayaOrRole = if (msg.authorVerifiedTeacher) "أستاذ" else "",
+                                    content = msg.content,
+                                    timestampLabel = formatTimestampAr(msg.createdAt),
+                                    isMine = isMine,
+                                    reportButtonTag = "report_room_msg_${msg.id}",
+                                    onReportClick = { onReportMessage(msg) }
+                                )
                             }
                         }
                     }

@@ -376,6 +376,8 @@ class FirestoreRepository(
     suspend fun createPost(
         author: UserProfile,
         subjectTag: String,
+        title: String,
+        postType: String,
         content: String,
         imageBase64: String = ""
     ): Result<Unit> {
@@ -383,6 +385,8 @@ class FirestoreRepository(
         return try {
             val uid = requireUserId()
             check(uid == author.uid)
+            val cleanTitle = title.trim().take(140)
+            val cleanType = postType.trim().ifBlank { "ملخص" }.take(30)
             val cleanContent = content.trim().take(4000)
             require(cleanContent.isNotEmpty()) { "لا يمكن نشر منشور فارغ" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
@@ -401,6 +405,8 @@ class FirestoreRepository(
                 "cohortKey" to author.cohortKey,
                 "wilayaCode" to author.wilayaCode,
                 "subjectTag" to subjectTag.ifBlank { "عام" },
+                "title" to cleanTitle,
+                "postType" to cleanType,
                 "content" to cleanContent,
                 "likesCount" to 0L,
                 "commentsCount" to 0L,
@@ -433,16 +439,22 @@ class FirestoreRepository(
     suspend fun updatePost(
         postId: String,
         subjectTag: String,
+        title: String,
+        postType: String,
         content: String
     ): Result<Unit> {
         val path = "posts/$postId"
         return try {
             requireUserId()
+            val cleanTitle = title.trim().take(140)
+            val cleanType = postType.trim().ifBlank { "ملخص" }.take(30)
             val cleanContent = content.trim().take(4000)
             require(cleanContent.isNotEmpty()) { "لا يمكن حفظ منشور فارغ" }
             db.collection("posts").document(postId).update(
                 mapOf(
                     "subjectTag" to subjectTag.ifBlank { "عام" },
+                    "title" to cleanTitle,
+                    "postType" to cleanType,
                     "content" to cleanContent,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

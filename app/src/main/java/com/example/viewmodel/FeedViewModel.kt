@@ -185,13 +185,15 @@ class FeedViewModel(
     fun createPost(
         author: UserProfile,
         subjectTag: String,
+        title: String,
+        postType: String,
         content: String,
         imageBase64: String = "",
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
             _isPublishing.value = true
-            val res = repository.createPost(author, subjectTag, content, imageBase64)
+            val res = repository.createPost(author, subjectTag, title, postType, content, imageBase64)
             _isPublishing.value = false
             res.onSuccess {
                 _actionMessage.value = "تم نشر مشاركتك بنجاح"
@@ -230,9 +232,16 @@ class FeedViewModel(
         }
     }
 
-    fun updatePost(postId: String, subjectTag: String, content: String, onDone: () -> Unit) {
+    fun updatePost(
+        postId: String,
+        subjectTag: String,
+        title: String,
+        postType: String,
+        content: String,
+        onDone: () -> Unit
+    ) {
         viewModelScope.launch {
-            repository.updatePost(postId, subjectTag, content)
+            repository.updatePost(postId, subjectTag, title, postType, content)
                 .onSuccess {
                     _actionMessage.value = "تم تعديل المنشور"
                     onDone()

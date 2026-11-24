@@ -3,12 +3,15 @@ package com.example.data
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -32,6 +35,12 @@ object AuthRepository {
 
     private const val TAG = "AuthRepository"
     const val BOOTSTRAPPED_ADMIN_EMAIL = "abdarahimadjou10@gmail.com"
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
 
     @SuppressLint("DiscouragedApi")
     private fun resolveDefaultWebClientId(context: Context): String? {
@@ -80,7 +89,8 @@ object AuthRepository {
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleIdOption)
                 .build()
-            val result = credentialManager.getCredential(context, request)
+            val credContext = context.findActivity() ?: context
+            val result = credentialManager.getCredential(credContext, request)
             val cred = result.credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
@@ -119,7 +129,7 @@ object AuthRepository {
             .build()
 
         return try {
-            val credContext = (activityContext as? Activity) ?: activityContext
+            val credContext = activityContext.findActivity() ?: activityContext
             val credential = credentialManager.getCredential(credContext, request).credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
@@ -135,6 +145,16 @@ object AuthRepository {
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             Result.failure(e)
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google account available on device: ${e.message}", e)
+            Result.failure(
+                IllegalStateException("لا يوجد حساب Google مسجّل على هذا الجهاز. أضف حساب Google من إعدادات الهاتف ثم أعد المحاولة.")
+            )
+        } catch (e: GetCredentialException) {
+            Log.e(TAG, "Credential Manager error during Google Sign-In", e)
+            Result.failure(
+                IllegalStateException(e.errorMessage?.toString() ?: "تعذر الاتصال بخدمة تسجيل الدخول عبر Google")
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -177,7 +197,7 @@ object AuthRepository {
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(signInOption)
                 .build()
-            val credContext = (activityContext as? Activity) ?: activityContext
+            val credContext = activityContext.findActivity() ?: activityContext
             val credential = credentialManager.getCredential(credContext, request).credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
