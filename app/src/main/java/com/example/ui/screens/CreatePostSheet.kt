@@ -8,6 +8,7 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,7 +85,14 @@ fun CreatePostSheet(
     currentUser: UserProfile,
     isPublishing: Boolean,
     onDismiss: () -> Unit,
-    onPublish: (subjectTag: String, title: String, postType: String, content: String, imageBase64: String) -> Unit
+    onPublish: (
+        subjectTag: String,
+        title: String,
+        postType: String,
+        content: String,
+        imageBase64: String,
+        targetCohortKey: String
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -99,6 +107,18 @@ fun CreatePostSheet(
         mutableStateOf(
             currentUser.subject.ifBlank { AlgerianData.subjects.first() }
         )
+    }
+    var selectedLevel by remember {
+        mutableStateOf(
+            if (currentUser.cycle == "متوسط") AlgerianData.levels[3] // 4AM
+            else AlgerianData.levels.last() // 3AS
+        )
+    }
+    var selectedStream by remember {
+        mutableStateOf(AlgerianData.upperSecondaryStreams.first())
+    }
+    val availableStreams = remember(selectedLevel.code) {
+        AlgerianData.streamsForLevel(selectedLevel.code)
     }
     var imageBase64 by remember { mutableStateOf("") }
     var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -213,6 +233,39 @@ fun CreatePostSheet(
                 }
             }
 
+            if (currentUser.isTeacherRole) {
+                Text(
+                    text = "الفئة المستهدفة (السنة والشعبة):",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = SlateText
+                )
+                SelectorDropdown(
+                    label = "السنة الدراسية",
+                    selectedText = selectedLevel.labelAr,
+                    options = AlgerianData.levels.map { it.labelAr },
+                    onOptionSelected = { idx ->
+                        val newLevel = AlgerianData.levels[idx]
+                        selectedLevel = newLevel
+                        val streams = AlgerianData.streamsForLevel(newLevel.code)
+                        selectedStream = streams.firstOrNull().orEmpty()
+                    },
+                    testTag = "create_post_level_dropdown"
+                )
+                AnimatedVisibility(visible = availableStreams.isNotEmpty()) {
+                    SelectorDropdown(
+                        label = "الشعبة",
+                        selectedText = if (selectedStream in availableStreams) {
+                            selectedStream
+                        } else {
+                            availableStreams.firstOrNull().orEmpty()
+                        },
+                        options = availableStreams,
+                        onOptionSelected = { idx -> selectedStream = availableStreams[idx] },
+                        testTag = "create_post_stream_dropdown"
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = title,
                 onValueChange = { if (it.length <= 140) title = it },
@@ -303,7 +356,15 @@ fun CreatePostSheet(
                 Button(
                     onClick = {
                         if (content.isNotBlank()) {
-                            onPublish(selectedSubject, title, selectedType, content, imageBase64)
+                            val targetCohortKey = if (currentUser.isTeacherRole) {
+                                val resolvedStream = if (availableStreams.isNotEmpty()) {
+                                    if (selectedStream in availableStreams) selectedStream else availableStreams.first()
+                                } else ""
+                                AlgerianData.cohortKeyForStudent(selectedLevel.code, resolvedStream)
+                            } else {
+                                currentUser.cohortKey
+                            }
+                            onPublish(selectedSubject, title, selectedType, content, imageBase64, targetCohortKey)
                         }
                     },
                     enabled = content.isNotBlank() && !isPublishing,

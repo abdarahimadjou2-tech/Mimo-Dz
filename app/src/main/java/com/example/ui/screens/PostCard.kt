@@ -215,8 +215,8 @@ fun PostCard(
                 }
             }
 
-            // Post Type + Subject Tag Pills
-            if (post.subjectTag.isNotBlank() || post.postType.isNotBlank()) {
+            // Post Type + Subject + Target Cohort Tag Pills
+            if (post.subjectTag.isNotBlank() || post.postType.isNotBlank() || post.cohortKey.isNotBlank()) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -245,6 +245,21 @@ fun PostCard(
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = RoyalBlue,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (post.cohortKey.isNotBlank()) {
+                        Surface(
+                            color = com.example.ui.theme.InputBackground,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                text = com.example.model.AlgerianData.cohortLabel(post.cohortKey),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MutedSlate,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }

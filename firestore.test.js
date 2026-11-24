@@ -212,6 +212,7 @@ test("Posts, atomic likes, edit post, bookmarks, and reports flow", async () => 
       postType: "درس",
       content: "هل يمكن شرح درس المتتاليات الحسابية؟",
       subjectTag: "رياضيات",
+      cohortKey: "2AS_MATH",
       updatedAt: pastDate(1000),
     })
   );

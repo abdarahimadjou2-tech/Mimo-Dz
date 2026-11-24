@@ -272,7 +272,7 @@ fun OnboardingScreen(
                                         tint = EmeraldGreen
                                     )
                                     Text(
-                                        text = "ستحصل تلقائياً على شارة أستاذ موثق وإمكانية إنشاء غرف خاصة للتلاميذ.",
+                                        text = "ستحصل تلقائياً على شارة أستاذ موثق، ويمكنك إضافة مختلف التلاميذ لغرفك واختيار السنة والشعبة عند نشر كل درس أو ملخص.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = Color(0xFF065F46)
                                     )

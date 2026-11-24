@@ -68,11 +68,13 @@ fun FeedScreen(
     selectedTab: FeedTab,
     searchQuery: String,
     selectedSubjectFilter: String?,
+    activeCohortFilter: String,
     feedState: UiState<List<Post>>,
     likedPostIds: Set<String>,
     bookmarkedPostIds: Set<String>,
     onSelectTab: (FeedTab) -> Unit,
     onSelectSubjectFilter: (String?) -> Unit,
+    onSelectTeacherCohortFilter: (String) -> Unit,
     onLookupShortId: (String) -> Unit,
     onOpenCreatePost: () -> Unit,
     onOpenGeneralChat: () -> Unit,
@@ -129,6 +131,7 @@ fun FeedScreen(
         ) {
             // General Cohort Chat Featured Card
             item {
+                val bannerCohortKey = if (currentUser.isTeacherRole) activeCohortFilter else currentUser.cohortKey
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -172,7 +175,7 @@ fun FeedScreen(
                                 }
                                 Column {
                                     Text(
-                                        text = "الدردشة العامة • ${AlgerianData.cohortLabel(currentUser.cohortKey)}",
+                                        text = "الدردشة العامة • ${AlgerianData.cohortLabel(bannerCohortKey)}",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color.White
                                     )
@@ -194,6 +197,29 @@ fun FeedScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (currentUser.isTeacherRole && selectedTab == FeedTab.COHORT) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardWhite),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Box(modifier = Modifier.padding(12.dp)) {
+                            SelectorDropdown(
+                                label = "تصفح منشورات السنة والشعبة",
+                                selectedText = AlgerianData.cohortLabel(activeCohortFilter),
+                                options = AlgerianData.allChatCohorts.map { it.labelAr },
+                                onOptionSelected = { idx ->
+                                    onSelectTeacherCohortFilter(AlgerianData.allChatCohorts[idx].id)
+                                },
+                                testTag = "feed_teacher_cohort_selector"
+                            )
                         }
                     }
                 }

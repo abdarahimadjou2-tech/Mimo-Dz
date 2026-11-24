@@ -379,7 +379,8 @@ class FirestoreRepository(
         title: String,
         postType: String,
         content: String,
-        imageBase64: String = ""
+        imageBase64: String = "",
+        targetCohortKey: String = author.cohortKey
     ): Result<Unit> {
         var docPath = "posts"
         return try {
@@ -388,6 +389,7 @@ class FirestoreRepository(
             val cleanTitle = title.trim().take(140)
             val cleanType = postType.trim().ifBlank { "ملخص" }.take(30)
             val cleanContent = content.trim().take(4000)
+            val resolvedCohort = targetCohortKey.trim().ifBlank { author.cohortKey }
             require(cleanContent.isNotEmpty()) { "لا يمكن نشر منشور فارغ" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
 
@@ -402,7 +404,7 @@ class FirestoreRepository(
                 "authorWilaya" to author.wilayaName,
                 "authorLevel" to author.level,
                 "authorStream" to author.stream,
-                "cohortKey" to author.cohortKey,
+                "cohortKey" to resolvedCohort,
                 "wilayaCode" to author.wilayaCode,
                 "subjectTag" to subjectTag.ifBlank { "عام" },
                 "title" to cleanTitle,
@@ -441,7 +443,8 @@ class FirestoreRepository(
         subjectTag: String,
         title: String,
         postType: String,
-        content: String
+        content: String,
+        cohortKey: String = ""
     ): Result<Unit> {
         val path = "posts/$postId"
         return try {
@@ -450,15 +453,17 @@ class FirestoreRepository(
             val cleanType = postType.trim().ifBlank { "ملخص" }.take(30)
             val cleanContent = content.trim().take(4000)
             require(cleanContent.isNotEmpty()) { "لا يمكن حفظ منشور فارغ" }
-            db.collection("posts").document(postId).update(
-                mapOf(
-                    "subjectTag" to subjectTag.ifBlank { "عام" },
-                    "title" to cleanTitle,
-                    "postType" to cleanType,
-                    "content" to cleanContent,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "subjectTag" to subjectTag.ifBlank { "عام" },
+                "title" to cleanTitle,
+                "postType" to cleanType,
+                "content" to cleanContent,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cohortKey.isNotBlank()) {
+                updates["cohortKey"] = cohortKey.trim()
+            }
+            db.collection("posts").document(postId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

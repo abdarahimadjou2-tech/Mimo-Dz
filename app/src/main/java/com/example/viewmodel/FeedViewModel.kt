@@ -46,6 +46,7 @@ class FeedViewModel(
     val selectedSubjectFilter: StateFlow<String?> = _selectedSubjectFilter.asStateFlow()
 
     private val _cohortFilter = MutableStateFlow("3AS_SCI")
+    val activeCohortFilter: StateFlow<String> = _cohortFilter.asStateFlow()
     private val _wilayaFilter = MutableStateFlow(16L)
 
     private val _actionMessage = MutableStateFlow<String?>(null)
@@ -170,6 +171,10 @@ class FeedViewModel(
         _selectedSubjectFilter.value = if (_selectedSubjectFilter.value == subject) null else subject
     }
 
+    fun selectTeacherCohortFilter(cohortKey: String) {
+        _cohortFilter.value = cohortKey
+    }
+
     fun clearMessage() {
         _actionMessage.value = null
     }
@@ -189,11 +194,20 @@ class FeedViewModel(
         postType: String,
         content: String,
         imageBase64: String = "",
+        targetCohortKey: String = author.cohortKey,
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
             _isPublishing.value = true
-            val res = repository.createPost(author, subjectTag, title, postType, content, imageBase64)
+            val res = repository.createPost(
+                author = author,
+                subjectTag = subjectTag,
+                title = title,
+                postType = postType,
+                content = content,
+                imageBase64 = imageBase64,
+                targetCohortKey = targetCohortKey
+            )
             _isPublishing.value = false
             res.onSuccess {
                 _actionMessage.value = "تم نشر مشاركتك بنجاح"
@@ -238,10 +252,11 @@ class FeedViewModel(
         title: String,
         postType: String,
         content: String,
+        cohortKey: String = "",
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
-            repository.updatePost(postId, subjectTag, title, postType, content)
+            repository.updatePost(postId, subjectTag, title, postType, content, cohortKey)
                 .onSuccess {
                     _actionMessage.value = "تم تعديل المنشور"
                     onDone()

@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
@@ -421,6 +423,7 @@ private fun MainNavHost(
     val selectedFeedTab by feedVm.selectedTab.collectAsStateWithLifecycle()
     val searchQuery by feedVm.searchQuery.collectAsStateWithLifecycle()
     val selectedSubjectFilter by feedVm.selectedSubjectFilter.collectAsStateWithLifecycle()
+    val activeCohortFilter by feedVm.activeCohortFilter.collectAsStateWithLifecycle()
     val feedState by feedVm.feedPostsState.collectAsStateWithLifecycle()
     val likedPostIds by feedVm.likedPostIds.collectAsStateWithLifecycle()
     val bookmarkedPostIds by feedVm.bookmarkedPostIds.collectAsStateWithLifecycle()
@@ -475,12 +478,14 @@ private fun MainNavHost(
                 selectedFeedTab = selectedFeedTab,
                 searchQuery = searchQuery,
                 selectedSubjectFilter = selectedSubjectFilter,
+                activeCohortFilter = activeCohortFilter,
                 feedState = feedState,
                 likedPostIds = likedPostIds,
                 bookmarkedPostIds = bookmarkedPostIds,
                 onSelectFeedTab = { feedVm.selectTab(it) },
                 onSearchQueryChange = { feedVm.updateSearchQuery(it) },
                 onSelectSubjectFilter = { feedVm.selectSubjectFilter(it) },
+                onSelectTeacherCohortFilter = { feedVm.selectTeacherCohortFilter(it) },
                 onLookupShortId = { rawId ->
                     scope.launch {
                         val found = feedVm.lookupUserByShortId(rawId)
@@ -737,8 +742,8 @@ private fun MainNavHost(
             currentUser = currentUser,
             isPublishing = isPublishing,
             onDismiss = { showCreatePostSheet = false },
-            onPublish = { subjectTag, title, postType, content, img ->
-                feedVm.createPost(currentUser, subjectTag, title, postType, content, img) {
+            onPublish = { subjectTag, title, postType, content, img, targetCohortKey ->
+                feedVm.createPost(currentUser, subjectTag, title, postType, content, img, targetCohortKey) {
                     showCreatePostSheet = false
                 }
             }
@@ -790,9 +795,10 @@ private fun MainNavHost(
     editingPost?.let { postToEdit ->
         EditPostDialog(
             post = postToEdit,
+            isTeacherRole = currentUser.isTeacherRole,
             onDismiss = { editingPost = null },
-            onSave = { subjectTag, title, postType, content ->
-                feedVm.updatePost(postToEdit.id, subjectTag, title, postType, content) {
+            onSave = { subjectTag, title, postType, content, cohortKey ->
+                feedVm.updatePost(postToEdit.id, subjectTag, title, postType, content, cohortKey) {
                     editingPost = null
                 }
             }
@@ -804,23 +810,29 @@ private fun MainNavHost(
 @Composable
 private fun EditPostDialog(
     post: Post,
+    isTeacherRole: Boolean,
     onDismiss: () -> Unit,
-    onSave: (subjectTag: String, title: String, postType: String, content: String) -> Unit
+    onSave: (subjectTag: String, title: String, postType: String, content: String, cohortKey: String) -> Unit
 ) {
     var selectedType by remember(post.id) {
         mutableStateOf(post.postType.ifBlank { AlgerianData.postTypes.first() })
     }
     var selectedSubject by remember(post.id) { mutableStateOf(post.subjectTag.ifBlank { "عام" }) }
+    var selectedCohortKey by remember(post.id) { mutableStateOf(post.cohortKey) }
     var title by remember(post.id) { mutableStateOf(post.title) }
     var content by remember(post.id) { mutableStateOf(post.content) }
     var typeExpanded by remember { mutableStateOf(false) }
     var subjectExpanded by remember { mutableStateOf(false) }
+    var cohortExpanded by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("تعديل الدرس أو الملخص") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 ExposedDropdownMenuBox(
                     expanded = typeExpanded,
                     onExpandedChange = { typeExpanded = !typeExpanded }
@@ -879,6 +891,37 @@ private fun EditPostDialog(
                         }
                     }
                 }
+                if (isTeacherRole) {
+                    ExposedDropdownMenuBox(
+                        expanded = cohortExpanded,
+                        onExpandedChange = { cohortExpanded = !cohortExpanded }
+                    ) {
+                        OutlinedTextField(
+                            value = AlgerianData.cohortLabel(selectedCohortKey),
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("السنة والشعبة المستهدفة") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cohortExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = cohortExpanded,
+                            onDismissRequest = { cohortExpanded = false }
+                        ) {
+                            AlgerianData.allChatCohorts.forEach { cohort ->
+                                DropdownMenuItem(
+                                    text = { Text(cohort.labelAr) },
+                                    onClick = {
+                                        selectedCohortKey = cohort.id
+                                        cohortExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = title,
                     onValueChange = { if (it.length <= 140) title = it },
@@ -898,7 +941,17 @@ private fun EditPostDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (content.isNotBlank()) onSave(selectedSubject, title, selectedType, content) },
+                onClick = {
+                    if (content.isNotBlank()) {
+                        onSave(
+                            selectedSubject,
+                            title,
+                            selectedType,
+                            content,
+                            if (isTeacherRole) selectedCohortKey else ""
+                        )
+                    }
+                },
                 enabled = content.isNotBlank()
             ) {
                 Text("حفظ التعديل")
