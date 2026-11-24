@@ -1,0 +1,712 @@
+package com.example.navigation
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.R
+import com.example.data.AuthRepository
+import com.example.data.FirestoreRepository
+import com.example.model.Post
+import com.example.model.ReportTargetType
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.CommentsBottomSheet
+import com.example.ui.screens.CreatePostSheet
+import com.example.ui.screens.GeneralChatScreen
+import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.MainBottomTab
+import com.example.ui.screens.MainScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.RoomDetailScreen
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.MimoDzLogo
+import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.ReportModalDialog
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SlateText
+import com.example.ui.theme.SurfaceBackground
+import com.example.viewmodel.AdminViewModel
+import com.example.viewmodel.FeedViewModel
+import com.example.viewmodel.RoomsChatViewModel
+import com.example.viewmodel.SessionViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+
+const val ROUTE_MAIN = "main"
+const val ROUTE_ROOM_DETAIL = "room_detail/{roomId}"
+const val ROUTE_GENERAL_CHAT = "general_chat"
+const val ROUTE_PEER_PROFILE = "peer_profile/{userId}"
+const val ROUTE_ADMIN = "admin_dashboard"
+
+private data class PendingReportTarget(
+    val targetType: ReportTargetType,
+    val targetId: String,
+    val parentId: String,
+    val targetAuthorId: String,
+    val targetAuthorName: String,
+    val preview: String
+)
+
+@Composable
+fun AppNavigation() {
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val scope = rememberCoroutineScope()
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var preferAdminPortal by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+            if (auth.currentUser == null) {
+                preferAdminPortal = false
+            }
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        LoginScreen(
+            onAuthSuccess = { isAdminFlow ->
+                preferAdminPortal = isAdminFlow
+                currentUser = Firebase.auth.currentUser
+            }
+        )
+    } else {
+        key(user.uid) {
+            AuthenticatedAppRoot(
+                currentUserId = user.uid,
+                initialAdminPortal = preferAdminPortal,
+                onSignOut = {
+                    scope.launch {
+                        AuthRepository.signOut(credentialManager)
+                    }
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthenticatedAppRoot(
+    currentUserId: String,
+    initialAdminPortal: Boolean,
+    onSignOut: () -> Unit
+) {
+    val sessionVm: SessionViewModel = viewModel(
+        key = "session_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                SessionViewModel(FirestoreRepository(db), db, currentUserId)
+            }
+        }
+    )
+
+    val profileState by sessionVm.userProfileState.collectAsStateWithLifecycle()
+    val isAdmin by sessionVm.isAdmin.collectAsStateWithLifecycle()
+    val onboardingBusy by sessionVm.onboardingBusy.collectAsStateWithLifecycle()
+    val sessionMessage by sessionVm.actionMessage.collectAsStateWithLifecycle()
+
+    var showDirectAdminPortal by remember(initialAdminPortal) { mutableStateOf(initialAdminPortal) }
+
+    if (showDirectAdminPortal && isAdmin) {
+        val adminVm: AdminViewModel = viewModel(
+            key = "admin_direct_$currentUserId",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY])
+                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                    AdminViewModel(FirestoreRepository(db))
+                }
+            }
+        )
+        val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
+        BackHandler { showDirectAdminPortal = false }
+        AdminDashboardScreen(
+            isAdmin = isAdmin,
+            currentUid = currentUserId,
+            reportsState = reportsState,
+            onBack = { showDirectAdminPortal = false },
+            onResolveAndDelete = { adminVm.resolveAndDelete(it) },
+            onDismissReport = { adminVm.dismissReport(it) },
+            onSuspendUser = { adminVm.suspendUser(it) }
+        )
+        return
+    }
+
+    when (val state = profileState) {
+        is UiState.Loading -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SurfaceBackground),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    MimoDzLogo(iconSize = 54.dp)
+                    CircularProgressIndicator(color = RoyalBlue)
+                }
+            }
+        }
+
+        is UiState.Error -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SurfaceBackground)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(colors = CardDefaults.cardColors(containerColor = CardWhite)) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(state.message, color = DangerRed)
+                        Button(onClick = onSignOut) {
+                            Text("العودة لتسجيل الدخول")
+                        }
+                    }
+                }
+            }
+        }
+
+        is UiState.Success -> {
+            val userProfile = state.data
+            if (userProfile == null) {
+                if (initialAdminPortal && !isAdmin) {
+                    AdminAccessDeniedNotice(currentUserId = currentUserId, onBackToOnboarding = { showDirectAdminPortal = false }, onSignOut = onSignOut)
+                } else {
+                    OnboardingScreen(
+                        isBusy = onboardingBusy,
+                        errorMessage = sessionMessage,
+                        onComplete = { first, last, role, wilayaCode, wilayaName, level, stream, cycle, subject, cohortKey ->
+                            sessionVm.completeOnboarding(
+                                first, last, role, wilayaCode, wilayaName,
+                                level, stream, cycle, subject, cohortKey
+                            )
+                        },
+                        onSignOut = onSignOut
+                    )
+                }
+            } else if (userProfile.suspended) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(SurfaceBackground)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardWhite)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Filled.Block, contentDescription = null, tint = DangerRed)
+                            Text("تم تعليق هذا الحساب", style = MaterialTheme.typography.titleLarge, color = DangerRed)
+                            Text(
+                                "تم تعليق حسابك بسبب مخالفة قواعد المجتمع. تواصل مع الإدارة للمراجعة.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MutedSlate
+                            )
+                            Button(onClick = onSignOut) { Text("تسجيل الخروج") }
+                        }
+                    }
+                }
+            } else {
+                MainNavHost(
+                    currentUser = userProfile,
+                    isAdmin = isAdmin,
+                    sessionVm = sessionVm,
+                    onSignOut = onSignOut
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminAccessDeniedNotice(
+    currentUserId: String,
+    onBackToOnboarding: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SurfaceBackground)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = CardWhite)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Filled.Block, contentDescription = null, tint = DangerRed)
+                Text("حساب غير مخوّل للإدارة", style = MaterialTheme.typography.titleLarge, color = SlateText)
+                Text(
+                    "هذا الحساب ليس ضمن قائمة الإدارة المعتمدة. المعرف: $currentUserId",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MutedSlate
+                )
+                Button(onClick = onSignOut) { Text("تجربة حساب آخر") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainNavHost(
+    currentUser: UserProfile,
+    isAdmin: Boolean,
+    sessionVm: SessionViewModel,
+    onSignOut: () -> Unit
+) {
+    val navController = rememberNavController()
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val feedVm: FeedViewModel = viewModel(
+        key = "feed_${currentUser.uid}",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                FeedViewModel(FirestoreRepository(db), currentUser.uid)
+            }
+        }
+    )
+
+    val roomsChatVm: RoomsChatViewModel = viewModel(
+        key = "rooms_${currentUser.uid}",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                RoomsChatViewModel(FirestoreRepository(db), currentUser.uid)
+            }
+        }
+    )
+
+    val adminVm: AdminViewModel = viewModel(
+        key = "admin_${currentUser.uid}",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                AdminViewModel(FirestoreRepository(db))
+            }
+        }
+    )
+
+    LaunchedEffect(currentUser.cohortKey, currentUser.wilayaCode) {
+        feedVm.syncProfileFilters(currentUser)
+        roomsChatVm.setCohortId(currentUser.cohortKey)
+    }
+
+    var selectedBottomTab by remember { mutableStateOf(MainBottomTab.HOME) }
+    var showCreatePostSheet by remember { mutableStateOf(false) }
+    var pendingReport by remember { mutableStateOf<PendingReportTarget?>(null) }
+    var bookmarkedPosts by remember { mutableStateOf<List<Post>>(emptyList()) }
+
+    val selectedFeedTab by feedVm.selectedTab.collectAsStateWithLifecycle()
+    val searchQuery by feedVm.searchQuery.collectAsStateWithLifecycle()
+    val feedState by feedVm.feedPostsState.collectAsStateWithLifecycle()
+    val likedPostIds by feedVm.likedPostIds.collectAsStateWithLifecycle()
+    val bookmarkedPostIds by feedVm.bookmarkedPostIds.collectAsStateWithLifecycle()
+    val followingIds by feedVm.followingIds.collectAsStateWithLifecycle()
+    val isPublishing by feedVm.isPublishing.collectAsStateWithLifecycle()
+    val selectedPostForComments by feedVm.selectedPostForComments.collectAsStateWithLifecycle()
+    val commentsState by feedVm.commentsState.collectAsStateWithLifecycle()
+    val ownPosts by feedVm.observeUserPosts(currentUser.uid).collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
+    val notificationsState by sessionVm.notificationsState.collectAsStateWithLifecycle()
+
+    val feedMsg by feedVm.actionMessage.collectAsStateWithLifecycle()
+    val roomsMsg by roomsChatVm.statusMessage.collectAsStateWithLifecycle()
+    val sessionMsg by sessionVm.actionMessage.collectAsStateWithLifecycle()
+    val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
+
+    LaunchedEffect(feedMsg) {
+        if (!feedMsg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(feedMsg!!)
+            feedVm.clearMessage()
+        }
+    }
+    LaunchedEffect(roomsMsg) {
+        if (!roomsMsg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(roomsMsg!!)
+            roomsChatVm.clearMessage()
+        }
+    }
+    LaunchedEffect(sessionMsg) {
+        if (!sessionMsg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(sessionMsg!!)
+            sessionVm.clearMessage()
+        }
+    }
+    LaunchedEffect(adminMsg) {
+        if (!adminMsg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(adminMsg!!)
+            adminVm.clearMessage()
+        }
+    }
+
+    NavHost(navController = navController, startDestination = ROUTE_MAIN) {
+        composable(ROUTE_MAIN) {
+            MainScreen(
+                currentUser = currentUser,
+                isAdmin = isAdmin,
+                selectedBottomTab = selectedBottomTab,
+                onSelectBottomTab = { selectedBottomTab = it },
+                snackbarHostState = snackbarHostState,
+                selectedFeedTab = selectedFeedTab,
+                searchQuery = searchQuery,
+                feedState = feedState,
+                likedPostIds = likedPostIds,
+                bookmarkedPostIds = bookmarkedPostIds,
+                onSelectFeedTab = { feedVm.selectTab(it) },
+                onSearchQueryChange = { feedVm.updateSearchQuery(it) },
+                onOpenCreatePost = { showCreatePostSheet = true },
+                onOpenGeneralChat = { navController.navigate(ROUTE_GENERAL_CHAT) },
+                onOpenAdminDashboard = { navController.navigate(ROUTE_ADMIN) },
+                onAuthorClick = { uid ->
+                    if (uid == currentUser.uid) {
+                        selectedBottomTab = MainBottomTab.PROFILE
+                    } else {
+                        navController.navigate("peer_profile/$uid")
+                    }
+                },
+                onLikeClick = { post -> feedVm.toggleLike(post, currentUser) },
+                onCommentClick = { post -> feedVm.openComments(post) },
+                onBookmarkClick = { postId -> feedVm.toggleBookmark(postId) },
+                onReportPost = { post ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.POST,
+                        targetId = post.id,
+                        parentId = "",
+                        targetAuthorId = post.authorId,
+                        targetAuthorName = post.authorName,
+                        preview = post.content
+                    )
+                },
+                onDeletePost = { postId -> feedVm.deletePost(postId) },
+                roomsState = roomsState,
+                onOpenRoom = { roomId ->
+                    roomsChatVm.openRoom(roomId)
+                    navController.navigate("room_detail/$roomId")
+                },
+                onCreateRoom = { title, subject, desc ->
+                    roomsChatVm.createRoom(currentUser, title, subject, desc) { newRoomId ->
+                        roomsChatVm.openRoom(newRoomId)
+                        navController.navigate("room_detail/$newRoomId")
+                    }
+                },
+                notificationsState = notificationsState,
+                onMarkAllNotificationsRead = { sessionVm.markAllNotificationsRead(it) },
+                ownPosts = ownPosts,
+                bookmarkedPosts = bookmarkedPosts,
+                onLoadBookmarks = {
+                    scope.launch {
+                        bookmarkedPosts = feedVm.loadBookmarkedPosts(bookmarkedPostIds)
+                    }
+                },
+                onCopyIdFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                onUpdateBioAndName = { first, last, bio ->
+                    sessionVm.updateProfile(
+                        firstName = first,
+                        lastName = last,
+                        wilayaCode = currentUser.wilayaCode.toInt(),
+                        wilayaName = currentUser.wilayaName,
+                        level = currentUser.level,
+                        stream = currentUser.stream,
+                        cycle = currentUser.cycle,
+                        subject = currentUser.subject,
+                        cohortKey = currentUser.cohortKey,
+                        bio = bio
+                    )
+                },
+                onSignOut = onSignOut
+            )
+        }
+
+        composable(
+            route = ROUTE_ROOM_DETAIL,
+            arguments = listOf(navArgument("roomId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val roomId = backStackEntry.arguments?.getString("roomId").orEmpty()
+            LaunchedEffect(roomId) {
+                if (roomId.isNotBlank()) roomsChatVm.openRoom(roomId)
+            }
+            val roomState by roomsChatVm.activeRoomState.collectAsStateWithLifecycle()
+            val roomMsgsState by roomsChatVm.roomMessagesState.collectAsStateWithLifecycle()
+
+            RoomDetailScreen(
+                currentUser = currentUser,
+                roomState = roomState,
+                messagesState = roomMsgsState,
+                onBack = { navController.popBackStack() },
+                onAddStudentById = { room, shortId, onDone ->
+                    roomsChatVm.addStudentByShortId(room, currentUser, shortId, onDone)
+                },
+                onSendMessage = { room, content, onSent ->
+                    roomsChatVm.sendRoomMessage(room, currentUser, content, onSent)
+                },
+                onReportMessage = { msg ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.ROOM_MESSAGE,
+                        targetId = msg.id,
+                        parentId = msg.roomId,
+                        targetAuthorId = msg.authorId,
+                        targetAuthorName = msg.authorName,
+                        preview = msg.content
+                    )
+                }
+            )
+        }
+
+        composable(ROUTE_GENERAL_CHAT) {
+            val activeCohortId by roomsChatVm.activeCohortId.collectAsStateWithLifecycle()
+            val cohortMessagesState by roomsChatVm.cohortMessagesState.collectAsStateWithLifecycle()
+
+            GeneralChatScreen(
+                currentUser = currentUser,
+                activeCohortId = activeCohortId,
+                messagesState = cohortMessagesState,
+                onBack = { navController.popBackStack() },
+                onSelectCohort = { roomsChatVm.setCohortId(it) },
+                onSendMessage = { content, onSent ->
+                    roomsChatVm.sendCohortMessage(currentUser, content, onSent)
+                },
+                onReportMessage = { msg ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.CHAT_MESSAGE,
+                        targetId = msg.id,
+                        parentId = msg.cohortId,
+                        targetAuthorId = msg.authorId,
+                        targetAuthorName = msg.authorName,
+                        preview = msg.content
+                    )
+                }
+            )
+        }
+
+        composable(
+            route = ROUTE_PEER_PROFILE,
+            arguments = listOf(navArgument("userId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val targetUid = backStackEntry.arguments?.getString("userId").orEmpty()
+            var targetProfile by remember(targetUid) { mutableStateOf<UserProfile?>(null) }
+            val peerPosts by feedVm.observeUserPosts(targetUid).collectAsStateWithLifecycle(initialValue = emptyList())
+
+            LaunchedEffect(targetUid) {
+                targetProfile = feedVm.loadUserProfile(targetUid)
+            }
+
+            Scaffold(
+                containerColor = SurfaceBackground,
+                topBar = {
+                    TopAppBar(
+                        title = { Text(targetProfile?.fullName ?: "الملف الشخصي") },
+                        navigationIcon = {
+                            IconButton(onClick = { navController.popBackStack() }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
+                    )
+                }
+            ) { inner ->
+                Box(modifier = Modifier.padding(inner)) {
+                    val loaded = targetProfile
+                    if (loaded == null) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = RoyalBlue)
+                        }
+                    } else {
+                        ProfileScreen(
+                            profile = loaded,
+                            currentUser = currentUser,
+                            isOwnProfile = false,
+                            isAdmin = isAdmin,
+                            isFollowing = targetUid in followingIds,
+                            userPosts = peerPosts,
+                            bookmarkedPosts = emptyList(),
+                            likedPostIds = likedPostIds,
+                            bookmarkedPostIds = bookmarkedPostIds,
+                            onCopyIdFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                            onToggleFollow = {
+                                feedVm.toggleFollow(currentUser, targetUid)
+                                scope.launch { targetProfile = feedVm.loadUserProfile(targetUid) }
+                            },
+                            onUpdateBioAndName = { _, _, _ -> },
+                            onOpenAdminDashboard = {},
+                            onSignOut = {},
+                            onAuthorClick = {},
+                            onLikeClick = { post -> feedVm.toggleLike(post, currentUser) },
+                            onCommentClick = { post -> feedVm.openComments(post) },
+                            onBookmarkClick = { postId -> feedVm.toggleBookmark(postId) },
+                            onReportClick = { post ->
+                                pendingReport = PendingReportTarget(
+                                    targetType = ReportTargetType.POST,
+                                    targetId = post.id,
+                                    parentId = "",
+                                    targetAuthorId = post.authorId,
+                                    targetAuthorName = post.authorName,
+                                    preview = post.content
+                                )
+                            },
+                            onDeleteClick = {},
+                            onLoadBookmarks = {}
+                        )
+                    }
+                }
+            }
+        }
+
+        composable(ROUTE_ADMIN) {
+            val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
+            AdminDashboardScreen(
+                isAdmin = isAdmin,
+                currentUid = currentUser.uid,
+                reportsState = reportsState,
+                onBack = { navController.popBackStack() },
+                onResolveAndDelete = { adminVm.resolveAndDelete(it) },
+                onDismissReport = { adminVm.dismissReport(it) },
+                onSuspendUser = { adminVm.suspendUser(it) }
+            )
+        }
+    }
+
+    if (showCreatePostSheet) {
+        CreatePostSheet(
+            currentUser = currentUser,
+            isPublishing = isPublishing,
+            onDismiss = { showCreatePostSheet = false },
+            onPublish = { subjectTag, content, img ->
+                feedVm.createPost(currentUser, subjectTag, content, img) {
+                    showCreatePostSheet = false
+                }
+            }
+        )
+    }
+
+    selectedPostForComments?.let { post ->
+        CommentsBottomSheet(
+            post = post,
+            commentsState = commentsState,
+            onDismiss = { feedVm.closeComments() },
+            onAddComment = { text, onDone ->
+                feedVm.addComment(post, currentUser, text, onDone)
+            },
+            onReportComment = { comment ->
+                pendingReport = PendingReportTarget(
+                    targetType = ReportTargetType.COMMENT,
+                    targetId = comment.id,
+                    parentId = comment.postId,
+                    targetAuthorId = comment.authorId,
+                    targetAuthorName = comment.authorName,
+                    preview = comment.content
+                )
+            }
+        )
+    }
+
+    pendingReport?.let { target ->
+        ReportModalDialog(
+            targetPreview = target.preview,
+            onDismiss = { pendingReport = null },
+            onSubmit = { reason, details ->
+                feedVm.submitReport(
+                    reporter = currentUser,
+                    targetType = target.targetType,
+                    targetId = target.targetId,
+                    parentId = target.parentId,
+                    targetAuthorId = target.targetAuthorId,
+                    targetAuthorName = target.targetAuthorName,
+                    preview = target.preview,
+                    reason = reason,
+                    details = details
+                )
+                pendingReport = null
+            }
+        )
+    }
+}

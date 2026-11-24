@@ -1,0 +1,346 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.model.AppNotification
+import com.example.model.Post
+import com.example.model.PrivateRoom
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.MimoDzLogo
+import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueContainer
+import com.example.ui.theme.SurfaceBackground
+import com.example.viewmodel.FeedTab
+
+enum class MainBottomTab(
+    val labelAr: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME("الرئيسية", Icons.Filled.Home, Icons.Outlined.Home),
+    ROOMS("غرف الأساتذة", Icons.Filled.Groups, Icons.Outlined.Groups),
+    NOTIFICATIONS("الإشعارات", Icons.Filled.Notifications, Icons.Outlined.Notifications),
+    PROFILE("حسابي", Icons.Filled.Person, Icons.Outlined.Person)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen(
+    currentUser: UserProfile,
+    isAdmin: Boolean,
+    selectedBottomTab: MainBottomTab,
+    onSelectBottomTab: (MainBottomTab) -> Unit,
+    snackbarHostState: SnackbarHostState,
+    // Feed props
+    selectedFeedTab: FeedTab,
+    searchQuery: String,
+    feedState: UiState<List<Post>>,
+    likedPostIds: Set<String>,
+    bookmarkedPostIds: Set<String>,
+    onSelectFeedTab: (FeedTab) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onOpenCreatePost: () -> Unit,
+    onOpenGeneralChat: () -> Unit,
+    onOpenAdminDashboard: () -> Unit,
+    onAuthorClick: (String) -> Unit,
+    onLikeClick: (Post) -> Unit,
+    onCommentClick: (Post) -> Unit,
+    onBookmarkClick: (String) -> Unit,
+    onReportPost: (Post) -> Unit,
+    onDeletePost: (String) -> Unit,
+    // Rooms props
+    roomsState: UiState<List<PrivateRoom>>,
+    onOpenRoom: (String) -> Unit,
+    onCreateRoom: (String, String, String) -> Unit,
+    // Notifications props
+    notificationsState: UiState<List<AppNotification>>,
+    onMarkAllNotificationsRead: (List<AppNotification>) -> Unit,
+    // Profile props
+    ownPosts: List<Post>,
+    bookmarkedPosts: List<Post>,
+    onLoadBookmarks: () -> Unit,
+    onCopyIdFeedback: (String) -> Unit,
+    onUpdateBioAndName: (String, String, String) -> Unit,
+    onSignOut: () -> Unit
+) {
+    var searchVisible by remember { mutableStateOf(false) }
+
+    val unreadCount = remember(notificationsState) {
+        (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
+    }
+
+    Scaffold(
+        containerColor = SurfaceBackground,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = {
+                        MimoDzLogo(iconSize = 32.dp, compact = true)
+                    },
+                    actions = {
+                        if (isAdmin) {
+                            IconButton(
+                                onClick = onOpenAdminDashboard,
+                                modifier = Modifier.testTag("topbar_admin_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AdminPanelSettings,
+                                    contentDescription = "الإدارة",
+                                    tint = EmeraldGreen
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenGeneralChat,
+                            modifier = Modifier.testTag("topbar_chat_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Forum,
+                                contentDescription = "الدردشة العامة",
+                                tint = RoyalBlue
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                searchVisible = !searchVisible
+                                if (!searchVisible) onSearchQueryChange("")
+                            },
+                            modifier = Modifier.testTag("topbar_search_button")
+                        ) {
+                            Icon(
+                                imageVector = if (searchVisible) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = "بحث",
+                                tint = MutedSlate
+                            )
+                        }
+                        IconButton(
+                            onClick = { onSelectBottomTab(MainBottomTab.NOTIFICATIONS) },
+                            modifier = Modifier.testTag("topbar_notifications_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadCount > 0) {
+                                        Badge(containerColor = DangerRed) {
+                                            Text(
+                                                text = if (unreadCount > 9) "9+" else unreadCount.toString(),
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Notifications,
+                                    contentDescription = "الإشعارات",
+                                    tint = MutedSlate
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
+                )
+
+                AnimatedVisibility(visible = searchVisible) {
+                    Surface(color = CardWhite, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            placeholder = { Text("ابحث في المنشورات، المواد، أو الأسماء...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("feed_search_input")
+                        )
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar(
+                containerColor = CardWhite,
+                tonalElevation = 4.dp,
+                windowInsets = WindowInsets.navigationBars
+            ) {
+                MainBottomTab.entries.forEach { tab ->
+                    val selected = tab == selectedBottomTab
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { onSelectBottomTab(tab) },
+                        modifier = Modifier.testTag("bottom_tab_${tab.name}"),
+                        icon = {
+                            if (tab == MainBottomTab.NOTIFICATIONS && unreadCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(containerColor = DangerRed) {
+                                            Text(
+                                                text = if (unreadCount > 9) "9+" else unreadCount.toString(),
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.labelAr
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.labelAr
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = tab.labelAr,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                maxLines = 1
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = RoyalBlue,
+                            selectedTextColor = RoyalBlue,
+                            indicatorColor = RoyalBlueContainer,
+                            unselectedIconColor = MutedSlate,
+                            unselectedTextColor = MutedSlate
+                        )
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when (selectedBottomTab) {
+                MainBottomTab.HOME -> {
+                    FeedScreen(
+                        currentUser = currentUser,
+                        selectedTab = selectedFeedTab,
+                        searchQuery = searchQuery,
+                        feedState = feedState,
+                        likedPostIds = likedPostIds,
+                        bookmarkedPostIds = bookmarkedPostIds,
+                        onSelectTab = onSelectFeedTab,
+                        onOpenCreatePost = onOpenCreatePost,
+                        onOpenGeneralChat = onOpenGeneralChat,
+                        onAuthorClick = onAuthorClick,
+                        onLikeClick = onLikeClick,
+                        onCommentClick = onCommentClick,
+                        onBookmarkClick = onBookmarkClick,
+                        onReportClick = onReportPost,
+                        onDeleteClick = onDeletePost
+                    )
+                }
+
+                MainBottomTab.ROOMS -> {
+                    RoomsScreen(
+                        currentUser = currentUser,
+                        roomsState = roomsState,
+                        onOpenRoom = onOpenRoom,
+                        onOpenGeneralChat = onOpenGeneralChat,
+                        onCreateRoom = onCreateRoom
+                    )
+                }
+
+                MainBottomTab.NOTIFICATIONS -> {
+                    NotificationsScreen(
+                        notificationsState = notificationsState,
+                        onMarkAllRead = onMarkAllNotificationsRead
+                    )
+                }
+
+                MainBottomTab.PROFILE -> {
+                    ProfileScreen(
+                        profile = currentUser,
+                        currentUser = currentUser,
+                        isOwnProfile = true,
+                        isAdmin = isAdmin,
+                        isFollowing = false,
+                        userPosts = ownPosts,
+                        bookmarkedPosts = bookmarkedPosts,
+                        likedPostIds = likedPostIds,
+                        bookmarkedPostIds = bookmarkedPostIds,
+                        onCopyIdFeedback = onCopyIdFeedback,
+                        onToggleFollow = {},
+                        onUpdateBioAndName = onUpdateBioAndName,
+                        onOpenAdminDashboard = onOpenAdminDashboard,
+                        onSignOut = onSignOut,
+                        onAuthorClick = onAuthorClick,
+                        onLikeClick = onLikeClick,
+                        onCommentClick = onCommentClick,
+                        onBookmarkClick = onBookmarkClick,
+                        onReportClick = onReportPost,
+                        onDeleteClick = onDeletePost,
+                        onLoadBookmarks = onLoadBookmarks
+                    )
+                }
+            }
+        }
+    }
+}

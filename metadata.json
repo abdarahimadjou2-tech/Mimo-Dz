@@ -1,0 +1,6 @@
+{
+  "name": "MIMO DZ",
+  "description": "منصة تعليمية اجتماعية جزائرية للتلاميذ والأساتذة مع غرف خاصة، دردشة عامة، ومشاركة الدروس والملخصات",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

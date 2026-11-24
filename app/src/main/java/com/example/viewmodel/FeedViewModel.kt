@@ -1,0 +1,283 @@
+package com.example.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.FirestoreRepository
+import com.example.model.Comment
+import com.example.model.Post
+import com.example.model.ReportTargetType
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class FeedTab(val labelAr: String) {
+    COHORT("شعبتي (وطنياً)"),
+    WILAYA("ولايتي"),
+    FOLLOWING("أتابعهم")
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class FeedViewModel(
+    private val repository: FirestoreRepository,
+    private val currentUserId: String
+) : ViewModel() {
+
+    private val _selectedTab = MutableStateFlow(FeedTab.COHORT)
+    val selectedTab: StateFlow<FeedTab> = _selectedTab.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _cohortFilter = MutableStateFlow("3AS_SCI")
+    private val _wilayaFilter = MutableStateFlow(16L)
+
+    private val _actionMessage = MutableStateFlow<String?>(null)
+    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    private val _isPublishing = MutableStateFlow(false)
+    val isPublishing: StateFlow<Boolean> = _isPublishing.asStateFlow()
+
+    val likedPostIds: StateFlow<Set<String>> = repository.observeLikedPostIds()
+        .catch { error ->
+            val firestoreError = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptySet())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val bookmarkedPostIds: StateFlow<Set<String>> = repository.observeBookmarkedPostIds()
+        .catch { error ->
+            val firestoreError = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptySet())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val followingIds: StateFlow<Set<String>> = repository.observeFollowingIds()
+        .catch { error ->
+            val firestoreError = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptySet())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val feedPostsState: StateFlow<UiState<List<Post>>> = combine(
+        _selectedTab,
+        _cohortFilter,
+        _wilayaFilter,
+        followingIds
+    ) { tab, cohort, wilaya, following ->
+        Quadruple(tab, cohort, wilaya, following)
+    }.flatMapLatest { (tab, cohort, wilaya, following) ->
+        when (tab) {
+            FeedTab.COHORT -> repository.observeCohortPosts(cohort)
+                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المنشورات"))
+                }
+
+            FeedTab.WILAYA -> repository.observeWilayaPosts(wilaya)
+                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل منشورات الولاية"))
+                }
+
+            FeedTab.FOLLOWING -> flow {
+                if (following.isEmpty()) {
+                    emit(UiState.Success(emptyList()))
+                } else {
+                    emit(UiState.Loading)
+                    val res = repository.fetchPostsByAuthors(following.toList())
+                    res.fold(
+                        onSuccess = { emit(UiState.Success(it)) },
+                        onFailure = { emit(UiState.Error(it.localizedMessage ?: "تعذر تحميل منشورات المتابَعين")) }
+                    )
+                }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    private val _selectedPostForComments = MutableStateFlow<Post?>(null)
+    val selectedPostForComments: StateFlow<Post?> = _selectedPostForComments.asStateFlow()
+
+    val commentsState: StateFlow<UiState<List<Comment>>> = _selectedPostForComments
+        .flatMapLatest { post ->
+            if (post == null) {
+                flow { emit(UiState.Success(emptyList())) }
+            } else {
+                repository.observeComments(post.id)
+                    .map<List<Comment>, UiState<List<Comment>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل التعليقات"))
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    fun syncProfileFilters(profile: UserProfile) {
+        if (_cohortFilter.value != profile.cohortKey) {
+            _cohortFilter.value = profile.cohortKey
+        }
+        if (_wilayaFilter.value != profile.wilayaCode) {
+            _wilayaFilter.value = profile.wilayaCode
+        }
+    }
+
+    fun selectTab(tab: FeedTab) {
+        _selectedTab.value = tab
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun clearMessage() {
+        _actionMessage.value = null
+    }
+
+    fun openComments(post: Post) {
+        _selectedPostForComments.value = post
+    }
+
+    fun closeComments() {
+        _selectedPostForComments.value = null
+    }
+
+    fun createPost(
+        author: UserProfile,
+        subjectTag: String,
+        content: String,
+        imageBase64: String = "",
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isPublishing.value = true
+            val res = repository.createPost(author, subjectTag, content, imageBase64)
+            _isPublishing.value = false
+            res.onSuccess {
+                _actionMessage.value = "تم نشر مشاركتك بنجاح"
+                onDone()
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "تعذر النشر"
+            }
+        }
+    }
+
+    fun toggleLike(post: Post, actor: UserProfile) {
+        val currentlyLiked = post.id in likedPostIds.value
+        viewModelScope.launch {
+            repository.toggleLike(post, actor, currentlyLiked)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث الإعجاب" }
+        }
+    }
+
+    fun toggleBookmark(postId: String) {
+        val currentlyBookmarked = postId in bookmarkedPostIds.value
+        viewModelScope.launch {
+            val res = repository.toggleBookmark(postId, currentlyBookmarked)
+            res.onSuccess {
+                _actionMessage.value = if (currentlyBookmarked) "تمت الإزالة من المحفوظات" else "تم الحفظ في المحفوظات"
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "تعذر الحفظ"
+            }
+        }
+    }
+
+    fun addComment(post: Post, author: UserProfile, content: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val res = repository.addComment(post, author, content)
+            res.onSuccess { onDone() }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر إرسال التعليق" }
+        }
+    }
+
+    fun deletePost(postId: String) {
+        viewModelScope.launch {
+            repository.deletePost(postId)
+                .onSuccess { _actionMessage.value = "تم حذف المنشور" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر حذف المنشور" }
+        }
+    }
+
+    fun toggleFollow(actor: UserProfile, targetUid: String) {
+        val isFollowing = targetUid in followingIds.value
+        viewModelScope.launch {
+            repository.toggleFollow(actor, targetUid, isFollowing)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث المتابعة" }
+        }
+    }
+
+    fun submitReport(
+        reporter: UserProfile,
+        targetType: ReportTargetType,
+        targetId: String,
+        parentId: String,
+        targetAuthorId: String,
+        targetAuthorName: String,
+        preview: String,
+        reason: String,
+        details: String
+    ) {
+        viewModelScope.launch {
+            val res = repository.submitReport(
+                reporter = reporter,
+                targetType = targetType,
+                targetId = targetId,
+                parentId = parentId,
+                targetAuthorId = targetAuthorId,
+                targetAuthorName = targetAuthorName,
+                targetContentPreview = preview,
+                reason = reason,
+                details = details
+            )
+            _actionMessage.value = if (res.isSuccess) {
+                "تم إرسال البلاغ للإدارة بنجاح"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر إرسال البلاغ"
+            }
+        }
+    }
+
+    fun observeUserPosts(uid: String) = repository.observeUserPosts(uid)
+
+    suspend fun loadBookmarkedPosts(ids: Set<String>): List<Post> {
+        return repository.fetchPostsByIds(ids.toList()).getOrDefault(emptyList())
+    }
+
+    suspend fun loadUserProfile(uid: String): UserProfile? {
+        return repository.getUserProfile(uid).getOrNull()
+    }
+}
+
+private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

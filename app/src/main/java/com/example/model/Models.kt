@@ -1,0 +1,200 @@
+package com.example.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class UserRole {
+    STUDENT,
+    TEACHER
+}
+
+enum class ReportTargetType {
+    POST,
+    COMMENT,
+    CHAT_MESSAGE,
+    ROOM_MESSAGE
+}
+
+enum class ReportStatus {
+    PENDING,
+    RESOLVED,
+    DISMISSED
+}
+
+enum class NotificationType {
+    LIKE,
+    COMMENT,
+    FOLLOW,
+    ROOM_INVITE
+}
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val shortId: String = "",
+    val firstName: String = "",
+    val lastName: String = "",
+    val role: String = UserRole.STUDENT.name,
+    val verifiedTeacher: Boolean = false,
+    val wilayaCode: Long = 16L,
+    val wilayaName: String = "16 الجزائر",
+    val level: String = "",
+    val stream: String = "",
+    val cycle: String = "",
+    val subject: String = "",
+    val cohortKey: String = "3AS_SCI",
+    val bio: String = "",
+    val followersCount: Long = 0L,
+    val followingCount: Long = 0L,
+    val postsCount: Long = 0L,
+    val suspended: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val fullName: String
+        get() = "$firstName $lastName".trim()
+
+    val isTeacherRole: Boolean
+        get() = role == UserRole.TEACHER.name
+
+    val subtitleLabel: String
+        get() = if (isTeacherRole) {
+            "أستاذ $subject ($cycle) • $wilayaName"
+        } else {
+            val streamPart = if (stream.isNotBlank()) " - $stream" else ""
+            "$level$streamPart • $wilayaName"
+        }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ShortIdEntry(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val shortId: String = "",
+    val fullName: String = "",
+    val role: String = UserRole.STUDENT.name,
+    val level: String = "",
+    val wilayaName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Post(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorShortId: String = "",
+    val authorVerifiedTeacher: Boolean = false,
+    val authorSubject: String = "",
+    val authorWilaya: String = "",
+    val authorLevel: String = "",
+    val authorStream: String = "",
+    val cohortKey: String = "3AS_SCI",
+    val wilayaCode: Long = 16L,
+    val subjectTag: String = "",
+    val content: String = "",
+    val imageBase64: String = "",
+    val likesCount: Long = 0L,
+    val commentsCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Comment(
+    @DocumentId val id: String = "",
+    val postId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorVerifiedTeacher: Boolean = false,
+    val authorSubject: String = "",
+    val content: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PrivateRoom(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val subject: String = "",
+    val description: String = "",
+    val teacherId: String = "",
+    val teacherName: String = "",
+    val memberIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RoomMessage(
+    @DocumentId val id: String = "",
+    val roomId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorVerifiedTeacher: Boolean = false,
+    val content: String = "",
+    val memberIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CohortMessage(
+    @DocumentId val id: String = "",
+    val cohortId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorVerifiedTeacher: Boolean = false,
+    val authorWilaya: String = "",
+    val content: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppNotification(
+    @DocumentId val id: String = "",
+    val targetUserId: String = "",
+    val actorId: String = "",
+    val actorName: String = "",
+    val type: String = NotificationType.LIKE.name,
+    val message: String = "",
+    val referenceId: String = "",
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Report(
+    @DocumentId val id: String = "",
+    val reporterId: String = "",
+    val reporterName: String = "",
+    val targetType: String = ReportTargetType.POST.name,
+    val targetId: String = "",
+    val parentId: String = "",
+    val targetAuthorId: String = "",
+    val targetAuthorName: String = "",
+    val targetContentPreview: String = "",
+    val reason: String = "",
+    val details: String = "",
+    val status: String = ReportStatus.PENDING.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

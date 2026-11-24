@@ -1,0 +1,1143 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.model.AppNotification
+import com.example.model.CohortMessage
+import com.example.model.Comment
+import com.example.model.NotificationType
+import com.example.model.Post
+import com.example.model.PrivateRoom
+import com.example.model.Report
+import com.example.model.ReportStatus
+import com.example.model.ReportTargetType
+import com.example.model.RoomMessage
+import com.example.model.ShortIdEntry
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import kotlin.random.Random
+
+class FirestoreRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً")
+    }
+
+    private fun <T> Flow<T>.handleStreamErrors(
+        operationType: OperationType,
+        path: String,
+        uid: String
+    ): Flow<T> = catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, operationType, path)
+        }
+        throw error
+    }
+
+    // --- USER PROFILE & ONBOARDING ---
+
+    fun observeUserProfile(targetUid: String): Flow<UserProfile?> = flow {
+        val uid = requireUserId()
+        require(targetUid.isNotBlank())
+        val path = "users/$targetUid"
+        emitAll(
+            db.collection("users").document(targetUid)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            UserProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .handleStreamErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    suspend fun getUserProfile(targetUid: String): Result<UserProfile?> {
+        val path = "users/$targetUid"
+        return try {
+            requireUserId()
+            val snap = db.collection("users").document(targetUid).get().await()
+            val profile = if (snap.exists()) {
+                snap.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } else null
+            Result.success(profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun generateUniqueShortId(): String {
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        repeat(8) {
+            val suffix = (1..4).map { chars[Random.nextInt(chars.length)] }.joinToString("")
+            val candidate = "DZ-$suffix"
+            val existing = db.collection("short_ids").document(candidate).get().await()
+            if (!existing.exists()) return candidate
+        }
+        return "DZ-${(1000..9999).random()}"
+    }
+
+    suspend fun createUserProfile(
+        firstName: String,
+        lastName: String,
+        role: UserRole,
+        wilayaCode: Int,
+        wilayaName: String,
+        level: String,
+        stream: String,
+        cycle: String,
+        subject: String,
+        cohortKey: String
+    ): Result<UserProfile> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}"
+        return try {
+            val currentUid = requireUserId()
+            val cleanFirst = firstName.trim().take(40)
+            val cleanLast = lastName.trim().take(40)
+            require(cleanFirst.isNotEmpty() && cleanLast.isNotEmpty()) {
+                "يرجى إدخال الاسم واللقب"
+            }
+
+            val shortId = generateUniqueShortId()
+            val isTeacher = role == UserRole.TEACHER
+
+            val userPayload = mapOf(
+                "uid" to currentUid,
+                "shortId" to shortId,
+                "firstName" to cleanFirst,
+                "lastName" to cleanLast,
+                "role" to role.name,
+                "verifiedTeacher" to isTeacher,
+                "wilayaCode" to wilayaCode.toLong(),
+                "wilayaName" to wilayaName,
+                "level" to level,
+                "stream" to stream,
+                "cycle" to cycle,
+                "subject" to subject,
+                "cohortKey" to cohortKey,
+                "bio" to "",
+                "followersCount" to 0L,
+                "followingCount" to 0L,
+                "postsCount" to 0L,
+                "suspended" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            val shortIdPayload = mapOf(
+                "uid" to currentUid,
+                "shortId" to shortId,
+                "fullName" to "$cleanFirst $cleanLast",
+                "role" to role.name,
+                "level" to if (isTeacher) subject else level,
+                "wilayaName" to wilayaName,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+
+            val batch = db.batch()
+            batch.set(db.collection("users").document(currentUid), userPayload)
+            batch.set(db.collection("short_ids").document(shortId), shortIdPayload)
+            batch.commit().await()
+
+            val createdSnap = db.collection("users").document(currentUid).get().await()
+            val created = createdSnap.toObject(
+                UserProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: UserProfile(
+                uid = currentUid,
+                shortId = shortId,
+                firstName = cleanFirst,
+                lastName = cleanLast,
+                role = role.name,
+                verifiedTeacher = isTeacher,
+                wilayaCode = wilayaCode.toLong(),
+                wilayaName = wilayaName,
+                level = level,
+                stream = stream,
+                cycle = cycle,
+                subject = subject,
+                cohortKey = cohortKey
+            )
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserProfileDetails(
+        firstName: String,
+        lastName: String,
+        wilayaCode: Int,
+        wilayaName: String,
+        level: String,
+        stream: String,
+        cycle: String,
+        subject: String,
+        cohortKey: String,
+        bio: String
+    ): Result<Unit> {
+        val path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val cleanFirst = firstName.trim().take(40)
+            val cleanLast = lastName.trim().take(40)
+            require(cleanFirst.isNotEmpty() && cleanLast.isNotEmpty()) {
+                "يرجى إدخال الاسم واللقب"
+            }
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "firstName" to cleanFirst,
+                    "lastName" to cleanLast,
+                    "wilayaCode" to wilayaCode.toLong(),
+                    "wilayaName" to wilayaName,
+                    "level" to level,
+                    "stream" to stream,
+                    "cycle" to cycle,
+                    "subject" to subject,
+                    "cohortKey" to cohortKey,
+                    "bio" to bio.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun findUserByShortId(rawShortId: String): Result<ShortIdEntry?> {
+        val normalized = rawShortId.trim().removePrefix("#").uppercase()
+        val path = "short_ids/$normalized"
+        return try {
+            requireUserId()
+            if (normalized.isBlank()) return Result.success(null)
+            val snap = db.collection("short_ids").document(normalized).get().await()
+            val entry = if (snap.exists()) {
+                snap.toObject(
+                    ShortIdEntry::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } else null
+            Result.success(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- FEED POSTS ---
+
+    fun observeCohortPosts(cohortKey: String, limitCount: Long = 40L): Flow<List<Post>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("posts")
+                .whereEqualTo("cohortKey", cohortKey)
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        Post::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "posts", uid)
+        )
+    }
+
+    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 40L): Flow<List<Post>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("posts")
+                .whereEqualTo("wilayaCode", wilayaCode)
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        Post::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "posts", uid)
+        )
+    }
+
+    fun observeUserPosts(authorUid: String): Flow<List<Post>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("posts")
+                .whereEqualTo("authorId", authorUid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        Post::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "posts", uid)
+        )
+    }
+
+    suspend fun fetchPostsByAuthors(authorIds: List<String>): Result<List<Post>> {
+        return try {
+            requireUserId()
+            if (authorIds.isEmpty()) return Result.success(emptyList())
+            val chunks = authorIds.distinct().chunked(10)
+            val allPosts = mutableListOf<Post>()
+            for (chunk in chunks) {
+                val snap = db.collection("posts")
+                    .whereIn("authorId", chunk)
+                    .get()
+                    .await()
+                allPosts += snap.toObjects(
+                    Post::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            Result.success(allPosts.sortedByDescending { it.createdAt ?: Timestamp(0, 0) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchPostsByIds(postIds: List<String>): Result<List<Post>> {
+        return try {
+            requireUserId()
+            if (postIds.isEmpty()) return Result.success(emptyList())
+            val posts = mutableListOf<Post>()
+            for (postId in postIds.distinct().take(30)) {
+                val snap = db.collection("posts").document(postId).get().await()
+                if (snap.exists()) {
+                    snap.toObject(
+                        Post::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.let { posts += it }
+                }
+            }
+            Result.success(posts.sortedByDescending { it.createdAt ?: Timestamp(0, 0) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "posts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createPost(
+        author: UserProfile,
+        subjectTag: String,
+        content: String,
+        imageBase64: String = ""
+    ): Result<Unit> {
+        var docPath = "posts"
+        return try {
+            val uid = requireUserId()
+            check(uid == author.uid)
+            val cleanContent = content.trim().take(4000)
+            require(cleanContent.isNotEmpty()) { "لا يمكن نشر منشور فارغ" }
+            require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+
+            val postRef = db.collection("posts").document()
+            docPath = postRef.path
+            val payload = mutableMapOf<String, Any>(
+                "authorId" to uid,
+                "authorName" to author.fullName,
+                "authorShortId" to author.shortId,
+                "authorVerifiedTeacher" to author.verifiedTeacher,
+                "authorSubject" to author.subject,
+                "authorWilaya" to author.wilayaName,
+                "authorLevel" to author.level,
+                "authorStream" to author.stream,
+                "cohortKey" to author.cohortKey,
+                "wilayaCode" to author.wilayaCode,
+                "subjectTag" to subjectTag.ifBlank { "عام" },
+                "content" to cleanContent,
+                "likesCount" to 0L,
+                "commentsCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (imageBase64.isNotBlank()) {
+                payload["imageBase64"] = imageBase64
+            }
+
+            val batch = db.batch()
+            batch.set(postRef, payload)
+            batch.update(
+                db.collection("users").document(uid),
+                mapOf(
+                    "postsCount" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePost(postId: String): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            val uid = requireUserId()
+            val batch = db.batch()
+            batch.delete(db.collection("posts").document(postId))
+            batch.update(
+                db.collection("users").document(uid),
+                mapOf(
+                    "postsCount" to FieldValue.increment(-1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- LIKES, BOOKMARKS, FOLLOWS ---
+
+    fun observeLikedPostIds(): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("post_likes")
+                .whereEqualTo("userId", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { it.getString("postId") }.toSet()
+                }
+                .handleStreamErrors(OperationType.LIST, "post_likes", uid)
+        )
+    }
+
+    suspend fun toggleLike(post: Post, actor: UserProfile, isCurrentlyLiked: Boolean): Result<Unit> {
+        val likeId = "${post.id}_${actor.uid}"
+        val path = "post_likes/$likeId"
+        return try {
+            val uid = requireUserId()
+            check(uid == actor.uid)
+            val likeRef = db.collection("post_likes").document(likeId)
+            val postRef = db.collection("posts").document(post.id)
+
+            val batch = db.batch()
+            if (isCurrentlyLiked) {
+                batch.delete(likeRef)
+                batch.update(postRef, mapOf("likesCount" to FieldValue.increment(-1L)))
+            } else {
+                batch.set(
+                    likeRef,
+                    mapOf(
+                        "postId" to post.id,
+                        "userId" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.update(postRef, mapOf("likesCount" to FieldValue.increment(1L)))
+
+                if (post.authorId != uid) {
+                    val notifRef = db.collection("users").document(post.authorId)
+                        .collection("notifications").document()
+                    batch.set(
+                        notifRef,
+                        mapOf(
+                            "targetUserId" to post.authorId,
+                            "actorId" to uid,
+                            "actorName" to actor.fullName,
+                            "type" to NotificationType.LIKE.name,
+                            "message" to "أعجب ${actor.fullName} بمنشورك في ${post.subjectTag}",
+                            "referenceId" to post.id,
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeBookmarkedPostIds(): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/bookmarks"
+        emitAll(
+            db.collection("users").document(uid).collection("bookmarks")
+                .snapshots()
+                .map { snap -> snap.documents.map { it.id }.toSet() }
+                .handleStreamErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun toggleBookmark(postId: String, isBookmarked: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}/bookmarks/$postId"
+        return try {
+            val currentUid = requireUserId()
+            val ref = db.collection("users").document(currentUid)
+                .collection("bookmarks").document(postId)
+            if (isBookmarked) {
+                ref.delete().await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "postId" to postId,
+                        "userId" to currentUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeFollowingIds(): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("follows")
+                .whereEqualTo("followerId", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { it.getString("targetId") }.toSet()
+                }
+                .handleStreamErrors(OperationType.LIST, "follows", uid)
+        )
+    }
+
+    suspend fun toggleFollow(
+        actor: UserProfile,
+        targetUid: String,
+        isFollowing: Boolean
+    ): Result<Unit> {
+        val followId = "${actor.uid}_$targetUid"
+        val path = "follows/$followId"
+        return try {
+            val uid = requireUserId()
+            check(uid == actor.uid && uid != targetUid)
+            val followRef = db.collection("follows").document(followId)
+            val actorRef = db.collection("users").document(uid)
+            val targetRef = db.collection("users").document(targetUid)
+
+            val batch = db.batch()
+            if (isFollowing) {
+                batch.delete(followRef)
+                batch.update(targetRef, mapOf("followersCount" to FieldValue.increment(-1L)))
+                batch.update(
+                    actorRef,
+                    mapOf(
+                        "followingCount" to FieldValue.increment(-1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.set(
+                    followRef,
+                    mapOf(
+                        "followerId" to uid,
+                        "targetId" to targetUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.update(targetRef, mapOf("followersCount" to FieldValue.increment(1L)))
+                batch.update(
+                    actorRef,
+                    mapOf(
+                        "followingCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                val notifRef = targetRef.collection("notifications").document()
+                batch.set(
+                    notifRef,
+                    mapOf(
+                        "targetUserId" to targetUid,
+                        "actorId" to uid,
+                        "actorName" to actor.fullName,
+                        "type" to NotificationType.FOLLOW.name,
+                        "message" to "بدأ ${actor.fullName} بمتابعتك",
+                        "referenceId" to uid,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- COMMENTS ---
+
+    fun observeComments(postId: String): Flow<List<Comment>> = flow {
+        val uid = requireUserId()
+        val path = "posts/$postId/comments"
+        emitAll(
+            db.collection("posts").document(postId).collection("comments")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        Comment::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun addComment(
+        post: Post,
+        author: UserProfile,
+        content: String
+    ): Result<Unit> {
+        val path = "posts/${post.id}/comments"
+        return try {
+            val uid = requireUserId()
+            val clean = content.trim().take(1500)
+            require(clean.isNotEmpty()) { "يرجى كتابة تعليق" }
+
+            val commentRef = db.collection("posts").document(post.id)
+                .collection("comments").document()
+            val batch = db.batch()
+            batch.set(
+                commentRef,
+                mapOf(
+                    "postId" to post.id,
+                    "authorId" to uid,
+                    "authorName" to author.fullName,
+                    "authorVerifiedTeacher" to author.verifiedTeacher,
+                    "authorSubject" to author.subject,
+                    "content" to clean,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("posts").document(post.id),
+                mapOf("commentsCount" to FieldValue.increment(1L))
+            )
+            if (post.authorId != uid) {
+                val notifRef = db.collection("users").document(post.authorId)
+                    .collection("notifications").document()
+                batch.set(
+                    notifRef,
+                    mapOf(
+                        "targetUserId" to post.authorId,
+                        "actorId" to uid,
+                        "actorName" to author.fullName,
+                        "type" to NotificationType.COMMENT.name,
+                        "message" to "علّق ${author.fullName} على منشورك: ${clean.take(40)}",
+                        "referenceId" to post.id,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- PRIVATE TEACHER ROOMS ---
+
+    fun observeMyRooms(): Flow<List<PrivateRoom>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("rooms")
+                .whereArrayContains("memberIds", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        PrivateRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "rooms", uid)
+        )
+    }
+
+    fun observeRoom(roomId: String): Flow<PrivateRoom?> = flow {
+        val uid = requireUserId()
+        val path = "rooms/$roomId"
+        emitAll(
+            db.collection("rooms").document(roomId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(
+                            PrivateRoom::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .handleStreamErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    suspend fun createRoom(
+        teacher: UserProfile,
+        title: String,
+        subject: String,
+        description: String
+    ): Result<String> {
+        var path = "rooms"
+        return try {
+            val uid = requireUserId()
+            require(teacher.isTeacherRole) { "إنشاء الغرف متاح للأساتذة فقط" }
+            val cleanTitle = title.trim().take(100)
+            require(cleanTitle.length >= 2) { "عنوان الغرفة قصير جداً" }
+
+            val ref = db.collection("rooms").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "title" to cleanTitle,
+                    "subject" to subject.ifBlank { teacher.subject.ifBlank { "عام" } },
+                    "description" to description.trim().take(500),
+                    "teacherId" to uid,
+                    "teacherName" to teacher.fullName,
+                    "memberIds" to listOf(uid),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addStudentToRoomByShortId(
+        room: PrivateRoom,
+        teacher: UserProfile,
+        rawShortId: String
+    ): Result<ShortIdEntry> {
+        val normalized = rawShortId.trim().removePrefix("#").uppercase()
+        val path = "rooms/${room.id}"
+        return try {
+            val uid = requireUserId()
+            require(room.teacherId == uid) { "فقط أستاذ الغرفة يمكنه إضافة التلاميذ" }
+            val lookupSnap = db.collection("short_ids").document(normalized).get().await()
+            if (!lookupSnap.exists()) {
+                return Result.failure(IllegalArgumentException("لم يتم العثور على مستخدم بالمعرف $normalized"))
+            }
+            val entry = lookupSnap.toObject(
+                ShortIdEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: return Result.failure(IllegalArgumentException("تعذر قراءة بيانات التلميذ"))
+
+            val batch = db.batch()
+            batch.update(
+                db.collection("rooms").document(room.id),
+                mapOf(
+                    "memberIds" to FieldValue.arrayUnion(entry.uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            // Keep denormalized memberIds on existing room messages in sync
+            val existingMsgs = db.collection("rooms").document(room.id)
+                .collection("messages")
+                .whereArrayContains("memberIds", uid)
+                .get()
+                .await()
+            for (msgDoc in existingMsgs.documents) {
+                batch.update(
+                    msgDoc.reference,
+                    mapOf("memberIds" to FieldValue.arrayUnion(entry.uid))
+                )
+            }
+            if (entry.uid != uid) {
+                val notifRef = db.collection("users").document(entry.uid)
+                    .collection("notifications").document()
+                batch.set(
+                    notifRef,
+                    mapOf(
+                        "targetUserId" to entry.uid,
+                        "actorId" to uid,
+                        "actorName" to teacher.fullName,
+                        "type" to NotificationType.ROOM_INVITE.name,
+                        "message" to "أضافك الأستاذ ${teacher.fullName} إلى غرفة: ${room.title}",
+                        "referenceId" to room.id,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeRoomMessages(roomId: String): Flow<List<RoomMessage>> = flow {
+        val uid = requireUserId()
+        val path = "rooms/$roomId/messages"
+        emitAll(
+            db.collection("rooms").document(roomId).collection("messages")
+                .whereArrayContains("memberIds", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        RoomMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun sendRoomMessage(
+        room: PrivateRoom,
+        author: UserProfile,
+        content: String
+    ): Result<Unit> {
+        val path = "rooms/${room.id}/messages"
+        return try {
+            val uid = requireUserId()
+            val clean = content.trim().take(3000)
+            require(clean.isNotEmpty())
+            val ref = db.collection("rooms").document(room.id).collection("messages").document()
+            val members = if (uid in room.memberIds) room.memberIds else room.memberIds + uid
+            ref.set(
+                mapOf(
+                    "roomId" to room.id,
+                    "authorId" to uid,
+                    "authorName" to author.fullName,
+                    "authorVerifiedTeacher" to author.verifiedTeacher,
+                    "content" to clean,
+                    "memberIds" to members,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- GENERAL COHORT CHAT ---
+
+    fun observeCohortMessages(cohortId: String): Flow<List<CohortMessage>> = flow {
+        val uid = requireUserId()
+        val path = "cohort_chats/$cohortId/messages"
+        emitAll(
+            db.collection("cohort_chats").document(cohortId).collection("messages")
+                .whereEqualTo("cohortId", cohortId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        CohortMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun sendCohortMessage(
+        cohortId: String,
+        author: UserProfile,
+        content: String
+    ): Result<Unit> {
+        val path = "cohort_chats/$cohortId/messages"
+        return try {
+            val uid = requireUserId()
+            val clean = content.trim().take(1500)
+            require(clean.isNotEmpty())
+            val ref = db.collection("cohort_chats").document(cohortId)
+                .collection("messages").document()
+            ref.set(
+                mapOf(
+                    "cohortId" to cohortId,
+                    "authorId" to uid,
+                    "authorName" to author.fullName,
+                    "authorVerifiedTeacher" to author.verifiedTeacher,
+                    "authorWilaya" to author.wilayaName,
+                    "content" to clean,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- NOTIFICATIONS ---
+
+    fun observeNotifications(): Flow<List<AppNotification>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/notifications"
+        emitAll(
+            db.collection("users").document(uid).collection("notifications")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AppNotification::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun markAllNotificationsRead(unreadIds: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}/notifications"
+        return try {
+            val currentUid = requireUserId()
+            if (unreadIds.isEmpty()) return Result.success(Unit)
+            val batch = db.batch()
+            for (notifId in unreadIds.take(50)) {
+                val ref = db.collection("users").document(currentUid)
+                    .collection("notifications").document(notifId)
+                batch.update(ref, mapOf("read" to true))
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- REPORTS & ADMIN MODERATION ---
+
+    suspend fun submitReport(
+        reporter: UserProfile,
+        targetType: ReportTargetType,
+        targetId: String,
+        parentId: String,
+        targetAuthorId: String,
+        targetAuthorName: String,
+        targetContentPreview: String,
+        reason: String,
+        details: String
+    ): Result<Unit> {
+        var path = "reports"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("reports").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "reporterId" to uid,
+                    "reporterName" to reporter.fullName,
+                    "targetType" to targetType.name,
+                    "targetId" to targetId,
+                    "parentId" to parentId,
+                    "targetAuthorId" to targetAuthorId,
+                    "targetAuthorName" to targetAuthorName.take(90),
+                    "targetContentPreview" to targetContentPreview.ifBlank { "محتوى مُبلغ عنه" }.take(300),
+                    "reason" to reason.take(120),
+                    "details" to details.trim().take(500),
+                    "status" to ReportStatus.PENDING.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllReports(): Flow<List<Report>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("reports")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        Report::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "reports", uid)
+        )
+    }
+
+    suspend fun resolveReportAndDeleteContent(report: Report): Result<Unit> {
+        val path = "reports/${report.id}"
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            when (report.targetType) {
+                ReportTargetType.POST.name -> {
+                    if (report.targetId.isNotBlank()) {
+                        batch.delete(db.collection("posts").document(report.targetId))
+                    }
+                }
+                ReportTargetType.COMMENT.name -> {
+                    if (report.parentId.isNotBlank() && report.targetId.isNotBlank()) {
+                        batch.delete(
+                            db.collection("posts").document(report.parentId)
+                                .collection("comments").document(report.targetId)
+                        )
+                    }
+                }
+                ReportTargetType.CHAT_MESSAGE.name -> {
+                    if (report.parentId.isNotBlank() && report.targetId.isNotBlank()) {
+                        batch.delete(
+                            db.collection("cohort_chats").document(report.parentId)
+                                .collection("messages").document(report.targetId)
+                        )
+                    }
+                }
+                ReportTargetType.ROOM_MESSAGE.name -> {
+                    if (report.parentId.isNotBlank() && report.targetId.isNotBlank()) {
+                        batch.delete(
+                            db.collection("rooms").document(report.parentId)
+                                .collection("messages").document(report.targetId)
+                        )
+                    }
+                }
+            }
+            batch.update(
+                db.collection("reports").document(report.id),
+                mapOf(
+                    "status" to ReportStatus.RESOLVED.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun dismissReport(reportId: String): Result<Unit> {
+        val path = "reports/$reportId"
+        return try {
+            requireUserId()
+            db.collection("reports").document(reportId).update(
+                mapOf(
+                    "status" to ReportStatus.DISMISSED.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun suspendUser(targetUid: String, suspend: Boolean): Result<Unit> {
+        val path = "users/$targetUid"
+        return try {
+            requireUserId()
+            db.collection("users").document(targetUid).update(
+                mapOf(
+                    "suspended" to suspend,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+}

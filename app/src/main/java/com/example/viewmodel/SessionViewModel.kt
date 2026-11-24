@@ -1,0 +1,153 @@
+package com.example.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AuthRepository
+import com.example.data.FirestoreRepository
+import com.example.model.AppNotification
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class SessionViewModel(
+    private val repository: FirestoreRepository,
+    private val db: FirebaseFirestore,
+    private val currentUserId: String
+) : ViewModel() {
+
+    val userProfileState: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
+        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            emit(UiState.Error(rootError.localizedMessage ?: "تعذر تحميل الملف الشخصي"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiState.Loading
+        )
+
+    val notificationsState: StateFlow<UiState<List<AppNotification>>> = repository.observeNotifications()
+        .map<List<AppNotification>, UiState<List<AppNotification>>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            emit(UiState.Error(rootError.localizedMessage ?: "تعذر تحميل الإشعارات"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiState.Loading
+        )
+
+    private val _isAdmin = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+
+    private val _onboardingBusy = MutableStateFlow(false)
+    val onboardingBusy: StateFlow<Boolean> = _onboardingBusy.asStateFlow()
+
+    private val _actionMessage = MutableStateFlow<String?>(null)
+    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _isAdmin.value = AuthRepository.isCurrentUserAdmin(db)
+        }
+    }
+
+    fun clearMessage() {
+        _actionMessage.value = null
+    }
+
+    fun completeOnboarding(
+        firstName: String,
+        lastName: String,
+        role: UserRole,
+        wilayaCode: Int,
+        wilayaName: String,
+        level: String,
+        stream: String,
+        cycle: String,
+        subject: String,
+        cohortKey: String
+    ) {
+        viewModelScope.launch {
+            _onboardingBusy.value = true
+            val result = repository.createUserProfile(
+                firstName = firstName,
+                lastName = lastName,
+                role = role,
+                wilayaCode = wilayaCode,
+                wilayaName = wilayaName,
+                level = level,
+                stream = stream,
+                cycle = cycle,
+                subject = subject,
+                cohortKey = cohortKey
+            )
+            _onboardingBusy.value = false
+            result.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "حدث خطأ أثناء إنشاء الحساب"
+            }
+        }
+    }
+
+    fun updateProfile(
+        firstName: String,
+        lastName: String,
+        wilayaCode: Int,
+        wilayaName: String,
+        level: String,
+        stream: String,
+        cycle: String,
+        subject: String,
+        cohortKey: String,
+        bio: String
+    ) {
+        viewModelScope.launch {
+            val result = repository.updateUserProfileDetails(
+                firstName = firstName,
+                lastName = lastName,
+                wilayaCode = wilayaCode,
+                wilayaName = wilayaName,
+                level = level,
+                stream = stream,
+                cycle = cycle,
+                subject = subject,
+                cohortKey = cohortKey,
+                bio = bio
+            )
+            _actionMessage.value = if (result.isSuccess) {
+                "تم تحديث الملف الشخصي بنجاح"
+            } else {
+                result.exceptionOrNull()?.localizedMessage ?: "تعذر تحديث الملف الشخصي"
+            }
+        }
+    }
+
+    fun markAllNotificationsRead(notifications: List<AppNotification>) {
+        val unreadIds = notifications.filter { !it.read }.map { it.id }
+        if (unreadIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.markAllNotificationsRead(unreadIds)
+        }
+    }
+}

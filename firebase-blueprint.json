@@ -1,0 +1,253 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public educational profile for Algerian students and teachers",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "shortId": { "type": "string" },
+        "firstName": { "type": "string" },
+        "lastName": { "type": "string" },
+        "role": { "type": "string", "enum": ["STUDENT", "TEACHER"] },
+        "verifiedTeacher": { "type": "boolean" },
+        "wilayaCode": { "type": "integer" },
+        "wilayaName": { "type": "string" },
+        "level": { "type": "string" },
+        "stream": { "type": "string" },
+        "cycle": { "type": "string" },
+        "subject": { "type": "string" },
+        "cohortKey": { "type": "string" },
+        "bio": { "type": "string" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "postsCount": { "type": "integer" },
+        "suspended": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "shortId", "firstName", "lastName", "role", "verifiedTeacher", "wilayaCode", "wilayaName", "cohortKey", "followersCount", "followingCount", "postsCount", "suspended", "createdAt", "updatedAt"]
+    },
+    "ShortIdEntry": {
+      "title": "ShortIdEntry",
+      "description": "Direct O(1) lookup mapping shortId to user UID and basic info",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "shortId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string" },
+        "level": { "type": "string" },
+        "wilayaName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "shortId", "fullName", "role", "createdAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Educational post, question, or summary shared on the feed",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorShortId": { "type": "string" },
+        "authorVerifiedTeacher": { "type": "boolean" },
+        "authorSubject": { "type": "string" },
+        "authorWilaya": { "type": "string" },
+        "authorLevel": { "type": "string" },
+        "authorStream": { "type": "string" },
+        "cohortKey": { "type": "string" },
+        "wilayaCode": { "type": "integer" },
+        "subjectTag": { "type": "string" },
+        "content": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "authorShortId", "authorVerifiedTeacher", "cohortKey", "wilayaCode", "subjectTag", "content", "likesCount", "commentsCount", "createdAt", "updatedAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Comment on an educational post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorVerifiedTeacher": { "type": "boolean" },
+        "authorSubject": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorId", "authorName", "authorVerifiedTeacher", "content", "createdAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "User like record for a post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Follow relationship between users",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "targetId", "createdAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Saved post reference in user bookmarks",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "User notification for likes, comments, follows, and room invites",
+      "type": "object",
+      "properties": {
+        "targetUserId": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "type": { "type": "string", "enum": ["LIKE", "COMMENT", "FOLLOW", "ROOM_INVITE"] },
+        "message": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUserId", "actorId", "actorName", "type", "message", "read", "createdAt"]
+    },
+    "PrivateRoom": {
+      "title": "PrivateRoom",
+      "description": "Private teacher classroom for invited students",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "memberIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subject", "teacherId", "teacherName", "memberIds", "createdAt", "updatedAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Message or lesson note inside a private teacher room",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorVerifiedTeacher": { "type": "boolean" },
+        "content": { "type": "string" },
+        "memberIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "authorId", "authorName", "authorVerifiedTeacher", "content", "memberIds", "createdAt"]
+    },
+    "CohortMessage": {
+      "title": "CohortMessage",
+      "description": "Public cohort/stream chat message",
+      "type": "object",
+      "properties": {
+        "cohortId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorVerifiedTeacher": { "type": "boolean" },
+        "authorWilaya": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cohortId", "authorId", "authorName", "authorVerifiedTeacher", "content", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User report for abusive, violent, inciting, or inappropriate content",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["POST", "COMMENT", "CHAT_MESSAGE", "ROOM_MESSAGE"] },
+        "targetId": { "type": "string" },
+        "parentId": { "type": "string" },
+        "targetAuthorId": { "type": "string" },
+        "targetAuthorName": { "type": "string" },
+        "targetContentPreview": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "RESOLVED", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterName", "targetType", "targetId", "targetAuthorId", "targetContentPreview", "reason", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles keyed by Firebase Auth UID"
+    },
+    "/short_ids/{shortId}": {
+      "schema": { "$ref": "#/entities/ShortIdEntry" },
+      "description": "Short ID lookup entries for adding students to rooms"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Public educational feed posts"
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments on posts"
+    },
+    "/post_likes/{likeId}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Like records keyed by postId_userId"
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/Follow" },
+      "description": "Follow relationships keyed by followerId_targetId"
+    },
+    "/users/{userId}/bookmarks/{postId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "User saved posts"
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "User notifications"
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/PrivateRoom" },
+      "description": "Private teacher rooms"
+    },
+    "/rooms/{roomId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Messages and lessons inside private rooms"
+    },
+    "/cohort_chats/{cohortId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/CohortMessage" },
+      "description": "General stream/level chat messages"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Moderation reports submitted by users"
+    }
+  }
+}

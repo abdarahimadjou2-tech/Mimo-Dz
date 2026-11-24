@@ -1,0 +1,314 @@
+package com.example.ui.screens
+
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.model.Post
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DividerGray
+import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueContainer
+import com.example.ui.theme.SlateText
+import com.example.ui.theme.UserAvatar
+import com.example.ui.theme.VerifiedTeacherBadge
+import com.example.ui.theme.formatTimestampAr
+
+@Composable
+fun PostCard(
+    post: Post,
+    currentUserId: String,
+    isLiked: Boolean,
+    isBookmarked: Boolean,
+    onAuthorClick: (String) -> Unit,
+    onLikeClick: () -> Unit,
+    onCommentClick: () -> Unit,
+    onBookmarkClick: () -> Unit,
+    onReportClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val decodedBitmap = remember(post.imageBase64) {
+        if (post.imageBase64.isBlank()) null
+        else try {
+            val bytes = Base64.decode(post.imageBase64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = CardWhite),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Header row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                UserAvatar(
+                    fullName = post.authorName,
+                    isTeacher = post.authorVerifiedTeacher,
+                    size = 44.dp,
+                    onClick = { onAuthorClick(post.authorId) }
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onAuthorClick(post.authorId) }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = post.authorName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = SlateText
+                        )
+                        if (post.authorVerifiedTeacher) {
+                            VerifiedTeacherBadge(subject = post.authorSubject)
+                        }
+                    }
+                    val subtitle = buildString {
+                        if (post.authorLevel.isNotBlank()) {
+                            append(post.authorLevel)
+                            if (post.authorStream.isNotBlank()) append(" • ${post.authorStream}")
+                            append(" • ")
+                        }
+                        if (post.authorWilaya.isNotBlank()) {
+                            append(post.authorWilaya)
+                            append(" • ")
+                        }
+                        append(formatTimestampAr(post.createdAt))
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSlate
+                    )
+                }
+
+                // Direct quick report button + menu
+                IconButton(
+                    onClick = onReportClick,
+                    modifier = Modifier.testTag("report_post_${post.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Flag,
+                        contentDescription = "إبلاغ",
+                        tint = MutedSlate,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                if (post.authorId == currentUserId) {
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "خيارات",
+                                tint = MutedSlate
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("حذف المنشور", color = DangerRed) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.DeleteOutline, null, tint = DangerRed)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDeleteClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("إبلاغ") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Flag, null, tint = MutedSlate)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onReportClick()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Subject Tag Pill
+            if (post.subjectTag.isNotBlank()) {
+                Surface(
+                    color = RoyalBlueContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = post.subjectTag,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = RoyalBlue,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Content body
+            Text(
+                text = post.content,
+                style = MaterialTheme.typography.bodyLarge,
+                color = SlateText,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+            )
+
+            // Optional image preview
+            if (decodedBitmap != null) {
+                Image(
+                    bitmap = decodedBitmap,
+                    contentDescription = "صورة مرفقة بالمنشور",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                color = DividerGray
+            )
+
+            // Facebook-style 3-button bottom bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PostActionButton(
+                    icon = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                    label = if (post.likesCount > 0) "إعجاب (${post.likesCount})" else "إعجاب",
+                    tint = if (isLiked) RoyalBlue else MutedSlate,
+                    onClick = onLikeClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("like_post_${post.id}")
+                )
+
+                PostActionButton(
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    label = if (post.commentsCount > 0) "تعليق (${post.commentsCount})" else "تعليق",
+                    tint = MutedSlate,
+                    onClick = onCommentClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("comment_post_${post.id}")
+                )
+
+                PostActionButton(
+                    icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    label = if (isBookmarked) "محفوظ" else "حفظ",
+                    tint = if (isBookmarked) EmeraldGreen else MutedSlate,
+                    onClick = onBookmarkClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("bookmark_post_${post.id}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(19.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = tint
+        )
+    }
+}

@@ -1,0 +1,438 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'abdarahimadjou10@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // 3. Entity Validators
+    function isValidUserProfile(data) {
+      return isValidId(data.uid) &&
+             isValidString(data.shortId, 4, 16) &&
+             isValidString(data.firstName, 1, 40) &&
+             isValidString(data.lastName, 1, 40) &&
+             data.role in ['STUDENT', 'TEACHER'] &&
+             data.verifiedTeacher is bool &&
+             data.wilayaCode is int && data.wilayaCode >= 1 && data.wilayaCode <= 58 &&
+             isValidString(data.wilayaName, 2, 60) &&
+             isValidString(data.cohortKey, 2, 80) &&
+             (!('level' in data) || isValidString(data.level, 0, 40)) &&
+             (!('stream' in data) || isValidString(data.stream, 0, 60)) &&
+             (!('cycle' in data) || isValidString(data.cycle, 0, 30)) &&
+             (!('subject' in data) || isValidString(data.subject, 0, 60)) &&
+             (!('bio' in data) || isValidString(data.bio, 0, 300)) &&
+             data.followersCount is int && data.followersCount >= 0 &&
+             data.followingCount is int && data.followingCount >= 0 &&
+             data.postsCount is int && data.postsCount >= 0 &&
+             data.suspended is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShortIdEntry(data) {
+      return isValidId(data.uid) &&
+             isValidString(data.shortId, 4, 16) &&
+             isValidString(data.fullName, 2, 90) &&
+             data.role in ['STUDENT', 'TEACHER'] &&
+             (!('level' in data) || isValidString(data.level, 0, 40)) &&
+             (!('wilayaName' in data) || isValidString(data.wilayaName, 0, 60)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPost(data) {
+      return isValidId(data.authorId) &&
+             isValidString(data.authorName, 1, 90) &&
+             isValidString(data.authorShortId, 4, 16) &&
+             data.authorVerifiedTeacher is bool &&
+             (!('authorSubject' in data) || isValidString(data.authorSubject, 0, 60)) &&
+             (!('authorWilaya' in data) || isValidString(data.authorWilaya, 0, 60)) &&
+             (!('authorLevel' in data) || isValidString(data.authorLevel, 0, 40)) &&
+             (!('authorStream' in data) || isValidString(data.authorStream, 0, 60)) &&
+             isValidString(data.cohortKey, 2, 80) &&
+             data.wilayaCode is int && data.wilayaCode >= 1 && data.wilayaCode <= 58 &&
+             isValidString(data.subjectTag, 1, 60) &&
+             isValidString(data.content, 1, 4000) &&
+             (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             data.commentsCount is int && data.commentsCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidComment(data) {
+      return isValidId(data.postId) &&
+             isValidId(data.authorId) &&
+             isValidString(data.authorName, 1, 90) &&
+             data.authorVerifiedTeacher is bool &&
+             (!('authorSubject' in data) || isValidString(data.authorSubject, 0, 60)) &&
+             isValidString(data.content, 1, 1500) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPostLike(data) {
+      return isValidId(data.postId) &&
+             isValidId(data.userId) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidFollow(data) {
+      return isValidId(data.followerId) &&
+             isValidId(data.targetId) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidBookmark(data) {
+      return isValidId(data.postId) &&
+             isValidId(data.userId) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidNotification(data) {
+      return isValidId(data.targetUserId) &&
+             isValidId(data.actorId) &&
+             isValidString(data.actorName, 1, 90) &&
+             data.type in ['LIKE', 'COMMENT', 'FOLLOW', 'ROOM_INVITE'] &&
+             isValidString(data.message, 1, 300) &&
+             (!('referenceId' in data) || isValidString(data.referenceId, 0, 128)) &&
+             data.read is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRoom(data) {
+      return isValidString(data.title, 2, 100) &&
+             isValidString(data.subject, 1, 60) &&
+             (!('description' in data) || isValidString(data.description, 0, 500)) &&
+             isValidId(data.teacherId) &&
+             isValidString(data.teacherName, 1, 90) &&
+             data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 200 &&
+             (data.memberIds.size() == 0 || data.memberIds[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomMessage(data) {
+      return isValidId(data.roomId) &&
+             isValidId(data.authorId) &&
+             isValidString(data.authorName, 1, 90) &&
+             data.authorVerifiedTeacher is bool &&
+             isValidString(data.content, 1, 3000) &&
+             data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCohortMessage(data) {
+      return isValidString(data.cohortId, 2, 80) &&
+             isValidId(data.authorId) &&
+             isValidString(data.authorName, 1, 90) &&
+             data.authorVerifiedTeacher is bool &&
+             (!('authorWilaya' in data) || isValidString(data.authorWilaya, 0, 60)) &&
+             isValidString(data.content, 1, 1500) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidReport(data) {
+      return isValidId(data.reporterId) &&
+             isValidString(data.reporterName, 1, 90) &&
+             data.targetType in ['POST', 'COMMENT', 'CHAT_MESSAGE', 'ROOM_MESSAGE'] &&
+             isValidString(data.targetId, 1, 128) &&
+             (!('parentId' in data) || isValidString(data.parentId, 0, 128)) &&
+             isValidId(data.targetAuthorId) &&
+             (!('targetAuthorName' in data) || isValidString(data.targetAuthorName, 0, 90)) &&
+             isValidString(data.targetContentPreview, 1, 300) &&
+             isValidString(data.reason, 2, 120) &&
+             (!('details' in data) || isValidString(data.details, 0, 500)) &&
+             data.status in ['PENDING', 'RESOLVED', 'DISMISSED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 4. Collection Rules
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isBootstrappedAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'shortId', 'firstName', 'lastName', 'role', 'verifiedTeacher', 'wilayaCode', 'wilayaName', 'cohortKey', 'followersCount', 'followingCount', 'postsCount', 'suspended', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'shortId', 'firstName', 'lastName', 'role', 'verifiedTeacher', 'wilayaCode', 'wilayaName', 'level', 'stream', 'cycle', 'subject', 'cohortKey', 'bio', 'followersCount', 'followingCount', 'postsCount', 'suspended', 'createdAt', 'updatedAt']) &&
+                       incoming().verifiedTeacher == (incoming().role == 'TEACHER') &&
+                       incoming().suspended == false &&
+                       incoming().followersCount == 0 &&
+                       incoming().followingCount == 0 &&
+                       incoming().postsCount == 0 &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().shortId == existing().shortId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Owner updates profile details
+                         (request.auth.uid == userId &&
+                          incoming().role == existing().role &&
+                          incoming().verifiedTeacher == existing().verifiedTeacher &&
+                          incoming().suspended == existing().suspended &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'wilayaCode', 'wilayaName', 'level', 'stream', 'cycle', 'subject', 'cohortKey', 'bio', 'updatedAt'])) ||
+                         // Action 2: Owner updates postsCount or followingCount
+                         (request.auth.uid == userId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['postsCount', 'followingCount', 'updatedAt'])) ||
+                         // Action 3: Peer increments/decrements followersCount by 1
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['followersCount']) &&
+                          (incoming().followersCount == existing().followersCount + 1 || incoming().followersCount == existing().followersCount - 1)) ||
+                         // Action 4: Admin moderates user
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['suspended', 'verifiedTeacher', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin();
+
+      match /bookmarks/{postId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(postId) &&
+                         incoming().userId == userId &&
+                         incoming().postId == postId &&
+                         incoming().keys().hasAll(['postId', 'userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['postId', 'userId', 'createdAt']) &&
+                         isValidBookmark(incoming());
+        allow delete: if isSignedIn() && request.auth.uid == userId;
+      }
+
+      match /notifications/{notifId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(notifId) &&
+                         incoming().actorId == request.auth.uid &&
+                         incoming().targetUserId == userId &&
+                         incoming().read == false &&
+                         incoming().keys().hasAll(['targetUserId', 'actorId', 'actorName', 'type', 'message', 'read', 'createdAt']) &&
+                         incoming().keys().hasOnly(['targetUserId', 'actorId', 'actorName', 'type', 'message', 'referenceId', 'read', 'createdAt']) &&
+                         isValidNotification(incoming());
+        allow update: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(notifId) &&
+                         isValidNotification(incoming()) &&
+                         incoming().targetUserId == existing().targetUserId &&
+                         incoming().actorId == existing().actorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isSignedIn() && request.auth.uid == userId;
+      }
+    }
+
+    match /short_ids/{shortId} {
+      allow get: if isSignedIn() && isValidId(shortId);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(shortId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().shortId == shortId &&
+                       incoming().keys().hasAll(['uid', 'shortId', 'fullName', 'role', 'createdAt']) &&
+                       incoming().keys().hasOnly(['uid', 'shortId', 'fullName', 'role', 'level', 'wilayaName', 'createdAt']) &&
+                       isValidShortIdEntry(incoming());
+      allow update, delete: if isAdmin();
+    }
+
+    match /posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId);
+      allow list: if isSignedIn() && (
+        isBootstrappedAdmin() ||
+        resource.data.cohortKey is string ||
+        resource.data.wilayaCode is int ||
+        resource.data.authorId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().likesCount == 0 &&
+                       incoming().commentsCount == 0 &&
+                       incoming().keys().hasAll(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'cohortKey', 'wilayaCode', 'subjectTag', 'content', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'content', 'imageBase64', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
+                       isValidPost(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(postId) &&
+                       isValidPost(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Author edits post content
+                         (request.auth.uid == existing().authorId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['content', 'subjectTag', 'updatedAt'])) ||
+                         // Action 2: Authenticated user increments/decrements likesCount by 1
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount']) &&
+                          (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)) ||
+                         // Action 3: Authenticated user increments commentsCount by 1
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount']) &&
+                          incoming().commentsCount == existing().commentsCount + 1) ||
+                         // Action 4: Admin override
+                         isAdmin()
+                       );
+
+      allow delete: if isSignedIn() && isValidId(postId) && (request.auth.uid == existing().authorId || isAdmin());
+
+      match /comments/{commentId} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn() &&
+                         isValidId(commentId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().postId == postId &&
+                         incoming().keys().hasAll(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
+                         incoming().keys().hasOnly(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorSubject', 'content', 'createdAt']) &&
+                         isValidComment(incoming());
+        allow delete: if isSignedIn() && isValidId(commentId) && (request.auth.uid == existing().authorId || isAdmin());
+      }
+    }
+
+    match /post_likes/{likeId} {
+      allow get: if isSignedIn() && isValidId(likeId);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(likeId) &&
+                       likeId == (incoming().postId + '_' + request.auth.uid) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['postId', 'userId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['postId', 'userId', 'createdAt']) &&
+                       isValidPostLike(incoming());
+      allow delete: if isSignedIn() && isValidId(likeId) && existing().userId == request.auth.uid;
+    }
+
+    match /follows/{followId} {
+      allow get: if isSignedIn() && isValidId(followId);
+      allow list: if isSignedIn() && (resource.data.followerId == request.auth.uid || resource.data.targetId == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(followId) &&
+                       followId == (request.auth.uid + '_' + incoming().targetId) &&
+                       incoming().followerId == request.auth.uid &&
+                       incoming().targetId != request.auth.uid &&
+                       incoming().keys().hasAll(['followerId', 'targetId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['followerId', 'targetId', 'createdAt']) &&
+                       isValidFollow(incoming());
+      allow delete: if isSignedIn() && isValidId(followId) && existing().followerId == request.auth.uid;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) && (request.auth.uid in existing().memberIds || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isBootstrappedAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().teacherId == request.auth.uid &&
+                       (request.auth.uid in incoming().memberIds) &&
+                       incoming().keys().hasAll(['title', 'subject', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'subject', 'description', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
+                       isValidRoom(incoming()) &&
+                       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER';
+
+      allow update: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       isValidRoom(incoming()) &&
+                       incoming().teacherId == existing().teacherId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (request.auth.uid == existing().teacherId || isAdmin()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'memberIds', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(roomId) && (request.auth.uid == existing().teacherId || isAdmin());
+
+      match /messages/{msgId} {
+        allow get: if isSignedIn() && isValidId(msgId) && (request.auth.uid in existing().memberIds || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isBootstrappedAdmin());
+        allow create: if isSignedIn() &&
+                         isValidId(msgId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().roomId == roomId &&
+                         (request.auth.uid in incoming().memberIds) &&
+                         incoming().keys().hasAll(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'memberIds', 'createdAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'memberIds', 'createdAt']) &&
+                         isValidRoomMessage(incoming()) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds;
+        allow update: if isSignedIn() &&
+                         isValidId(msgId) &&
+                         isValidRoomMessage(incoming()) &&
+                         incoming().roomId == existing().roomId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         get(/databases/$(database)/documents/rooms/$(roomId)).data.teacherId == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberIds']);
+        allow delete: if isSignedIn() && isValidId(msgId) && (request.auth.uid == existing().authorId || isAdmin());
+      }
+    }
+
+    match /cohort_chats/{cohortId}/messages/{msgId} {
+      allow get: if isSignedIn() && isValidId(msgId);
+      allow list: if isSignedIn() && resource.data.cohortId == cohortId;
+      allow create: if isSignedIn() &&
+                       isValidId(msgId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().cohortId == cohortId &&
+                       incoming().keys().hasAll(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
+                       incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'createdAt']) &&
+                       isValidCohortMessage(incoming());
+      allow delete: if isSignedIn() && isValidId(msgId) && (request.auth.uid == existing().authorId || isAdmin());
+    }
+
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (existing().reporterId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().reporterId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['reporterId', 'reporterName', 'targetType', 'targetId', 'targetAuthorId', 'targetContentPreview', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetType', 'targetId', 'parentId', 'targetAuthorId', 'targetAuthorName', 'targetContentPreview', 'reason', 'details', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidReport(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       isValidReport(incoming()) &&
+                       incoming().reporterId == existing().reporterId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+  }
+}
