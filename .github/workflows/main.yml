@@ -58,6 +58,14 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Print Debug Signing Report (SHA-1)
+        run: |
+          if [ -x ./gradlew ]; then
+            ./gradlew signingReport --no-daemon
+          else
+            gradle signingReport --no-daemon
+          fi
+
       - name: Run Unit Tests
         run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --no-daemon
 
