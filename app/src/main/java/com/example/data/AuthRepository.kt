@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.util.Log
@@ -8,12 +9,12 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -32,6 +33,22 @@ object AuthRepository {
     private const val TAG = "AuthRepository"
     const val BOOTSTRAPPED_ADMIN_EMAIL = "abdarahimadjou10@gmail.com"
 
+    @SuppressLint("DiscouragedApi")
+    private fun resolveDefaultWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId == 0) return null
+        return try {
+            context.getString(resId).takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            Log.w(TAG, "default_web_client_id lookup failed", e)
+            null
+        }
+    }
+
+    fun isFirebaseConfigured(context: Context): Boolean {
+        return FirebaseApp.getApps(context).isNotEmpty()
+    }
+
     fun authStateFlow(auth: FirebaseAuth = Firebase.auth): Flow<FirebaseUser?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             trySend(firebaseAuth.currentUser)
@@ -44,13 +61,13 @@ object AuthRepository {
         context: Context,
         credentialManager: CredentialManager
     ): Result<FirebaseUser?> {
+        if (!isFirebaseConfigured(context)) return Result.success(null)
         val existing = Firebase.auth.currentUser
         if (existing != null) return Result.success(existing)
 
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (e: Exception) {
-            Log.w(TAG, "default_web_client_id missing for auto sign-in", e)
+        val clientId = resolveDefaultWebClientId(context)
+        if (clientId == null) {
+            Log.w(TAG, "default_web_client_id missing for auto sign-in")
             return Result.success(null)
         }
 
@@ -86,13 +103,15 @@ object AuthRepository {
         activityContext: Context,
         credentialManager: CredentialManager
     ): Result<FirebaseUser> {
-        val clientId = try {
-            activityContext.getString(R.string.default_web_client_id)
-        } catch (e: Exception) {
+        if (!isFirebaseConfigured(activityContext)) {
             return Result.failure(
-                IllegalStateException("إعدادات تسجيل الدخول عبر Google غير مكتملة")
+                IllegalStateException("ملف إعدادات Firebase (google-services.json) غير مرفق بهذه النسخة")
             )
         }
+        val clientId = resolveDefaultWebClientId(activityContext)
+            ?: return Result.failure(
+                IllegalStateException("إعدادات تسجيل الدخول عبر Google غير مكتملة")
+            )
 
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
@@ -148,11 +167,10 @@ object AuthRepository {
             return Result.success(Unit)
         }
 
-        val clientId = try {
-            activityContext.getString(R.string.default_web_client_id)
-        } catch (e: Exception) {
-            return Result.failure(IllegalStateException("إعدادات إعادة التحقق عبر Google غير مكتملة"))
-        }
+        val clientId = resolveDefaultWebClientId(activityContext)
+            ?: return Result.failure(
+                IllegalStateException("إعدادات إعادة التحقق عبر Google غير مكتملة")
+            )
 
         return try {
             val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()

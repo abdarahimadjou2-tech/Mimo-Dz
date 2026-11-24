@@ -118,19 +118,27 @@ fun AppNavigation() {
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val scope = rememberCoroutineScope()
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember {
+        mutableStateOf(
+            if (AuthRepository.isFirebaseConfigured(context)) Firebase.auth.currentUser else null
+        )
+    }
     var preferAdminPortal by remember { mutableStateOf(false) }
     var loginAboutTab by remember { mutableStateOf<Int?>(null) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-            if (auth.currentUser == null) {
-                preferAdminPortal = false
+    DisposableEffect(context) {
+        if (!AuthRepository.isFirebaseConfigured(context)) {
+            onDispose { }
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+                if (auth.currentUser == null) {
+                    preferAdminPortal = false
+                }
             }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
