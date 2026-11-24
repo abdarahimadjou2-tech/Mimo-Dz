@@ -25,8 +25,10 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,12 +86,14 @@ fun ProfileScreen(
     onToggleFollow: () -> Unit,
     onUpdateBioAndName: (firstName: String, lastName: String, bio: String) -> Unit,
     onOpenAdminDashboard: () -> Unit,
+    onOpenAboutPrivacy: (initialTab: Int) -> Unit,
     onSignOut: () -> Unit,
     onAuthorClick: (String) -> Unit,
     onLikeClick: (Post) -> Unit,
     onCommentClick: (Post) -> Unit,
     onBookmarkClick: (String) -> Unit,
     onReportClick: (Post) -> Unit,
+    onEditClick: (Post) -> Unit = {},
     onDeleteClick: (String) -> Unit,
     onLoadBookmarks: () -> Unit
 ) {
@@ -252,6 +256,45 @@ fun ProfileScreen(
                                 Text("لوحة تحكم الإدارة والبلاغات")
                             }
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onOpenAboutPrivacy(0) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_about_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Info,
+                                    contentDescription = null,
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("حول التطبيق")
+                            }
+
+                            OutlinedButton(
+                                onClick = { onOpenAboutPrivacy(1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_privacy_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.PrivacyTip,
+                                    contentDescription = null,
+                                    tint = EmeraldGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("الخصوصية")
+                            }
+                        }
                     } else {
                         Button(
                             onClick = onToggleFollow,
@@ -338,6 +381,7 @@ fun ProfileScreen(
                     onCommentClick = { onCommentClick(post) },
                     onBookmarkClick = { onBookmarkClick(post.id) },
                     onReportClick = { onReportClick(post) },
+                    onEditClick = { onEditClick(post) },
                     onDeleteClick = { onDeleteClick(post.id) }
                 )
             }

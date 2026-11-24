@@ -147,6 +147,19 @@ class RoomsChatViewModel(
         }
     }
 
+    fun leaveRoom(roomId: String, onLeft: () -> Unit) {
+        viewModelScope.launch {
+            repository.leaveRoom(roomId)
+                .onSuccess {
+                    _statusMessage.value = "تمت مغادرة الغرفة"
+                    onLeft()
+                }
+                .onFailure {
+                    _statusMessage.value = it.localizedMessage ?: "تعذر مغادرة الغرفة"
+                }
+        }
+    }
+
     fun sendRoomMessage(room: PrivateRoom, author: UserProfile, content: String, onSent: () -> Unit) {
         viewModelScope.launch {
             val res = repository.sendRoomMessage(room, author, content)

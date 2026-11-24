@@ -1,5 +1,7 @@
 package com.example.viewmodel
 
+import android.content.Context
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AuthRepository
@@ -63,6 +65,9 @@ class SessionViewModel(
 
     private val _onboardingBusy = MutableStateFlow(false)
     val onboardingBusy: StateFlow<Boolean> = _onboardingBusy.asStateFlow()
+
+    private val _isDeletingAccount = MutableStateFlow(false)
+    val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -148,6 +153,37 @@ class SessionViewModel(
         if (unreadIds.isEmpty()) return
         viewModelScope.launch {
             repository.markAllNotificationsRead(unreadIds)
+        }
+    }
+
+    fun deleteAccount(
+        activityContext: Context,
+        credentialManager: CredentialManager,
+        shortId: String
+    ) {
+        if (_isDeletingAccount.value) return
+        viewModelScope.launch {
+            _isDeletingAccount.value = true
+            val reauthRes = AuthRepository.ensureFreshAuthForDeletion(activityContext, credentialManager)
+            if (reauthRes.isFailure) {
+                _isDeletingAccount.value = false
+                _actionMessage.value = reauthRes.exceptionOrNull()?.localizedMessage
+                    ?: "يرجى تأكيد هويتك عبر Google لإتمام حذف الحساب"
+                return@launch
+            }
+            val dataRes = repository.deleteMyAccountAndData(shortId)
+            if (dataRes.isFailure) {
+                _isDeletingAccount.value = false
+                _actionMessage.value = dataRes.exceptionOrNull()?.localizedMessage
+                    ?: "تعذر حذف بيانات الحساب"
+                return@launch
+            }
+            val authRes = AuthRepository.deleteCurrentAccount(credentialManager)
+            _isDeletingAccount.value = false
+            authRes.onFailure {
+                _actionMessage.value = it.localizedMessage
+                    ?: "تم حذف بياناتك الشخصية بنجاح"
+            }
         }
     }
 }

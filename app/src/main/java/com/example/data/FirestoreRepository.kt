@@ -430,19 +430,51 @@ class FirestoreRepository(
         }
     }
 
+    suspend fun updatePost(
+        postId: String,
+        subjectTag: String,
+        content: String
+    ): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            requireUserId()
+            val cleanContent = content.trim().take(4000)
+            require(cleanContent.isNotEmpty()) { "لا يمكن حفظ منشور فارغ" }
+            db.collection("posts").document(postId).update(
+                mapOf(
+                    "subjectTag" to subjectTag.ifBlank { "عام" },
+                    "content" to cleanContent,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deletePost(postId: String): Result<Unit> {
         val path = "posts/$postId"
         return try {
             val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
+            val currentPostsCount = userSnap.getLong("postsCount") ?: 0L
+
             val batch = db.batch()
             batch.delete(db.collection("posts").document(postId))
-            batch.update(
-                db.collection("users").document(uid),
-                mapOf(
-                    "postsCount" to FieldValue.increment(-1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (currentPostsCount > 0L) {
+                batch.update(
+                    userRef,
+                    mapOf(
+                        "postsCount" to FieldValue.increment(-1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
+            }
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -851,6 +883,25 @@ class FirestoreRepository(
         }
     }
 
+    suspend fun leaveRoom(roomId: String): Result<Unit> {
+        val path = "rooms/$roomId"
+        return try {
+            val uid = requireUserId()
+            db.collection("rooms").document(roomId).update(
+                mapOf(
+                    "memberIds" to FieldValue.arrayRemove(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     fun observeRoomMessages(roomId: String): Flow<List<RoomMessage>> = flow {
         val uid = requireUserId()
         val path = "rooms/$roomId/messages"
@@ -1137,6 +1188,42 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMyAccountAndData(shortId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}"
+        return try {
+            val currentUid = requireUserId()
+            val userRef = db.collection("users").document(currentUid)
+
+            val bookmarkDocs = userRef.collection("bookmarks").get().await().documents
+            val notificationDocs = userRef.collection("notifications").get().await().documents
+
+            val allRefsToDelete = mutableListOf(
+                *bookmarkDocs.map { it.reference }.toTypedArray(),
+                *notificationDocs.map { it.reference }.toTypedArray()
+            )
+            val normalizedShortId = shortId.trim().removePrefix("#").uppercase()
+            if (normalizedShortId.isNotBlank()) {
+                allRefsToDelete += db.collection("short_ids").document(normalizedShortId)
+            }
+            allRefsToDelete += userRef
+
+            for (chunk in allRefsToDelete.chunked(400)) {
+                val batch = db.batch()
+                for (ref in chunk) {
+                    batch.delete(ref)
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

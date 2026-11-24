@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.outlined.Flag
@@ -57,6 +58,7 @@ import com.example.model.RoomMessage
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DangerRed
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
@@ -73,11 +75,13 @@ fun RoomDetailScreen(
     messagesState: UiState<List<RoomMessage>>,
     onBack: () -> Unit,
     onAddStudentById: (PrivateRoom, String, () -> Unit) -> Unit,
+    onLeaveRoom: (PrivateRoom) -> Unit,
     onSendMessage: (PrivateRoom, String, () -> Unit) -> Unit,
     onReportMessage: (RoomMessage) -> Unit
 ) {
     var messageInput by remember { mutableStateOf("") }
     var showAddStudentDialog by remember { mutableStateOf(false) }
+    var showLeaveRoomDialog by remember { mutableStateOf(false) }
 
     val room = (roomState as? UiState.Success)?.data
 
@@ -128,6 +132,17 @@ fun RoomDetailScreen(
                                 text = "+ إضافة تلميذ عبر ID",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = EmeraldGreen
+                            )
+                        }
+                    } else if (room != null && currentUser.uid in room.memberIds) {
+                        IconButton(
+                            onClick = { showLeaveRoomDialog = true },
+                            modifier = Modifier.testTag("leave_room_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = "مغادرة الغرفة",
+                                tint = DangerRed
                             )
                         }
                     }
@@ -335,6 +350,36 @@ fun RoomDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddStudentDialog = false }) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
+
+    if (showLeaveRoomDialog && room != null) {
+        AlertDialog(
+            onDismissRequest = { showLeaveRoomDialog = false },
+            title = { Text("مغادرة الغرفة") },
+            text = {
+                Text(
+                    "هل تريد مغادرة غرفة «${room.title}»؟ يمكنك الانضمام مجدداً فقط إذا أعاد الأستاذ إضافتك.",
+                    color = MutedSlate
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLeaveRoomDialog = false
+                        onLeaveRoom(room)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_leave_room_button")
+                ) {
+                    Text("مغادرة")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLeaveRoomDialog = false }) {
                     Text("إلغاء")
                 }
             }

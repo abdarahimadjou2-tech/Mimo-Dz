@@ -15,16 +15,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.PostAdd
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -62,10 +67,13 @@ fun FeedScreen(
     currentUser: UserProfile,
     selectedTab: FeedTab,
     searchQuery: String,
+    selectedSubjectFilter: String?,
     feedState: UiState<List<Post>>,
     likedPostIds: Set<String>,
     bookmarkedPostIds: Set<String>,
     onSelectTab: (FeedTab) -> Unit,
+    onSelectSubjectFilter: (String?) -> Unit,
+    onLookupShortId: (String) -> Unit,
     onOpenCreatePost: () -> Unit,
     onOpenGeneralChat: () -> Unit,
     onAuthorClick: (String) -> Unit,
@@ -73,6 +81,7 @@ fun FeedScreen(
     onCommentClick: (Post) -> Unit,
     onBookmarkClick: (String) -> Unit,
     onReportClick: (Post) -> Unit,
+    onEditClick: (Post) -> Unit,
     onDeleteClick: (String) -> Unit
 ) {
     Column(
@@ -250,6 +259,83 @@ fun FeedScreen(
                 }
             }
 
+            // Subject Filter Chips
+            item {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
+                ) {
+                    item {
+                        FilterChip(
+                            selected = selectedSubjectFilter == null,
+                            onClick = { onSelectSubjectFilter(null) },
+                            label = { Text("الكل") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RoyalBlue,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("subject_filter_all")
+                        )
+                    }
+                    items(AlgerianData.subjects) { subject ->
+                        val isSelected = selectedSubjectFilter == subject
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectSubjectFilter(subject) },
+                            label = { Text(subject) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RoyalBlue,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("subject_filter_$subject")
+                        )
+                    }
+                }
+            }
+
+            // Quick #DZ-XXXX User Profile Lookup Card when searching by ID
+            val normalizedIdSearch = searchQuery.trim().removePrefix("#").uppercase()
+            if (normalizedIdSearch.startsWith("DZ-") && normalizedIdSearch.length >= 5) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardWhite)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PersonSearch,
+                                    contentDescription = null,
+                                    tint = RoyalBlue
+                                )
+                                Text(
+                                    text = "البحث عن الحساب #$normalizedIdSearch",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText
+                                )
+                            }
+                            Button(
+                                onClick = { onLookupShortId(normalizedIdSearch) },
+                                modifier = Modifier.testTag("lookup_short_id_button")
+                            ) {
+                                Text("عرض الحساب")
+                            }
+                        }
+                    }
+                }
+            }
+
             // Feed items state
             when (feedState) {
                 is UiState.Loading -> {
@@ -282,14 +368,20 @@ fun FeedScreen(
                 }
 
                 is UiState.Success -> {
-                    val filtered = if (searchQuery.isBlank()) {
+                    val subjectFiltered = if (selectedSubjectFilter == null) {
                         feedState.data
                     } else {
+                        feedState.data.filter { it.subjectTag == selectedSubjectFilter }
+                    }
+                    val filtered = if (searchQuery.isBlank()) {
+                        subjectFiltered
+                    } else {
                         val q = searchQuery.trim()
-                        feedState.data.filter {
+                        subjectFiltered.filter {
                             it.content.contains(q, ignoreCase = true) ||
                                 it.subjectTag.contains(q, ignoreCase = true) ||
-                                it.authorName.contains(q, ignoreCase = true)
+                                it.authorName.contains(q, ignoreCase = true) ||
+                                it.authorShortId.contains(q.removePrefix("#"), ignoreCase = true)
                         }
                     }
 
@@ -317,7 +409,7 @@ fun FeedScreen(
                                         text = if (selectedTab == FeedTab.FOLLOWING) {
                                             "لا توجد منشورات من المتابَعين بعد"
                                         } else {
-                                            "لا توجد منشورات بعد في هذا القسم"
+                                            "لا توجد منشورات مطابقة في هذا القسم"
                                         },
                                         style = MaterialTheme.typography.titleMedium,
                                         color = SlateText
@@ -342,6 +434,7 @@ fun FeedScreen(
                                 onCommentClick = { onCommentClick(post) },
                                 onBookmarkClick = { onBookmarkClick(post.id) },
                                 onReportClick = { onReportClick(post) },
+                                onEditClick = { onEditClick(post) },
                                 onDeleteClick = { onDeleteClick(post.id) }
                             )
                         }

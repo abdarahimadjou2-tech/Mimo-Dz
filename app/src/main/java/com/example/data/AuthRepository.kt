@@ -136,6 +136,66 @@ object AuthRepository {
         }
     }
 
+    suspend fun ensureFreshAuthForDeletion(
+        activityContext: Context,
+        credentialManager: CredentialManager
+    ): Result<Unit> {
+        val user = Firebase.auth.currentUser
+            ?: return Result.failure(IllegalStateException("لا يوجد حساب مسجل حالياً"))
+        val lastSignInMs = user.metadata?.lastSignInTimestamp ?: 0L
+        val fourMinutesMs = 4 * 60 * 1000L
+        if (System.currentTimeMillis() - lastSignInMs <= fourMinutesMs) {
+            return Result.success(Unit)
+        }
+
+        val clientId = try {
+            activityContext.getString(R.string.default_web_client_id)
+        } catch (e: Exception) {
+            return Result.failure(IllegalStateException("إعدادات إعادة التحقق عبر Google غير مكتملة"))
+        }
+
+        return try {
+            val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
+                .build()
+            val credContext = (activityContext as? Activity) ?: activityContext
+            val credential = credentialManager.getCredential(credContext, request).credential
+            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                user.reauthenticate(GoogleAuthProvider.getCredential(idToken, null)).await()
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("تعذر التحقق من الهوية قبل الحذف"))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Re-authentication failed before account deletion: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCurrentAccount(credentialManager: CredentialManager): Result<Unit> {
+        return withContext(NonCancellable) {
+            try {
+                val user = Firebase.auth.currentUser
+                if (user != null) {
+                    user.delete().await()
+                }
+                try {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                } catch (_: Exception) {
+                }
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete Firebase Auth user", e)
+                Firebase.auth.signOut()
+                Result.failure(e)
+            }
+        }
+    }
+
     suspend fun isCurrentUserAdmin(db: FirebaseFirestore): Boolean {
         val user = Firebase.auth.currentUser ?: return false
         if (user.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified) {

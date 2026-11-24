@@ -58,6 +58,16 @@ import com.example.model.Post
 import com.example.model.ReportTargetType
 import com.example.model.UiState
 import com.example.model.UserProfile
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import com.example.model.AlgerianData
+import com.example.ui.screens.AboutAndPrivacyScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.CommentsBottomSheet
 import com.example.ui.screens.CreatePostSheet
@@ -91,6 +101,7 @@ const val ROUTE_ROOM_DETAIL = "room_detail/{roomId}"
 const val ROUTE_GENERAL_CHAT = "general_chat"
 const val ROUTE_PEER_PROFILE = "peer_profile/{userId}"
 const val ROUTE_ADMIN = "admin_dashboard"
+const val ROUTE_ABOUT_PRIVACY = "about_privacy/{tab}"
 
 private data class PendingReportTarget(
     val targetType: ReportTargetType,
@@ -109,6 +120,7 @@ fun AppNavigation() {
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var preferAdminPortal by remember { mutableStateOf(false) }
+    var loginAboutTab by remember { mutableStateOf<Int?>(null) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -123,12 +135,22 @@ fun AppNavigation() {
 
     val user = currentUser
     if (user == null) {
-        LoginScreen(
-            onAuthSuccess = { isAdminFlow ->
-                preferAdminPortal = isAdminFlow
-                currentUser = Firebase.auth.currentUser
-            }
-        )
+        val aboutTab = loginAboutTab
+        if (aboutTab != null) {
+            AboutAndPrivacyScreen(
+                initialTab = aboutTab,
+                isSignedIn = false,
+                onBack = { loginAboutTab = null }
+            )
+        } else {
+            LoginScreen(
+                onAuthSuccess = { isAdminFlow ->
+                    preferAdminPortal = isAdminFlow
+                    currentUser = Firebase.auth.currentUser
+                },
+                onOpenAboutPrivacy = { tab -> loginAboutTab = tab }
+            )
+        }
     } else {
         key(user.uid) {
             AuthenticatedAppRoot(
@@ -339,6 +361,8 @@ private fun MainNavHost(
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -382,11 +406,13 @@ private fun MainNavHost(
 
     var selectedBottomTab by remember { mutableStateOf(MainBottomTab.HOME) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
+    var editingPost by remember { mutableStateOf<Post?>(null) }
     var pendingReport by remember { mutableStateOf<PendingReportTarget?>(null) }
     var bookmarkedPosts by remember { mutableStateOf<List<Post>>(emptyList()) }
 
     val selectedFeedTab by feedVm.selectedTab.collectAsStateWithLifecycle()
     val searchQuery by feedVm.searchQuery.collectAsStateWithLifecycle()
+    val selectedSubjectFilter by feedVm.selectedSubjectFilter.collectAsStateWithLifecycle()
     val feedState by feedVm.feedPostsState.collectAsStateWithLifecycle()
     val likedPostIds by feedVm.likedPostIds.collectAsStateWithLifecycle()
     val bookmarkedPostIds by feedVm.bookmarkedPostIds.collectAsStateWithLifecycle()
@@ -395,6 +421,7 @@ private fun MainNavHost(
     val selectedPostForComments by feedVm.selectedPostForComments.collectAsStateWithLifecycle()
     val commentsState by feedVm.commentsState.collectAsStateWithLifecycle()
     val ownPosts by feedVm.observeUserPosts(currentUser.uid).collectAsStateWithLifecycle(initialValue = emptyList())
+    val isDeletingAccount by sessionVm.isDeletingAccount.collectAsStateWithLifecycle()
 
     val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
     val notificationsState by sessionVm.notificationsState.collectAsStateWithLifecycle()
@@ -439,14 +466,29 @@ private fun MainNavHost(
                 snackbarHostState = snackbarHostState,
                 selectedFeedTab = selectedFeedTab,
                 searchQuery = searchQuery,
+                selectedSubjectFilter = selectedSubjectFilter,
                 feedState = feedState,
                 likedPostIds = likedPostIds,
                 bookmarkedPostIds = bookmarkedPostIds,
                 onSelectFeedTab = { feedVm.selectTab(it) },
                 onSearchQueryChange = { feedVm.updateSearchQuery(it) },
+                onSelectSubjectFilter = { feedVm.selectSubjectFilter(it) },
+                onLookupShortId = { rawId ->
+                    scope.launch {
+                        val found = feedVm.lookupUserByShortId(rawId)
+                        if (found == null) {
+                            snackbarHostState.showSnackbar("لم يتم العثور على حساب بالمعرف #$rawId")
+                        } else if (found.uid == currentUser.uid) {
+                            selectedBottomTab = MainBottomTab.PROFILE
+                        } else {
+                            navController.navigate("peer_profile/${found.uid}")
+                        }
+                    }
+                },
                 onOpenCreatePost = { showCreatePostSheet = true },
                 onOpenGeneralChat = { navController.navigate(ROUTE_GENERAL_CHAT) },
                 onOpenAdminDashboard = { navController.navigate(ROUTE_ADMIN) },
+                onOpenAboutPrivacy = { tab -> navController.navigate("about_privacy/$tab") },
                 onAuthorClick = { uid ->
                     if (uid == currentUser.uid) {
                         selectedBottomTab = MainBottomTab.PROFILE
@@ -467,6 +509,7 @@ private fun MainNavHost(
                         preview = post.content
                     )
                 },
+                onEditPost = { post -> editingPost = post },
                 onDeletePost = { postId -> feedVm.deletePost(postId) },
                 roomsState = roomsState,
                 onOpenRoom = { roomId ->
@@ -525,6 +568,11 @@ private fun MainNavHost(
                 onBack = { navController.popBackStack() },
                 onAddStudentById = { room, shortId, onDone ->
                     roomsChatVm.addStudentByShortId(room, currentUser, shortId, onDone)
+                },
+                onLeaveRoom = { room ->
+                    roomsChatVm.leaveRoom(room.id) {
+                        navController.popBackStack()
+                    }
                 },
                 onSendMessage = { room, content, onSent ->
                     roomsChatVm.sendRoomMessage(room, currentUser, content, onSent)
@@ -618,6 +666,7 @@ private fun MainNavHost(
                             },
                             onUpdateBioAndName = { _, _, _ -> },
                             onOpenAdminDashboard = {},
+                            onOpenAboutPrivacy = { tab -> navController.navigate("about_privacy/$tab") },
                             onSignOut = {},
                             onAuthorClick = {},
                             onLikeClick = { post -> feedVm.toggleLike(post, currentUser) },
@@ -651,6 +700,26 @@ private fun MainNavHost(
                 onResolveAndDelete = { adminVm.resolveAndDelete(it) },
                 onDismissReport = { adminVm.dismissReport(it) },
                 onSuspendUser = { adminVm.suspendUser(it) }
+            )
+        }
+
+        composable(
+            route = ROUTE_ABOUT_PRIVACY,
+            arguments = listOf(navArgument("tab") { type = NavType.IntType })
+        ) { backStackEntry ->
+            val initialTab = backStackEntry.arguments?.getInt("tab") ?: 0
+            AboutAndPrivacyScreen(
+                initialTab = initialTab,
+                isSignedIn = true,
+                isDeletingAccount = isDeletingAccount,
+                onDeleteAccount = {
+                    sessionVm.deleteAccount(
+                        activityContext = context,
+                        credentialManager = credentialManager,
+                        shortId = currentUser.shortId
+                    )
+                },
+                onBack = { navController.popBackStack() }
             )
         }
     }
@@ -709,4 +778,87 @@ private fun MainNavHost(
             }
         )
     }
+
+    editingPost?.let { postToEdit ->
+        EditPostDialog(
+            post = postToEdit,
+            onDismiss = { editingPost = null },
+            onSave = { subjectTag, content ->
+                feedVm.updatePost(postToEdit.id, subjectTag, content) {
+                    editingPost = null
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditPostDialog(
+    post: Post,
+    onDismiss: () -> Unit,
+    onSave: (subjectTag: String, content: String) -> Unit
+) {
+    var selectedSubject by remember(post.id) { mutableStateOf(post.subjectTag.ifBlank { "عام" }) }
+    var content by remember(post.id) { mutableStateOf(post.content) }
+    var expanded by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تعديل المنشور") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ExposedDropdownMenuBox(
+                    expanded = expanded,
+                    onExpandedChange = { expanded = !expanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedSubject,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("المادة") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false }
+                    ) {
+                        (listOf("عام") + AlgerianData.subjects).distinct().forEach { subject ->
+                            DropdownMenuItem(
+                                text = { Text(subject) },
+                                onClick = {
+                                    selectedSubject = subject
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { if (it.length <= 4000) content = it },
+                    label = { Text("محتوى المنشور") },
+                    minLines = 4,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (content.isNotBlank()) onSave(selectedSubject, content) },
+                enabled = content.isNotBlank()
+            ) {
+                Text("حفظ التعديل")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        }
+    )
 }

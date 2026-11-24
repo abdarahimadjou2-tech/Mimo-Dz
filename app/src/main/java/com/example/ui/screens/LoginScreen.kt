@@ -67,7 +67,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
-    onAuthSuccess: (isAdminFlow: Boolean) -> Unit
+    onAuthSuccess: (isAdminFlow: Boolean) -> Unit,
+    onOpenAboutPrivacy: (initialTab: Int) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -244,6 +245,25 @@ fun LoginScreen(
                 color = MutedSlate,
                 textAlign = TextAlign.Center
             )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = { onOpenAboutPrivacy(0) },
+                    modifier = Modifier.testTag("login_about_button")
+                ) {
+                    Text("حول التطبيق", color = RoyalBlue)
+                }
+                Text("•", color = MutedSlate)
+                TextButton(
+                    onClick = { onOpenAboutPrivacy(1) },
+                    modifier = Modifier.testTag("login_privacy_button")
+                ) {
+                    Text("سياسة الخصوصية (القانون 18-07)", color = RoyalBlue)
+                }
+            }
         }
     }
 

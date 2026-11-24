@@ -36,6 +36,12 @@ service cloud.firestore {
              (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function isNotSuspended() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended == false;
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -156,7 +162,7 @@ service cloud.firestore {
     }
 
     function isValidCohortMessage(data) {
-      return isValidString(data.cohortId, 2, 80) &&
+      return isValidId(data.cohortId) &&
              isValidId(data.authorId) &&
              isValidString(data.authorName, 1, 90) &&
              data.authorVerifiedTeacher is bool &&
@@ -213,22 +219,35 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          // Action 1: Owner updates profile details
                          (request.auth.uid == userId &&
+                          existing().suspended == false &&
                           incoming().role == existing().role &&
                           incoming().verifiedTeacher == existing().verifiedTeacher &&
                           incoming().suspended == existing().suspended &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'wilayaCode', 'wilayaName', 'level', 'stream', 'cycle', 'subject', 'cohortKey', 'bio', 'updatedAt'])) ||
                          // Action 2: Owner updates postsCount or followingCount
                          (request.auth.uid == userId &&
+                          existing().suspended == false &&
+                          incoming().role == existing().role &&
+                          incoming().verifiedTeacher == existing().verifiedTeacher &&
+                          incoming().suspended == existing().suspended &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['postsCount', 'followingCount', 'updatedAt'])) ||
-                         // Action 3: Peer increments/decrements followersCount by 1
+                         // Action 3: Peer increments/decrements followersCount atomically with /follows doc
                          (incoming().diff(existing()).affectedKeys().hasOnly(['followersCount']) &&
-                          (incoming().followersCount == existing().followersCount + 1 || incoming().followersCount == existing().followersCount - 1)) ||
+                          incoming().role == existing().role &&
+                          incoming().verifiedTeacher == existing().verifiedTeacher &&
+                          incoming().suspended == existing().suspended && (
+                            (incoming().followersCount == existing().followersCount + 1 &&
+                             existsAfter(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + userId))) ||
+                            (incoming().followersCount == existing().followersCount - 1 &&
+                             !existsAfter(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + userId)))
+                          )) ||
                          // Action 4: Admin moderates user
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['suspended', 'verifiedTeacher', 'updatedAt']))
                        );
 
-      allow delete: if isAdmin();
+      // Right to erasure (Algerian Law 18-07) or Admin removal
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
 
       match /bookmarks/{postId} {
         allow get, list: if isSignedIn() && request.auth.uid == userId;
@@ -275,7 +294,8 @@ service cloud.firestore {
                        incoming().keys().hasAll(['uid', 'shortId', 'fullName', 'role', 'createdAt']) &&
                        incoming().keys().hasOnly(['uid', 'shortId', 'fullName', 'role', 'level', 'wilayaName', 'createdAt']) &&
                        isValidShortIdEntry(incoming());
-      allow update, delete: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if isSignedIn() && isValidId(shortId) && (existing().uid == request.auth.uid || isAdmin());
     }
 
     match /posts/{postId} {
@@ -294,7 +314,8 @@ service cloud.firestore {
                        incoming().commentsCount == 0 &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'cohortKey', 'wilayaCode', 'subjectTag', 'content', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'content', 'imageBase64', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
-                       isValidPost(incoming());
+                       isValidPost(incoming()) &&
+                       isNotSuspended();
 
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
@@ -303,10 +324,15 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          // Action 1: Author edits post content
                          (request.auth.uid == existing().authorId &&
+                          isNotSuspended() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['content', 'subjectTag', 'updatedAt'])) ||
-                         // Action 2: Authenticated user increments/decrements likesCount by 1
-                         (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount']) &&
-                          (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)) ||
+                         // Action 2: Authenticated user increments/decrements likesCount atomically with /post_likes doc
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount']) && (
+                           (incoming().likesCount == existing().likesCount + 1 &&
+                            existsAfter(/databases/$(database)/documents/post_likes/$(postId + '_' + request.auth.uid))) ||
+                           (incoming().likesCount == existing().likesCount - 1 &&
+                            !existsAfter(/databases/$(database)/documents/post_likes/$(postId + '_' + request.auth.uid)))
+                         )) ||
                          // Action 3: Authenticated user increments commentsCount by 1
                          (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount']) &&
                           incoming().commentsCount == existing().commentsCount + 1) ||
@@ -324,7 +350,8 @@ service cloud.firestore {
                          incoming().postId == postId &&
                          incoming().keys().hasAll(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
                          incoming().keys().hasOnly(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorSubject', 'content', 'createdAt']) &&
-                         isValidComment(incoming());
+                         isValidComment(incoming()) &&
+                         isNotSuspended();
         allow delete: if isSignedIn() && isValidId(commentId) && (request.auth.uid == existing().authorId || isAdmin());
       }
     }
@@ -367,15 +394,24 @@ service cloud.firestore {
                        incoming().keys().hasAll(['title', 'subject', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'subject', 'description', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
                        isValidRoom(incoming()) &&
+                       isNotSuspended() &&
                        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER';
 
       allow update: if isSignedIn() &&
                        isValidId(roomId) &&
                        isValidRoom(incoming()) &&
                        incoming().teacherId == existing().teacherId &&
-                       incoming().createdAt == existing().createdAt &&
-                       (request.auth.uid == existing().teacherId || isAdmin()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'memberIds', 'updatedAt']);
+                       incoming().createdAt == existing().createdAt && (
+                         // Teacher or admin manages room
+                         ((request.auth.uid == existing().teacherId || isAdmin()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'memberIds', 'updatedAt'])) ||
+                         // Student member leaves the room (removes only self from memberIds)
+                         (request.auth.uid in existing().memberIds &&
+                          request.auth.uid != existing().teacherId &&
+                          !(request.auth.uid in incoming().memberIds) &&
+                          incoming().memberIds.size() == existing().memberIds.size() - 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt']))
+                       );
 
       allow delete: if isSignedIn() && isValidId(roomId) && (request.auth.uid == existing().teacherId || isAdmin());
 
@@ -390,6 +426,7 @@ service cloud.firestore {
                          incoming().keys().hasAll(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'memberIds', 'createdAt']) &&
                          incoming().keys().hasOnly(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'memberIds', 'createdAt']) &&
                          isValidRoomMessage(incoming()) &&
+                         isNotSuspended() &&
                          request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds;
         allow update: if isSignedIn() &&
                          isValidId(msgId) &&
@@ -404,15 +441,17 @@ service cloud.firestore {
     }
 
     match /cohort_chats/{cohortId}/messages/{msgId} {
-      allow get: if isSignedIn() && isValidId(msgId);
-      allow list: if isSignedIn() && resource.data.cohortId == cohortId;
+      allow get: if isSignedIn() && isValidId(cohortId) && isValidId(msgId);
+      allow list: if isSignedIn() && isValidId(cohortId) && resource.data.cohortId == cohortId;
       allow create: if isSignedIn() &&
+                       isValidId(cohortId) &&
                        isValidId(msgId) &&
                        incoming().authorId == request.auth.uid &&
                        incoming().cohortId == cohortId &&
                        incoming().keys().hasAll(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
                        incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'createdAt']) &&
-                       isValidCohortMessage(incoming());
+                       isValidCohortMessage(incoming()) &&
+                       isNotSuspended();
       allow delete: if isSignedIn() && isValidId(msgId) && (request.auth.uid == existing().authorId || isAdmin());
     }
 
@@ -425,7 +464,8 @@ service cloud.firestore {
                        incoming().status == 'PENDING' &&
                        incoming().keys().hasAll(['reporterId', 'reporterName', 'targetType', 'targetId', 'targetAuthorId', 'targetContentPreview', 'reason', 'status', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetType', 'targetId', 'parentId', 'targetAuthorId', 'targetAuthorName', 'targetContentPreview', 'reason', 'details', 'status', 'createdAt', 'updatedAt']) &&
-                       isValidReport(incoming());
+                       isValidReport(incoming()) &&
+                       isNotSuspended();
       allow update: if isAdmin() &&
                        isValidId(reportId) &&
                        isValidReport(incoming()) &&

@@ -6,6 +6,7 @@ import com.example.data.FirestoreRepository
 import com.example.model.Comment
 import com.example.model.Post
 import com.example.model.ReportTargetType
+import com.example.model.ShortIdEntry
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -40,6 +41,9 @@ class FeedViewModel(
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _selectedSubjectFilter = MutableStateFlow<String?>(null)
+    val selectedSubjectFilter: StateFlow<String?> = _selectedSubjectFilter.asStateFlow()
 
     private val _cohortFilter = MutableStateFlow("3AS_SCI")
     private val _wilayaFilter = MutableStateFlow(16L)
@@ -162,6 +166,10 @@ class FeedViewModel(
         _searchQuery.value = query
     }
 
+    fun selectSubjectFilter(subject: String?) {
+        _selectedSubjectFilter.value = if (_selectedSubjectFilter.value == subject) null else subject
+    }
+
     fun clearMessage() {
         _actionMessage.value = null
     }
@@ -222,6 +230,19 @@ class FeedViewModel(
         }
     }
 
+    fun updatePost(postId: String, subjectTag: String, content: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            repository.updatePost(postId, subjectTag, content)
+                .onSuccess {
+                    _actionMessage.value = "تم تعديل المنشور"
+                    onDone()
+                }
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "تعذر تعديل المنشور"
+                }
+        }
+    }
+
     fun deletePost(postId: String) {
         viewModelScope.launch {
             repository.deletePost(postId)
@@ -277,6 +298,10 @@ class FeedViewModel(
 
     suspend fun loadUserProfile(uid: String): UserProfile? {
         return repository.getUserProfile(uid).getOrNull()
+    }
+
+    suspend fun lookupUserByShortId(rawShortId: String): ShortIdEntry? {
+        return repository.findUserByShortId(rawShortId).getOrNull()
     }
 }
 
