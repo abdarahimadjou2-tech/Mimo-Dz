@@ -1,10 +1,10 @@
 package com.example.data
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import com.example.R
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -35,6 +35,10 @@ object AuthRepository {
 
     private const val TAG = "AuthRepository"
     const val BOOTSTRAPPED_ADMIN_EMAIL = "abdarahimadjou10@gmail.com"
+    private val BOOTSTRAPPED_ADMIN_EMAILS = setOf(
+        BOOTSTRAPPED_ADMIN_EMAIL,
+        "abdarahimadjou2@gmail.com"
+    )
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {
         is Activity -> this
@@ -42,12 +46,9 @@ object AuthRepository {
         else -> null
     }
 
-    @SuppressLint("DiscouragedApi")
     private fun resolveDefaultWebClientId(context: Context): String? {
-        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId == 0) return null
         return try {
-            context.getString(resId).takeIf { it.isNotBlank() }
+            context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
         } catch (e: Exception) {
             Log.w(TAG, "default_web_client_id lookup failed", e)
             null
@@ -236,7 +237,8 @@ object AuthRepository {
 
     suspend fun isCurrentUserAdmin(db: FirebaseFirestore): Boolean {
         val user = Firebase.auth.currentUser ?: return false
-        if (user.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified) {
+        val email = user.email?.lowercase().orEmpty()
+        if (email in BOOTSTRAPPED_ADMIN_EMAILS && user.isEmailVerified) {
             return true
         }
         return try {

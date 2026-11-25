@@ -396,4 +396,20 @@ test("Admin security: email_verified spoofing rejected, verified admin allowed",
       updatedAt: pastDate(1000),
     })
   );
+
+  const secondAdminUnverified = testEnv
+    .authenticatedContext("second_admin_unverified", {
+      email: "abdarahimadjou2@gmail.com",
+      email_verified: false,
+    })
+    .firestore();
+  await assertFails(secondAdminUnverified.collection("reports").get());
+
+  const secondAdminVerified = testEnv
+    .authenticatedContext("second_admin_verified", {
+      email: "abdarahimadjou2@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  await assertSucceeds(secondAdminVerified.collection("reports").get());
 });
