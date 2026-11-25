@@ -219,7 +219,7 @@
     },
     "SponsoredAd": {
       "title": "SponsoredAd",
-      "description": "Admin-managed external sponsored ad with wilaya, audience, and cohort targeting",
+      "description": "Admin-managed sponsored ad (with optional external link or display-only) and wilaya/audience/cohort targeting",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
@@ -228,7 +228,7 @@
         "ctaText": { "type": "string" },
         "targetUrl": { "type": "string" },
         "imageBase64": { "type": "string" },
-        "placement": { "type": "string", "enum": ["FEED_NATIVE", "BOTTOM_BANNER", "BOTH"] },
+        "placement": { "type": "string", "enum": ["FEED_NATIVE", "BOTTOM_BANNER", "INTERSTITIAL", "BOTH", "ALL"] },
         "targetAudience": { "type": "string", "enum": ["ALL", "STUDENTS", "TEACHERS"] },
         "targetWilayaCode": { "type": "integer" },
         "targetCohortKey": { "type": "string" },
@@ -238,7 +238,22 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["title", "description", "advertiserName", "ctaText", "targetUrl", "placement", "targetAudience", "targetWilayaCode", "targetCohortKey", "active", "clicksCount", "createdBy", "createdAt", "updatedAt"]
+      "required": ["title", "description", "advertiserName", "placement", "targetAudience", "targetWilayaCode", "targetCohortKey", "active", "clicksCount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdSettings": {
+      "title": "AdSettings",
+      "description": "Admin-controlled ad rotation, feed interval, and interstitial frequency configuration",
+      "type": "object",
+      "properties": {
+        "interstitialEnabled": { "type": "boolean" },
+        "showOnAppOpen": { "type": "boolean" },
+        "interstitialCooldownSeconds": { "type": "integer" },
+        "interstitialEveryActions": { "type": "integer" },
+        "bannerRotateSeconds": { "type": "integer" },
+        "feedAdInterval": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["interstitialEnabled", "showOnAppOpen", "interstitialCooldownSeconds", "interstitialEveryActions", "bannerRotateSeconds", "feedAdInterval", "updatedAt"]
     }
   },
   "firestore": {
@@ -296,7 +311,11 @@
     },
     "/ads/{adId}": {
       "schema": { "$ref": "#/entities/SponsoredAd" },
-      "description": "Admin-managed sponsored external advertisements"
+      "description": "Admin-managed sponsored advertisements"
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AdSettings" },
+      "description": "Global ad frequency and interstitial settings"
     }
   }
 }

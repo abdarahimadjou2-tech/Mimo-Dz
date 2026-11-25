@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
 import com.example.model.AdPlacement
+import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.Post
@@ -57,6 +58,10 @@ class AdminViewModel(
 
     val adsState: StateFlow<UiState<List<SponsoredAd>>> =
         repository.observeSponsoredAds().asUiState("تعذر تحميل الإعلانات")
+
+    val adSettingsState: StateFlow<AdSettings> = repository.observeAdSettings()
+        .catch { emit(AdSettings()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AdSettings())
 
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting.asStateFlow()
@@ -244,6 +249,20 @@ class AdminViewModel(
                 "تم حذف الإعلان"
             } else {
                 res.exceptionOrNull()?.localizedMessage ?: "تعذر حذف الإعلان"
+            }
+        }
+    }
+
+    fun saveAdSettings(settings: AdSettings) {
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.saveAdSettings(settings)
+            _isSubmitting.value = false
+            _adminMessage.value = if (res.isSuccess) {
+                "تم حفظ إعدادات عرض الإعلانات والإعلان البيني بنجاح"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر حفظ الإعدادات"
             }
         }
     }

@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +52,7 @@ import com.example.model.PrivateRoom
 import com.example.model.RoomMessage
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DividerGray
@@ -59,7 +60,7 @@ import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SlateText
-import com.example.ui.theme.formatTimestampAr
+import com.example.ui.theme.formatChatTimeAr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,10 +71,16 @@ fun RoomDetailScreen(
     onBack: () -> Unit,
     onAddStudentById: (PrivateRoom, String, () -> Unit) -> Unit,
     onLeaveRoom: (PrivateRoom) -> Unit,
-    onSendMessage: (PrivateRoom, String, () -> Unit) -> Unit,
+    onSendMessage: (PrivateRoom, content: String, imageBase64: String, reply: PendingChatReply?, onSent: () -> Unit) -> Unit,
+    onReactMessage: (String, RoomMessage, String) -> Unit,
+    onDeleteMessage: (String, String) -> Unit,
+    onAuthorClick: (String) -> Unit,
     onReportMessage: (RoomMessage) -> Unit
 ) {
     var messageInput by remember { mutableStateOf("") }
+    var attachedImageBase64 by remember { mutableStateOf("") }
+    var replyTarget by remember { mutableStateOf<PendingChatReply?>(null) }
+    var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showAddStudentDialog by remember { mutableStateOf(false) }
     var showLeaveRoomDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -105,7 +112,7 @@ fun RoomDetailScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "رجوع",
-                                tint = RoyalBlue
+                                tint = SlateText
                             )
                         }
                     },
@@ -158,13 +165,21 @@ fun RoomDetailScreen(
                     placeholder = "اكتب درساً، ملخصاً، أو رسالة...",
                     inputTag = "room_message_input",
                     sendButtonTag = "send_room_message_button",
+                    selectedImageBase64 = attachedImageBase64,
+                    onImageSelected = { attachedImageBase64 = it },
+                    replyTarget = replyTarget,
+                    onClearReply = { replyTarget = null },
                     onSend = {
-                        if (messageInput.isNotBlank()) {
-                            onSendMessage(room, messageInput) { messageInput = "" }
+                        if (messageInput.isNotBlank() || attachedImageBase64.isNotBlank()) {
+                            onSendMessage(room, messageInput, attachedImageBase64, replyTarget) {
+                                messageInput = ""
+                                attachedImageBase64 = ""
+                                replyTarget = null
+                            }
                         }
                     },
                     onQuickLike = {
-                        onSendMessage(room, "👍") {}
+                        onSendMessage(room, "❤️", "", null) {}
                     }
                 )
             }
@@ -208,7 +223,7 @@ fun RoomDetailScreen(
                                 color = SlateText
                             )
                             Text(
-                                text = "يمكن للأستاذ مشاركة التوجيهات والدروس هنا مباشرة",
+                                text = "يمكن للأستاذ مشاركة التوجيهات والدروس والصور هنا مباشرة",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MutedSlate
                             )
@@ -218,18 +233,41 @@ fun RoomDetailScreen(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            items(messagesState.data, key = { it.id }) { msg ->
+                            itemsIndexed(messagesState.data, key = { _, item -> item.id }) { idx, msg ->
                                 val isMine = msg.authorId == currentUser.uid
-                                MessengerChatBubble(
+                                val nextMsg = messagesState.data.getOrNull(idx + 1)
+                                val showAvatarAndHeader = nextMsg == null || nextMsg.authorId != msg.authorId
+
+                                InstagramChatBubble(
                                     authorName = msg.authorName,
                                     isVerifiedTeacher = msg.authorVerifiedTeacher,
                                     wilayaOrRole = if (msg.authorVerifiedTeacher) "أستاذ" else "",
                                     content = msg.content,
-                                    timestampLabel = formatTimestampAr(msg.createdAt),
+                                    imageBase64 = msg.imageBase64,
+                                    replyToAuthorName = msg.replyToAuthorName,
+                                    replyToPreview = msg.replyToPreview,
+                                    reactions = msg.reactions,
+                                    timestampLabel = formatChatTimeAr(msg.createdAt),
                                     isMine = isMine,
+                                    showAvatarAndHeader = showAvatarAndHeader,
                                     reportButtonTag = "report_room_msg_${msg.id}",
+                                    onAuthorClick = if (!isMine) {
+                                        { onAuthorClick(msg.authorId) }
+                                    } else null,
+                                    onImagePreview = { b64, title -> previewImagePair = b64 to title },
+                                    onReact = { emoji -> onReactMessage(msg.roomId, msg, emoji) },
+                                    onReplyClick = {
+                                        replyTarget = PendingChatReply(
+                                            messageId = msg.id,
+                                            authorName = msg.authorName,
+                                            preview = msg.content.ifBlank { "📷 صورة" }
+                                        )
+                                    },
+                                    onDeleteClick = if (isMine) {
+                                        { onDeleteMessage(msg.roomId, msg.id) }
+                                    } else null,
                                     onReportClick = { onReportMessage(msg) }
                                 )
                             }
@@ -238,6 +276,14 @@ fun RoomDetailScreen(
                 }
             }
         }
+    }
+
+    previewImagePair?.let { (b64, title) ->
+        FullscreenImageViewerDialog(
+            imageBase64 = b64,
+            title = title,
+            onDismiss = { previewImagePair = null }
+        )
     }
 
     if (showAddStudentDialog && room != null) {

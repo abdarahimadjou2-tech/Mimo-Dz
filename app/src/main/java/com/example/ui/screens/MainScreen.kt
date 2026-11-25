@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,10 +44,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -106,6 +110,8 @@ fun MainScreen(
     onLookupShortId: (String) -> Unit,
     onOpenCreatePost: () -> Unit,
     onOpenGeneralChat: () -> Unit,
+    onOpenChatInbox: () -> Unit = onOpenGeneralChat,
+    unreadMessagesCount: Int = 0,
     onOpenAdminDashboard: () -> Unit,
     onOpenAboutPrivacy: (initialTab: Int) -> Unit,
     onAuthorClick: (String) -> Unit,
@@ -132,10 +138,23 @@ fun MainScreen(
     // Announcements & Ads props
     announcements: List<Announcement> = emptyList(),
     nativeAds: List<SponsoredAd> = emptyList(),
-    bannerAd: SponsoredAd? = null,
+    bannerAds: List<SponsoredAd> = emptyList(),
+    bannerRotateSeconds: Long = 8L,
+    feedAdInterval: Int = 3,
     onAdClick: (SponsoredAd) -> Unit = {}
 ) {
     var searchVisible by remember { mutableStateOf(false) }
+    var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
+
+    LaunchedEffect(bannerAds, bannerRotateSeconds) {
+        if (bannerAds.size > 1) {
+            val delayMs = bannerRotateSeconds.coerceIn(3L, 120L) * 1000L
+            while (true) {
+                delay(delayMs)
+                bannerIndex = (bannerIndex + 1) % bannerAds.size
+            }
+        }
+    }
 
     val unreadCount = remember(notificationsState) {
         (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
@@ -164,14 +183,27 @@ fun MainScreen(
                             }
                         }
                         IconButton(
-                            onClick = onOpenGeneralChat,
+                            onClick = onOpenChatInbox,
                             modifier = Modifier.testTag("topbar_chat_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Forum,
-                                contentDescription = "الدردشة العامة",
-                                tint = RoyalBlue
-                            )
+                            BadgedBox(
+                                badge = {
+                                    if (unreadMessagesCount > 0) {
+                                        Badge(containerColor = DangerRed) {
+                                            Text(
+                                                text = if (unreadMessagesCount > 9) "9+" else unreadMessagesCount.toString(),
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Forum,
+                                    contentDescription = "الرسائل والمحادثات",
+                                    tint = RoyalBlue
+                                )
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -232,11 +264,14 @@ fun MainScreen(
         },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                if (bannerAd != null) {
-                    SponsoredBannerAdStrip(
-                        ad = bannerAd,
-                        onAdClick = onAdClick
-                    )
+                if (bannerAds.isNotEmpty()) {
+                    val activeBanner = bannerAds[bannerIndex % bannerAds.size]
+                    Crossfade(targetState = activeBanner, label = "bottom_banner_ad_rotation") { ad ->
+                        SponsoredBannerAdStrip(
+                            ad = ad,
+                            onAdClick = onAdClick
+                        )
+                    }
                 }
                 NavigationBar(
                     containerColor = CardWhite,
@@ -326,6 +361,7 @@ fun MainScreen(
                         onDeleteClick = onDeletePost,
                         latestAnnouncement = announcements.firstOrNull(),
                         nativeAds = nativeAds,
+                        feedAdInterval = feedAdInterval,
                         onAdClick = onAdClick
                     )
                 }

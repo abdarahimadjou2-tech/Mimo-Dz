@@ -84,8 +84,11 @@ fun LoginScreen(
         isLoading = true
         errorMessage = null
         scope.launch {
-            val result = AuthRepository.signInWithGoogle(context, credentialManager)
-            isLoading = false
+            val result = try {
+                AuthRepository.signInWithGoogle(context, credentialManager)
+            } finally {
+                isLoading = false
+            }
             result.onSuccess {
                 showAdminDialog = false
                 onAuthSuccess(isAdminFlow)
@@ -102,15 +105,7 @@ fun LoginScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        RoyalBlueContainer.copy(alpha = 0.65f),
-                        SurfaceBackground,
-                        EmeraldGreenContainer.copy(alpha = 0.35f)
-                    )
-                )
-            )
+            .background(SurfaceBackground)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(24.dp),
         contentAlignment = Alignment.Center
@@ -204,11 +199,20 @@ fun LoginScreen(
                         )
                     ) {
                         if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = Color.White,
-                                strokeWidth = 2.5.dp
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp
+                                )
+                                Text(
+                                    text = "جاري فتح حسابات Google...",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
                         } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

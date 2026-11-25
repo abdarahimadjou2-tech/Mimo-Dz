@@ -85,6 +85,16 @@ class FeedViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
+    val ownPostsState: StateFlow<List<Post>> = repository.observeUserPosts(currentUserId)
+        .catch { error ->
+            val firestoreError = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val feedPostsState: StateFlow<UiState<List<Post>>> = combine(
         _selectedTab,
         _cohortFilter,
@@ -326,6 +336,12 @@ class FeedViewModel(
 
     suspend fun lookupUserByShortId(rawShortId: String): ShortIdEntry? {
         return repository.findUserByShortId(rawShortId).getOrNull()
+    }
+
+    suspend fun loadFollowedUsersProfiles(ids: Set<String>): List<UserProfile> {
+        return ids.take(15).mapNotNull { uid ->
+            repository.getUserProfile(uid).getOrNull()
+        }
     }
 }
 

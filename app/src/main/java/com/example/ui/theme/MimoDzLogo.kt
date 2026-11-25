@@ -323,6 +323,14 @@ fun ReportModalDialog(
     )
 }
 
+private val dateFormatThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+}
+
+private val timeFormatThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+}
+
 fun formatTimestampAr(timestamp: Timestamp?): String {
     if (timestamp == null) return "الآن"
     val diffMs = System.currentTimeMillis() - timestamp.toDate().time
@@ -334,6 +342,11 @@ fun formatTimestampAr(timestamp: Timestamp?): String {
         mins < 60 -> "منذ $mins د"
         hours < 24 -> "منذ $hours س"
         days < 7 -> "منذ $days ي"
-        else -> SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(timestamp.toDate())
+        else -> dateFormatThreadLocal.get()?.format(timestamp.toDate()) ?: ""
     }
+}
+
+fun formatChatTimeAr(timestamp: Timestamp?): String {
+    if (timestamp == null) return "الآن"
+    return timeFormatThreadLocal.get()?.format(timestamp.toDate()) ?: "الآن"
 }

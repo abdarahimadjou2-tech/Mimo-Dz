@@ -80,9 +80,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.automirrored.filled.Send
 import com.example.model.AlgerianData
 import com.example.model.Post
 import com.example.model.UserProfile
+import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.EmeraldGreen
@@ -98,7 +100,7 @@ import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.VerifiedTeacherBadge
-import com.example.util.decodeBase64Bitmap
+import com.example.util.rememberAsyncBase64Bitmap
 
 @Composable
 fun ProfileScreen(
@@ -124,12 +126,14 @@ fun ProfileScreen(
     onReportClick: (Post) -> Unit,
     onEditClick: (Post) -> Unit = {},
     onDeleteClick: (String) -> Unit,
-    onLoadBookmarks: () -> Unit
+    onLoadBookmarks: () -> Unit,
+    onMessagePeerClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var isGridView by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
+    var previewImagePost by remember { mutableStateOf<Post?>(null) }
 
     val totalLikesEarned = remember(userPosts) {
         userPosts.sumOf { it.likesCount }
@@ -141,6 +145,11 @@ fun ProfileScreen(
             onLoadBookmarks()
         }
     }
+
+    val displayedPosts = remember(selectedTab, userPosts, bookmarkedPosts) {
+        if (selectedTab == 0) userPosts else bookmarkedPosts
+    }
+    val gridRows = remember(displayedPosts) { displayedPosts.chunked(2) }
 
     LazyColumn(
         modifier = Modifier
@@ -464,15 +473,38 @@ fun ProfileScreen(
                                         .testTag("follow_toggle_button"),
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isFollowing) MutedSlate else RoyalBlue
+                                        containerColor = if (isFollowing) InputBackground else RoyalBlue,
+                                        contentColor = if (isFollowing) SlateText else Color.White
                                     )
                                 ) {
                                     Icon(
                                         imageVector = if (isFollowing) Icons.Filled.PersonRemove else Icons.Filled.PersonAdd,
-                                        contentDescription = null
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(if (isFollowing) "إلغاء المتابعة" else "متابعة")
+                                }
+
+                                Button(
+                                    onClick = onMessagePeerClick,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp)
+                                        .testTag("message_peer_button"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldGreen,
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("مراسلة")
                                 }
 
                                 OutlinedButton(
@@ -546,7 +578,6 @@ fun ProfileScreen(
             }
         }
 
-        val displayedPosts = if (selectedTab == 0) userPosts else bookmarkedPosts
         if (displayedPosts.isEmpty()) {
             item {
                 Card(
@@ -582,8 +613,7 @@ fun ProfileScreen(
                 }
             }
         } else if (isGridView) {
-            val rows = displayedPosts.chunked(2)
-            items(rows) { pair ->
+            items(gridRows, key = { pair -> pair.first().id }) { pair ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -593,7 +623,13 @@ fun ProfileScreen(
                     pair.forEach { post ->
                         InstagramPostGridTile(
                             post = post,
-                            onClick = { onCommentClick(post) },
+                            onClick = {
+                                if (post.imageBase64.isNotBlank()) {
+                                    previewImagePost = post
+                                } else {
+                                    onCommentClick(post)
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -675,6 +711,16 @@ fun ProfileScreen(
             }
         )
     }
+
+    previewImagePost?.let { post ->
+        if (post.imageBase64.isNotBlank()) {
+            FullscreenImageViewerDialog(
+                imageBase64 = post.imageBase64,
+                title = post.title.ifBlank { post.authorName },
+                onDismiss = { previewImagePost = null }
+            )
+        }
+    }
 }
 
 @Composable
@@ -738,7 +784,7 @@ private fun InstagramPostGridTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(post.imageBase64) { decodeBase64Bitmap(post.imageBase64) }
+    val bitmap = rememberAsyncBase64Bitmap(post.imageBase64)
     Card(
         modifier = modifier
             .aspectRatio(1f)
@@ -751,7 +797,7 @@ private fun InstagramPostGridTile(
         Box(modifier = Modifier.fillMaxSize()) {
             if (bitmap != null) {
                 Image(
-                    bitmap = bitmap.asImageBitmap(),
+                    bitmap = bitmap,
                     contentDescription = post.title.ifBlank { post.subjectTag },
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

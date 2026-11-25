@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
 import com.example.model.CohortMessage
+import com.example.model.DirectConversation
+import com.example.model.DirectMessage
 import com.example.model.PrivateRoom
 import com.example.model.ReportTargetType
 import com.example.model.RoomMessage
@@ -37,6 +39,17 @@ class RoomsChatViewModel(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل الغرف"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val conversationsState: StateFlow<UiState<List<DirectConversation>>> = repository.observeMyConversations()
+        .map<List<DirectConversation>, UiState<List<DirectConversation>>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المحادثات"))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -95,6 +108,44 @@ class RoomsChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    private val _activeDirectConvId = MutableStateFlow<String?>(null)
+
+    val activeDirectConversationState: StateFlow<UiState<DirectConversation?>> = _activeDirectConvId
+        .flatMapLatest { convId ->
+            if (convId == null) {
+                flow { emit(UiState.Success(null)) }
+            } else {
+                repository.observeConversation(convId)
+                    .map<DirectConversation?, UiState<DirectConversation?>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المحادثة"))
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val directMessagesState: StateFlow<UiState<List<DirectMessage>>> = _activeDirectConvId
+        .flatMapLatest { convId ->
+            if (convId == null) {
+                flow { emit(UiState.Success(emptyList())) }
+            } else {
+                repository.observeDirectMessages(convId)
+                    .map<List<DirectMessage>, UiState<List<DirectMessage>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل الرسائل"))
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -110,6 +161,62 @@ class RoomsChatViewModel(
 
     fun openRoom(roomId: String) {
         _activeRoomId.value = roomId
+    }
+
+    fun openDirectConversation(convId: String) {
+        _activeDirectConvId.value = convId
+    }
+
+    fun markDirectChatRead(convId: String) {
+        viewModelScope.launch {
+            repository.markConversationRead(convId)
+        }
+    }
+
+    fun startDirectChatWithUser(
+        currentUser: UserProfile,
+        peer: UserProfile,
+        onReady: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.ensureConversation(currentUser, peer)
+            res.onSuccess { convId ->
+                _activeDirectConvId.value = convId
+                onReady(convId)
+            }.onFailure {
+                _statusMessage.value = it.localizedMessage ?: "تعذر فتح المحادثة"
+            }
+        }
+    }
+
+    fun startDirectChatByShortId(
+        currentUser: UserProfile,
+        rawShortId: String,
+        onReady: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val entry = repository.findUserByShortId(rawShortId).getOrNull()
+            if (entry == null) {
+                _statusMessage.value = "لم يتم العثور على مستخدم بالمعرف #${rawShortId.trim().removePrefix("#").uppercase()}"
+                return@launch
+            }
+            if (entry.uid == currentUser.uid) {
+                _statusMessage.value = "لا يمكنك فتح محادثة مع نفسك"
+                return@launch
+            }
+            val peer = repository.getUserProfile(entry.uid).getOrNull()
+            if (peer == null) {
+                _statusMessage.value = "تعذر تحميل بيانات المستخدم"
+                return@launch
+            }
+            val res = repository.ensureConversation(currentUser, peer)
+            res.onSuccess { convId ->
+                _activeDirectConvId.value = convId
+                onReady(convId)
+            }.onFailure {
+                _statusMessage.value = it.localizedMessage ?: "تعذر فتح المحادثة"
+            }
+        }
     }
 
     fun createRoom(
@@ -160,19 +267,124 @@ class RoomsChatViewModel(
         }
     }
 
-    fun sendRoomMessage(room: PrivateRoom, author: UserProfile, content: String, onSent: () -> Unit) {
+    fun sendRoomMessage(
+        room: PrivateRoom,
+        author: UserProfile,
+        content: String,
+        imageBase64: String = "",
+        replyToId: String = "",
+        replyToAuthorName: String = "",
+        replyToPreview: String = "",
+        onSent: () -> Unit
+    ) {
         viewModelScope.launch {
-            val res = repository.sendRoomMessage(room, author, content)
+            val res = repository.sendRoomMessage(
+                room = room,
+                author = author,
+                content = content,
+                imageBase64 = imageBase64,
+                replyToId = replyToId,
+                replyToAuthorName = replyToAuthorName,
+                replyToPreview = replyToPreview
+            )
             res.onSuccess { onSent() }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة" }
         }
     }
 
-    fun sendCohortMessage(author: UserProfile, content: String, onSent: () -> Unit) {
+    fun toggleRoomReaction(roomId: String, msg: RoomMessage, emoji: String) {
         viewModelScope.launch {
-            val res = repository.sendCohortMessage(_activeCohortId.value, author, content)
+            repository.toggleRoomMessageReaction(roomId, msg.id, msg.reactions, emoji)
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
+        }
+    }
+
+    fun deleteRoomMessage(roomId: String, msgId: String) {
+        viewModelScope.launch {
+            repository.deleteRoomMessage(roomId, msgId)
+                .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
+        }
+    }
+
+    fun sendCohortMessage(
+        author: UserProfile,
+        content: String,
+        imageBase64: String = "",
+        replyToId: String = "",
+        replyToAuthorName: String = "",
+        replyToPreview: String = "",
+        onSent: () -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.sendCohortMessage(
+                cohortId = _activeCohortId.value,
+                author = author,
+                content = content,
+                imageBase64 = imageBase64,
+                replyToId = replyToId,
+                replyToAuthorName = replyToAuthorName,
+                replyToPreview = replyToPreview
+            )
             res.onSuccess { onSent() }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة" }
+        }
+    }
+
+    fun toggleCohortReaction(msg: CohortMessage, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleCohortMessageReaction(_activeCohortId.value, msg.id, msg.reactions, emoji)
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
+        }
+    }
+
+    fun deleteCohortMessage(msgId: String) {
+        viewModelScope.launch {
+            repository.deleteCohortMessage(_activeCohortId.value, msgId)
+                .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
+        }
+    }
+
+    fun sendDirectMessage(
+        convId: String,
+        sender: UserProfile,
+        peerUid: String,
+        content: String,
+        imageBase64: String = "",
+        replyToId: String = "",
+        replyToAuthorName: String = "",
+        replyToPreview: String = "",
+        onSent: () -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.sendDirectMessage(
+                convId = convId,
+                sender = sender,
+                peerUid = peerUid,
+                content = content,
+                imageBase64 = imageBase64,
+                replyToId = replyToId,
+                replyToAuthorName = replyToAuthorName,
+                replyToPreview = replyToPreview
+            )
+            res.onSuccess { onSent() }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة" }
+        }
+    }
+
+    fun toggleDirectReaction(convId: String, msg: DirectMessage, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleDirectMessageReaction(convId, msg.id, msg.reactions, emoji)
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
+        }
+    }
+
+    fun deleteDirectMessage(convId: String, msgId: String) {
+        viewModelScope.launch {
+            repository.deleteDirectMessage(convId, msgId)
+                .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
         }
     }
 

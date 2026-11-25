@@ -43,10 +43,13 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,9 +106,42 @@ fun FeedScreen(
     onDeleteClick: (String) -> Unit,
     latestAnnouncement: Announcement? = null,
     nativeAds: List<SponsoredAd> = emptyList(),
+    feedAdInterval: Int = 3,
     onAdClick: (SponsoredAd) -> Unit = {}
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
+    var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
+
+    LaunchedEffect(nativeAds) {
+        if (nativeAds.size > 1) {
+            while (true) {
+                delay(12_000L)
+                adRotationStep = (adRotationStep + 1) % nativeAds.size
+            }
+        }
+    }
+
+    val filteredPosts = remember(feedState, selectedSubjectFilter, searchQuery) {
+        val list = (feedState as? UiState.Success)?.data ?: emptyList()
+        val subjectFiltered = if (selectedSubjectFilter == null) {
+            list
+        } else {
+            list.filter { it.subjectTag == selectedSubjectFilter }
+        }
+        if (searchQuery.isBlank()) {
+            subjectFiltered
+        } else {
+            val q = searchQuery.trim()
+            subjectFiltered.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.content.contains(q, ignoreCase = true) ||
+                    it.subjectTag.contains(q, ignoreCase = true) ||
+                    it.postType.contains(q, ignoreCase = true) ||
+                    it.authorName.contains(q, ignoreCase = true) ||
+                    it.authorShortId.contains(q.removePrefix("#"), ignoreCase = true)
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -371,7 +407,7 @@ fun FeedScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
-                    item {
+                    item(key = "subject_filter_all") {
                         FilterChip(
                             selected = selectedSubjectFilter == null,
                             onClick = { onSelectSubjectFilter(null) },
@@ -383,7 +419,7 @@ fun FeedScreen(
                             modifier = Modifier.testTag("subject_filter_all")
                         )
                     }
-                    items(AlgerianData.subjects) { subject ->
+                    items(AlgerianData.subjects, key = { it }) { subject ->
                         val isSelected = selectedSubjectFilter == subject
                         FilterChip(
                             selected = isSelected,
@@ -474,24 +510,7 @@ fun FeedScreen(
                 }
 
                 is UiState.Success -> {
-                    val subjectFiltered = if (selectedSubjectFilter == null) {
-                        feedState.data
-                    } else {
-                        feedState.data.filter { it.subjectTag == selectedSubjectFilter }
-                    }
-                    val filtered = if (searchQuery.isBlank()) {
-                        subjectFiltered
-                    } else {
-                        val q = searchQuery.trim()
-                        subjectFiltered.filter {
-                            it.title.contains(q, ignoreCase = true) ||
-                                it.content.contains(q, ignoreCase = true) ||
-                                it.subjectTag.contains(q, ignoreCase = true) ||
-                                it.postType.contains(q, ignoreCase = true) ||
-                                it.authorName.contains(q, ignoreCase = true) ||
-                                it.authorShortId.contains(q.removePrefix("#"), ignoreCase = true)
-                        }
-                    }
+                    val filtered = filteredPosts
 
                     if (filtered.isEmpty()) {
                         item {
@@ -532,13 +551,18 @@ fun FeedScreen(
                         }
                         if (nativeAds.isNotEmpty()) {
                             item(key = "native_ad_empty_slot") {
+                                val rotatingAd = nativeAds[adRotationStep % nativeAds.size]
                                 SponsoredNativeAdCard(
-                                    ad = nativeAds.first(),
+                                    ad = rotatingAd,
                                     onAdClick = onAdClick
                                 )
                             }
                         }
                     } else {
+                        val safeInterval = feedAdInterval.coerceIn(1, 15)
+                        val firstAdIndex = if (filtered.size >= 2) 1 else 0
+                        var slotCounter = 0
+
                         filtered.forEachIndexed { index, post ->
                             item(key = post.id) {
                                 PostCard(
@@ -555,29 +579,20 @@ fun FeedScreen(
                                     onDeleteClick = { onDeleteClick(post.id) }
                                 )
                             }
-                            if (index == 1 && nativeAds.isNotEmpty()) {
-                                item(key = "native_ad_slot_primary_${nativeAds.first().id}") {
+
+                            val shouldPlaceAd = nativeAds.isNotEmpty() && (
+                                index == firstAdIndex ||
+                                    (index > firstAdIndex && (index - firstAdIndex) % safeInterval == 0)
+                            )
+                            if (shouldPlaceAd) {
+                                val currentSlot = slotCounter++
+                                item(key = "native_ad_slot_$currentSlot") {
+                                    val adToShow = nativeAds[(currentSlot + adRotationStep) % nativeAds.size]
                                     SponsoredNativeAdCard(
-                                        ad = nativeAds.first(),
+                                        ad = adToShow,
                                         onAdClick = onAdClick
                                     )
                                 }
-                            } else if (index == 5 && nativeAds.size > 1) {
-                                val secondAd = nativeAds[1]
-                                item(key = "native_ad_slot_secondary_${secondAd.id}") {
-                                    SponsoredNativeAdCard(
-                                        ad = secondAd,
-                                        onAdClick = onAdClick
-                                    )
-                                }
-                            }
-                        }
-                        if (filtered.size == 1 && nativeAds.isNotEmpty()) {
-                            item(key = "native_ad_slot_single_${nativeAds.first().id}") {
-                                SponsoredNativeAdCard(
-                                    ad = nativeAds.first(),
-                                    onAdClick = onAdClick
-                                )
                             }
                         }
                     }

@@ -39,6 +39,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +66,7 @@ import com.example.data.FirestoreRepository
 import com.example.model.AdPlacement
 import com.example.model.Post
 import com.example.model.ReportTargetType
+import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,10 +78,13 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import com.example.model.AlgerianData
+import com.example.ui.components.SponsoredInterstitialAdDialog
 import com.example.ui.screens.AboutAndPrivacyScreen
 import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.ChatInboxScreen
 import com.example.ui.screens.CommentsBottomSheet
 import com.example.ui.screens.CreatePostSheet
+import com.example.ui.screens.DirectChatScreen
 import com.example.ui.screens.GeneralChatScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MainBottomTab
@@ -103,11 +109,16 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 const val ROUTE_MAIN = "main"
 const val ROUTE_ROOM_DETAIL = "room_detail/{roomId}"
 const val ROUTE_GENERAL_CHAT = "general_chat"
+const val ROUTE_CHAT_INBOX = "chat_inbox"
+const val ROUTE_DIRECT_CHAT = "direct_chat/{conversationId}"
 const val ROUTE_PEER_PROFILE = "peer_profile/{userId}"
 const val ROUTE_ADMIN = "admin_dashboard"
 const val ROUTE_ABOUT_PRIVACY = "about_privacy/{tab}"
@@ -225,6 +236,7 @@ private fun AuthenticatedAppRoot(
         val roomsState by adminVm.allRoomsState.collectAsStateWithLifecycle()
         val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
         val adsState by adminVm.adsState.collectAsStateWithLifecycle()
+        val adSettings by adminVm.adSettingsState.collectAsStateWithLifecycle()
         val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
         val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
         BackHandler { showDirectAdminPortal = false }
@@ -237,6 +249,7 @@ private fun AuthenticatedAppRoot(
             roomsState = roomsState,
             announcementsState = announcementsState,
             adsState = adsState,
+            adSettings = adSettings,
             isSubmitting = isSubmitting,
             adminMessage = adminMsg,
             onClearMessage = { adminVm.clearMessage() },
@@ -256,7 +269,8 @@ private fun AuthenticatedAppRoot(
                 adminVm.createSponsoredAd(title, desc, adv, cta, url, img, place, aud, wilaya, cohort, onDone)
             },
             onToggleAdActive = { id, active -> adminVm.toggleAdActive(id, active) },
-            onDeleteAd = { adminVm.deleteAd(it) }
+            onDeleteAd = { adminVm.deleteAd(it) },
+            onSaveAdSettings = { adminVm.saveAdSettings(it) }
         )
         return
     }
@@ -433,17 +447,6 @@ private fun MainNavHost(
         }
     )
 
-    val adminVm: AdminViewModel = viewModel(
-        key = "admin_${currentUser.uid}",
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                AdminViewModel(FirestoreRepository(db))
-            }
-        }
-    )
-
     LaunchedEffect(currentUser.cohortKey, currentUser.wilayaCode) {
         feedVm.syncProfileFilters(currentUser)
         roomsChatVm.setCohortId(currentUser.cohortKey)
@@ -466,25 +469,86 @@ private fun MainNavHost(
     val isPublishing by feedVm.isPublishing.collectAsStateWithLifecycle()
     val selectedPostForComments by feedVm.selectedPostForComments.collectAsStateWithLifecycle()
     val commentsState by feedVm.commentsState.collectAsStateWithLifecycle()
-    val ownPosts by feedVm.observeUserPosts(currentUser.uid).collectAsStateWithLifecycle(initialValue = emptyList())
+    val ownPosts by feedVm.ownPostsState.collectAsStateWithLifecycle()
     val isDeletingAccount by sessionVm.isDeletingAccount.collectAsStateWithLifecycle()
 
     val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
+    val conversationsState by roomsChatVm.conversationsState.collectAsStateWithLifecycle()
+    val unreadMessagesCount = remember(conversationsState, currentUser.uid) {
+        (conversationsState as? UiState.Success)?.data?.count { currentUser.uid in it.unreadBy } ?: 0
+    }
     val notificationsState by sessionVm.notificationsState.collectAsStateWithLifecycle()
     val allAnnouncements by sessionVm.announcementsState.collectAsStateWithLifecycle()
     val allSponsoredAds by sessionVm.sponsoredAdsState.collectAsStateWithLifecycle()
+    val adSettings by sessionVm.adSettingsState.collectAsStateWithLifecycle()
 
-    val matchingAnnouncements = remember(allAnnouncements, currentUser) {
+    val matchingAnnouncements = remember(
+        allAnnouncements,
+        currentUser.role,
+        currentUser.wilayaCode,
+        currentUser.cohortKey
+    ) {
         allAnnouncements.filter { it.matchesUser(currentUser) }
     }
-    val matchingAds = remember(allSponsoredAds, currentUser) {
+    val matchingAds = remember(
+        allSponsoredAds,
+        currentUser.role,
+        currentUser.wilayaCode,
+        currentUser.cohortKey
+    ) {
         allSponsoredAds.filter { it.matchesUser(currentUser) }
     }
     val nativeAds = remember(matchingAds) {
         matchingAds.filter { it.supportsPlacement(AdPlacement.FEED_NATIVE) }
     }
-    val bannerAd = remember(matchingAds) {
-        matchingAds.firstOrNull { it.supportsPlacement(AdPlacement.BOTTOM_BANNER) }
+    val bannerAds = remember(matchingAds) {
+        matchingAds.filter { it.supportsPlacement(AdPlacement.BOTTOM_BANNER) }
+    }
+    val interstitialAds = remember(matchingAds) {
+        matchingAds.filter { it.supportsPlacement(AdPlacement.INTERSTITIAL) }
+    }
+
+    // Interstitial Ad Rotation & Cooldown Engine
+    var activeInterstitialAd by remember { mutableStateOf<SponsoredAd?>(null) }
+    var interstitialRotationIndex by remember { mutableIntStateOf(0) }
+    var lastInterstitialShownAtMs by remember { mutableLongStateOf(0L) }
+    var navActionCount by remember { mutableIntStateOf(0) }
+    var shownInitialInterstitial by remember { mutableStateOf(false) }
+
+    fun maybeTriggerInterstitial(forceOnOpen: Boolean = false) {
+        if (!adSettings.interstitialEnabled || interstitialAds.isEmpty() || activeInterstitialAd != null) return
+        val currentRoute = navController.currentDestination?.route
+        if (currentRoute == ROUTE_ADMIN || currentRoute == ROUTE_ABOUT_PRIVACY) return
+
+        val now = System.currentTimeMillis()
+        val cooldownMs = adSettings.interstitialCooldownSeconds.coerceIn(5L, 3600L) * 1000L
+        if (forceOnOpen) {
+            if (!adSettings.showOnAppOpen || shownInitialInterstitial) return
+            shownInitialInterstitial = true
+            val ad = interstitialAds[interstitialRotationIndex % interstitialAds.size]
+            interstitialRotationIndex++
+            lastInterstitialShownAtMs = now
+            activeInterstitialAd = ad
+            return
+        }
+
+        navActionCount++
+        val everyN = adSettings.interstitialEveryActions.coerceIn(1L, 20L).toInt()
+        if (navActionCount % everyN == 0 && (now - lastInterstitialShownAtMs) >= cooldownMs) {
+            val ad = interstitialAds[interstitialRotationIndex % interstitialAds.size]
+            interstitialRotationIndex++
+            lastInterstitialShownAtMs = now
+            activeInterstitialAd = ad
+        }
+    }
+
+    LaunchedEffect(interstitialAds.size, adSettings.interstitialEnabled, adSettings.showOnAppOpen) {
+        if (adSettings.interstitialEnabled && adSettings.showOnAppOpen &&
+            interstitialAds.isNotEmpty() && !shownInitialInterstitial
+        ) {
+            delay(900L)
+            maybeTriggerInterstitial(forceOnOpen = true)
+        }
     }
 
     // Request POST_NOTIFICATIONS runtime permission politely once on Android 13+
@@ -494,47 +558,56 @@ private fun MainNavHost(
         if (granted) AppNotificationHelper.ensureChannels(context)
     }
     LaunchedEffect(Unit) {
-        AppNotificationHelper.ensureChannels(context)
+        withContext(Dispatchers.IO) {
+            AppNotificationHelper.ensureChannels(context)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !AppNotificationHelper.hasNotificationPermission(context)
         ) {
-            val prefs = context.getSharedPreferences("mimo_dz_notif_prefs", Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("asked_once", false)) {
-                prefs.edit().putBoolean("asked_once", true).apply()
+            val shouldAsk = withContext(Dispatchers.IO) {
+                val prefs = context.getSharedPreferences("mimo_dz_notif_prefs", Context.MODE_PRIVATE)
+                val asked = prefs.getBoolean("asked_once", false)
+                if (!asked) prefs.edit().putBoolean("asked_once", true).apply()
+                !asked
+            }
+            if (shouldAsk) {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }
 
-    // Deliver local Android notifications for new matching announcements and unread activity
+    // Deliver local Android notifications for new matching announcements and unread activity on IO
     LaunchedEffect(matchingAnnouncements) {
-        matchingAnnouncements.take(3).forEach { ann ->
-            AppNotificationHelper.showNotificationOnce(
-                context = context,
-                uniqueKey = "ann_${ann.id}",
-                title = ann.title,
-                body = ann.message,
-                isAnnouncement = true
-            )
+        withContext(Dispatchers.IO) {
+            matchingAnnouncements.take(3).forEach { ann ->
+                AppNotificationHelper.showNotificationOnce(
+                    context = context,
+                    uniqueKey = "ann_${ann.id}",
+                    title = ann.title,
+                    body = ann.message,
+                    isAnnouncement = true
+                )
+            }
         }
     }
     LaunchedEffect(notificationsState) {
         val unread = (notificationsState as? UiState.Success)?.data?.filter { !it.read }.orEmpty()
-        unread.take(3).forEach { notif ->
-            AppNotificationHelper.showNotificationOnce(
-                context = context,
-                uniqueKey = "notif_${notif.id}",
-                title = "MIMO DZ",
-                body = notif.message,
-                isAnnouncement = false
-            )
+        withContext(Dispatchers.IO) {
+            unread.take(3).forEach { notif ->
+                AppNotificationHelper.showNotificationOnce(
+                    context = context,
+                    uniqueKey = "notif_${notif.id}",
+                    title = "MIMO DZ",
+                    body = notif.message,
+                    isAnnouncement = false
+                )
+            }
         }
     }
 
     val feedMsg by feedVm.actionMessage.collectAsStateWithLifecycle()
     val roomsMsg by roomsChatVm.statusMessage.collectAsStateWithLifecycle()
     val sessionMsg by sessionVm.actionMessage.collectAsStateWithLifecycle()
-    val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(feedMsg) {
         if (!feedMsg.isNullOrBlank()) {
@@ -554,12 +627,6 @@ private fun MainNavHost(
             sessionVm.clearMessage()
         }
     }
-    LaunchedEffect(adminMsg) {
-        if (!adminMsg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(adminMsg!!)
-            adminVm.clearMessage()
-        }
-    }
 
     NavHost(navController = navController, startDestination = ROUTE_MAIN) {
         composable(ROUTE_MAIN) {
@@ -567,7 +634,12 @@ private fun MainNavHost(
                 currentUser = currentUser,
                 isAdmin = isAdmin,
                 selectedBottomTab = selectedBottomTab,
-                onSelectBottomTab = { selectedBottomTab = it },
+                onSelectBottomTab = { tab ->
+                    if (tab != selectedBottomTab) {
+                        selectedBottomTab = tab
+                        maybeTriggerInterstitial()
+                    }
+                },
                 snackbarHostState = snackbarHostState,
                 selectedFeedTab = selectedFeedTab,
                 searchQuery = searchQuery,
@@ -576,7 +648,10 @@ private fun MainNavHost(
                 feedState = feedState,
                 likedPostIds = likedPostIds,
                 bookmarkedPostIds = bookmarkedPostIds,
-                onSelectFeedTab = { feedVm.selectTab(it) },
+                onSelectFeedTab = { tab ->
+                    feedVm.selectTab(tab)
+                    maybeTriggerInterstitial()
+                },
                 onSearchQueryChange = { feedVm.updateSearchQuery(it) },
                 onSelectSubjectFilter = { feedVm.selectSubjectFilter(it) },
                 onSelectTeacherCohortFilter = { feedVm.selectTeacherCohortFilter(it) },
@@ -593,14 +668,23 @@ private fun MainNavHost(
                     }
                 },
                 onOpenCreatePost = { showCreatePostSheet = true },
-                onOpenGeneralChat = { navController.navigate(ROUTE_GENERAL_CHAT) },
+                onOpenGeneralChat = {
+                    navController.navigate(ROUTE_GENERAL_CHAT)
+                    maybeTriggerInterstitial()
+                },
+                onOpenChatInbox = {
+                    navController.navigate(ROUTE_CHAT_INBOX)
+                    maybeTriggerInterstitial()
+                },
+                unreadMessagesCount = unreadMessagesCount,
                 onOpenAdminDashboard = { navController.navigate(ROUTE_ADMIN) },
                 onOpenAboutPrivacy = { tab -> navController.navigate("about_privacy/$tab") },
                 onAuthorClick = { uid ->
                     if (uid == currentUser.uid) {
                         selectedBottomTab = MainBottomTab.PROFILE
                     } else {
-                        navController.navigate("peer_profile/$uid")
+                        navController.navigate("peer_profile/${uid}")
+                        maybeTriggerInterstitial()
                     }
                 },
                 onLikeClick = { post -> feedVm.toggleLike(post, currentUser) },
@@ -622,6 +706,7 @@ private fun MainNavHost(
                 onOpenRoom = { roomId ->
                     roomsChatVm.openRoom(roomId)
                     navController.navigate("room_detail/$roomId")
+                    maybeTriggerInterstitial()
                 },
                 onCreateRoom = { title, subject, desc ->
                     roomsChatVm.createRoom(currentUser, title, subject, desc) { newRoomId ->
@@ -656,7 +741,9 @@ private fun MainNavHost(
                 onSignOut = onSignOut,
                 announcements = matchingAnnouncements,
                 nativeAds = nativeAds,
-                bannerAd = bannerAd,
+                bannerAds = bannerAds,
+                bannerRotateSeconds = adSettings.bannerRotateSeconds,
+                feedAdInterval = adSettings.feedAdInterval.toInt(),
                 onAdClick = { ad -> sessionVm.recordAdClick(ad.id) }
             )
         }
@@ -685,8 +772,31 @@ private fun MainNavHost(
                         navController.popBackStack()
                     }
                 },
-                onSendMessage = { room, content, onSent ->
-                    roomsChatVm.sendRoomMessage(room, currentUser, content, onSent)
+                onSendMessage = { room, content, imageBase64, reply, onSent ->
+                    roomsChatVm.sendRoomMessage(
+                        room = room,
+                        author = currentUser,
+                        content = content,
+                        imageBase64 = imageBase64,
+                        replyToId = reply?.messageId.orEmpty(),
+                        replyToAuthorName = reply?.authorName.orEmpty(),
+                        replyToPreview = reply?.preview.orEmpty(),
+                        onSent = onSent
+                    )
+                },
+                onReactMessage = { rId, msg, emoji ->
+                    roomsChatVm.toggleRoomReaction(rId, msg, emoji)
+                },
+                onDeleteMessage = { rId, msgId ->
+                    roomsChatVm.deleteRoomMessage(rId, msgId)
+                },
+                onAuthorClick = { uid ->
+                    if (uid == currentUser.uid) {
+                        selectedBottomTab = MainBottomTab.PROFILE
+                        navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                    } else {
+                        navController.navigate("peer_profile/$uid")
+                    }
                 },
                 onReportMessage = { msg ->
                     pendingReport = PendingReportTarget(
@@ -695,7 +805,7 @@ private fun MainNavHost(
                         parentId = msg.roomId,
                         targetAuthorId = msg.authorId,
                         targetAuthorName = msg.authorName,
-                        preview = msg.content
+                        preview = msg.content.ifBlank { "صورة مرفقة" }
                     )
                 }
             )
@@ -711,8 +821,30 @@ private fun MainNavHost(
                 messagesState = cohortMessagesState,
                 onBack = { navController.popBackStack() },
                 onSelectCohort = { roomsChatVm.setCohortId(it) },
-                onSendMessage = { content, onSent ->
-                    roomsChatVm.sendCohortMessage(currentUser, content, onSent)
+                onSendMessage = { content, imageBase64, reply, onSent ->
+                    roomsChatVm.sendCohortMessage(
+                        author = currentUser,
+                        content = content,
+                        imageBase64 = imageBase64,
+                        replyToId = reply?.messageId.orEmpty(),
+                        replyToAuthorName = reply?.authorName.orEmpty(),
+                        replyToPreview = reply?.preview.orEmpty(),
+                        onSent = onSent
+                    )
+                },
+                onReactMessage = { msg, emoji ->
+                    roomsChatVm.toggleCohortReaction(msg, emoji)
+                },
+                onDeleteMessage = { msgId ->
+                    roomsChatVm.deleteCohortMessage(msgId)
+                },
+                onAuthorClick = { uid ->
+                    if (uid == currentUser.uid) {
+                        selectedBottomTab = MainBottomTab.PROFILE
+                        navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                    } else {
+                        navController.navigate("peer_profile/$uid")
+                    }
                 },
                 onReportMessage = { msg ->
                     pendingReport = PendingReportTarget(
@@ -721,7 +853,96 @@ private fun MainNavHost(
                         parentId = msg.cohortId,
                         targetAuthorId = msg.authorId,
                         targetAuthorName = msg.authorName,
-                        preview = msg.content
+                        preview = msg.content.ifBlank { "صورة مرفقة" }
+                    )
+                }
+            )
+        }
+
+        composable(ROUTE_CHAT_INBOX) {
+            var followedPeers by remember { mutableStateOf<List<UserProfile>>(emptyList()) }
+            LaunchedEffect(followingIds) {
+                followedPeers = feedVm.loadFollowedUsersProfiles(followingIds)
+            }
+            val loadedRooms = (roomsState as? UiState.Success)?.data.orEmpty()
+
+            ChatInboxScreen(
+                currentUser = currentUser,
+                conversationsState = conversationsState,
+                rooms = loadedRooms,
+                followedPeers = followedPeers,
+                onBack = { navController.popBackStack() },
+                onOpenGeneralChat = { navController.navigate(ROUTE_GENERAL_CHAT) },
+                onOpenRoom = { roomId ->
+                    roomsChatVm.openRoom(roomId)
+                    navController.navigate("room_detail/$roomId")
+                },
+                onOpenDirectConversation = { convId ->
+                    roomsChatVm.openDirectConversation(convId)
+                    navController.navigate("direct_chat/$convId")
+                },
+                onStartChatWithUser = { peer ->
+                    roomsChatVm.startDirectChatWithUser(currentUser, peer) { convId ->
+                        navController.navigate("direct_chat/$convId")
+                    }
+                },
+                onStartChatByShortId = { rawShortId ->
+                    roomsChatVm.startDirectChatByShortId(currentUser, rawShortId) { convId ->
+                        navController.navigate("direct_chat/$convId")
+                    }
+                }
+            )
+        }
+
+        composable(
+            route = ROUTE_DIRECT_CHAT,
+            arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val convId = backStackEntry.arguments?.getString("conversationId").orEmpty()
+            LaunchedEffect(convId) {
+                if (convId.isNotBlank()) {
+                    roomsChatVm.openDirectConversation(convId)
+                    roomsChatVm.markDirectChatRead(convId)
+                }
+            }
+            val convState by roomsChatVm.activeDirectConversationState.collectAsStateWithLifecycle()
+            val dmMessagesState by roomsChatVm.directMessagesState.collectAsStateWithLifecycle()
+
+            DirectChatScreen(
+                currentUser = currentUser,
+                conversationState = convState,
+                messagesState = dmMessagesState,
+                onBack = { navController.popBackStack() },
+                onPeerProfileClick = { uid ->
+                    navController.navigate("peer_profile/$uid")
+                },
+                onSendMessage = { peerUid, content, imageBase64, reply, onSent ->
+                    roomsChatVm.sendDirectMessage(
+                        convId = convId,
+                        sender = currentUser,
+                        peerUid = peerUid,
+                        content = content,
+                        imageBase64 = imageBase64,
+                        replyToId = reply?.messageId.orEmpty(),
+                        replyToAuthorName = reply?.authorName.orEmpty(),
+                        replyToPreview = reply?.preview.orEmpty(),
+                        onSent = onSent
+                    )
+                },
+                onReactMessage = { msg, emoji ->
+                    roomsChatVm.toggleDirectReaction(convId, msg, emoji)
+                },
+                onDeleteMessage = { msgId ->
+                    roomsChatVm.deleteDirectMessage(convId, msgId)
+                },
+                onReportMessage = { msg ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.DIRECT_MESSAGE,
+                        targetId = msg.id,
+                        parentId = msg.conversationId,
+                        targetAuthorId = msg.senderId,
+                        targetAuthorName = msg.senderName,
+                        preview = msg.content.ifBlank { "صورة مرفقة" }
                     )
                 }
             )
@@ -733,7 +954,8 @@ private fun MainNavHost(
         ) { backStackEntry ->
             val targetUid = backStackEntry.arguments?.getString("userId").orEmpty()
             var targetProfile by remember(targetUid) { mutableStateOf<UserProfile?>(null) }
-            val peerPosts by feedVm.observeUserPosts(targetUid).collectAsStateWithLifecycle(initialValue = emptyList())
+            val peerPostsFlow = remember(targetUid) { feedVm.observeUserPosts(targetUid) }
+            val peerPosts by peerPostsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
             LaunchedEffect(targetUid) {
                 targetProfile = feedVm.loadUserProfile(targetUid)
@@ -775,6 +997,11 @@ private fun MainNavHost(
                                 feedVm.toggleFollow(currentUser, targetUid)
                                 scope.launch { targetProfile = feedVm.loadUserProfile(targetUid) }
                             },
+                            onMessagePeerClick = {
+                                roomsChatVm.startDirectChatWithUser(currentUser, loaded) { convId ->
+                                    navController.navigate("direct_chat/$convId")
+                                }
+                            },
                             onUpdateBioAndName = { _, _, _ -> },
                             onOpenAdminDashboard = {},
                             onOpenAboutPrivacy = { tab -> navController.navigate("about_privacy/$tab") },
@@ -802,13 +1029,25 @@ private fun MainNavHost(
         }
 
         composable(ROUTE_ADMIN) {
+            val adminVm: AdminViewModel = viewModel(
+                key = "admin_${currentUser.uid}",
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY])
+                        val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                        AdminViewModel(FirestoreRepository(db))
+                    }
+                }
+            )
             val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
             val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
             val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
             val roomsState by adminVm.allRoomsState.collectAsStateWithLifecycle()
             val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
             val adsState by adminVm.adsState.collectAsStateWithLifecycle()
+            val adminAdSettings by adminVm.adSettingsState.collectAsStateWithLifecycle()
             val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
+            val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
             AdminDashboardScreen(
                 isAdmin = isAdmin,
                 currentUid = currentUser.uid,
@@ -819,6 +1058,7 @@ private fun MainNavHost(
                 roomsState = roomsState,
                 announcementsState = announcementsState,
                 adsState = adsState,
+                adSettings = adminAdSettings,
                 isSubmitting = isSubmitting,
                 adminMessage = adminMsg,
                 onClearMessage = { adminVm.clearMessage() },
@@ -838,7 +1078,8 @@ private fun MainNavHost(
                     adminVm.createSponsoredAd(title, desc, adv, cta, url, img, place, aud, wilaya, cohort, onDone)
                 },
                 onToggleAdActive = { id, active -> adminVm.toggleAdActive(id, active) },
-                onDeleteAd = { adminVm.deleteAd(it) }
+                onDeleteAd = { adminVm.deleteAd(it) },
+                onSaveAdSettings = { adminVm.saveAdSettings(it) }
             )
         }
 
@@ -928,6 +1169,14 @@ private fun MainNavHost(
                     editingPost = null
                 }
             }
+        )
+    }
+
+    activeInterstitialAd?.let { interstitialAd ->
+        SponsoredInterstitialAdDialog(
+            ad = interstitialAd,
+            onAdClick = { sessionVm.recordAdClick(it.id) },
+            onDismiss = { activeInterstitialAd = null }
         )
     }
 }

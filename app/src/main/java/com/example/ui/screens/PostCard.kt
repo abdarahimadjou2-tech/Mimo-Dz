@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,14 +44,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.filled.ZoomIn
 import com.example.model.Post
+import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DividerGray
@@ -66,6 +66,7 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedTeacherBadge
 import com.example.ui.theme.formatTimestampAr
+import com.example.util.rememberAsyncBase64Bitmap
 
 @Composable
 fun PostCard(
@@ -84,14 +85,21 @@ fun PostCard(
 ) {
     val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
+    var showFullImage by remember { mutableStateOf(false) }
 
-    val decodedBitmap = remember(post.imageBase64) {
-        if (post.imageBase64.isBlank()) null
-        else try {
-            val bytes = Base64.decode(post.imageBase64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } catch (_: Exception) {
-            null
+    val decodedBitmap = rememberAsyncBase64Bitmap(post.imageBase64)
+    val subtitleText = remember(post.id, post.createdAt, post.authorLevel, post.authorStream, post.authorWilaya) {
+        buildString {
+            if (post.authorLevel.isNotBlank()) {
+                append(post.authorLevel)
+                if (post.authorStream.isNotBlank()) append(" • ${post.authorStream}")
+                append(" • ")
+            }
+            if (post.authorWilaya.isNotBlank()) {
+                append(post.authorWilaya)
+                append(" • ")
+            }
+            append(formatTimestampAr(post.createdAt))
         }
     }
 
@@ -99,7 +107,8 @@ fun PostCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        border = BorderStroke(0.8.dp, DividerGray),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Header row
@@ -135,20 +144,8 @@ fun PostCard(
                             VerifiedTeacherBadge(subject = post.authorSubject)
                         }
                     }
-                    val subtitle = buildString {
-                        if (post.authorLevel.isNotBlank()) {
-                            append(post.authorLevel)
-                            if (post.authorStream.isNotBlank()) append(" • ${post.authorStream}")
-                            append(" • ")
-                        }
-                        if (post.authorWilaya.isNotBlank()) {
-                            append(post.authorWilaya)
-                            append(" • ")
-                        }
-                        append(formatTimestampAr(post.createdAt))
-                    }
                     Text(
-                        text = subtitle,
+                        text = subtitleText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MutedSlate
                     )
@@ -289,18 +286,50 @@ fun PostCard(
                 )
             )
 
-            // Optional image preview
+            // Optional interactive image preview + fullscreen download
             if (decodedBitmap != null) {
-                Image(
-                    bitmap = decodedBitmap,
-                    contentDescription = "صورة مرفقة بالمنشور",
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 260.dp)
                         .padding(horizontal = 14.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(10.dp))
-                )
+                        .clickable { showFullImage = true }
+                        .testTag("post_image_preview_${post.id}")
+                ) {
+                    Image(
+                        bitmap = decodedBitmap,
+                        contentDescription = "صورة مرفقة بالمنشور",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                    )
+                    Surface(
+                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.56f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ZoomIn,
+                                contentDescription = "معاينة وتنزيل",
+                                tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "معاينة / تنزيل",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = androidx.compose.ui.graphics.Color.White
+                            )
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(
@@ -369,6 +398,14 @@ fun PostCard(
                 )
             }
         }
+    }
+
+    if (showFullImage && post.imageBase64.isNotBlank()) {
+        FullscreenImageViewerDialog(
+            imageBase64 = post.imageBase64,
+            title = post.title.ifBlank { post.authorName },
+            onDismiss = { showFullImage = false }
+        )
     }
 }
 

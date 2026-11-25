@@ -1,7 +1,11 @@
 package com.example
 
+import com.example.model.AdPlacement
+import com.example.model.AdSettings
 import com.example.model.AlgerianData
+import com.example.model.SponsoredAd
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,4 +34,36 @@ class ExampleUnitTest {
         assertEquals("1AS_LIT", AlgerianData.cohortKeyForStudent("1AS", "جذع مشترك آداب"))
         assertEquals("4AM", AlgerianData.cohortKeyForStudent("4AM", ""))
     }
+
+    @Test
+    fun sponsoredAd_placementsAndOptionalUrl_workCorrectly() {
+        val displayOnlyAll = SponsoredAd(
+            title = "حملة تعليمية",
+            description = "عرض مباشر",
+            advertiserName = "MIMO",
+            targetUrl = "",
+            placement = AdPlacement.ALL.name
+        )
+        assertFalse(displayOnlyAll.hasTargetUrl)
+        assertTrue(displayOnlyAll.supportsPlacement(AdPlacement.FEED_NATIVE))
+        assertTrue(displayOnlyAll.supportsPlacement(AdPlacement.BOTTOM_BANNER))
+        assertTrue(displayOnlyAll.supportsPlacement(AdPlacement.INTERSTITIAL))
+
+        val interstitialWithUrl = SponsoredAd(
+            title = "دورة",
+            description = "وصف",
+            advertiserName = "أكاديمية",
+            targetUrl = "https://example.com",
+            placement = AdPlacement.INTERSTITIAL.name
+        )
+        assertTrue(interstitialWithUrl.hasTargetUrl)
+        assertTrue(interstitialWithUrl.supportsPlacement(AdPlacement.INTERSTITIAL))
+        assertFalse(interstitialWithUrl.supportsPlacement(AdPlacement.BOTTOM_BANNER))
+
+        val settings = AdSettings()
+        assertTrue(settings.interstitialEnabled)
+        assertTrue(settings.interstitialCooldownSeconds >= 5L)
+        assertTrue(settings.bannerRotateSeconds >= 3L)
+    }
 }
+

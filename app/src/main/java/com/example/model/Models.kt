@@ -15,7 +15,8 @@ enum class ReportTargetType {
     POST,
     COMMENT,
     CHAT_MESSAGE,
-    ROOM_MESSAGE
+    ROOM_MESSAGE,
+    DIRECT_MESSAGE
 }
 
 enum class ReportStatus {
@@ -151,6 +152,11 @@ data class RoomMessage(
     val authorName: String = "",
     val authorVerifiedTeacher: Boolean = false,
     val content: String = "",
+    val imageBase64: String = "",
+    val replyToId: String = "",
+    val replyToAuthorName: String = "",
+    val replyToPreview: String = "",
+    val reactions: Map<String, String> = emptyMap(),
     val memberIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -165,6 +171,43 @@ data class CohortMessage(
     val authorVerifiedTeacher: Boolean = false,
     val authorWilaya: String = "",
     val content: String = "",
+    val imageBase64: String = "",
+    val replyToId: String = "",
+    val replyToAuthorName: String = "",
+    val replyToPreview: String = "",
+    val reactions: Map<String, String> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DirectConversation(
+    @DocumentId val id: String = "",
+    val participantIds: List<String> = emptyList(),
+    val participantNames: Map<String, String> = emptyMap(),
+    val participantVerified: Map<String, Boolean> = emptyMap(),
+    val participantRoles: Map<String, String> = emptyMap(),
+    val lastMessageText: String = "",
+    val lastSenderId: String = "",
+    val unreadBy: List<String> = emptyList(),
+    @ServerTimestamp val lastMessageAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DirectMessage(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderVerifiedTeacher: Boolean = false,
+    val content: String = "",
+    val imageBase64: String = "",
+    val replyToId: String = "",
+    val replyToAuthorName: String = "",
+    val replyToPreview: String = "",
+    val reactions: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -213,9 +256,11 @@ enum class TargetAudience(val labelAr: String) {
 }
 
 enum class AdPlacement(val labelAr: String) {
+    ALL("كل الأماكن (رئيسية + سفلي + بيني)"),
     BOTH("الرئيسية + الشريط السفلي"),
     FEED_NATIVE("بطاقة داخل الرئيسية"),
-    BOTTOM_BANNER("شريط إعلاني سفلي")
+    BOTTOM_BANNER("شريط إعلاني سفلي"),
+    INTERSTITIAL("إعلان بيني (ملء الشاشة)")
 }
 
 @Keep
@@ -255,10 +300,10 @@ data class SponsoredAd(
     val title: String = "",
     val description: String = "",
     val advertiserName: String = "",
-    val ctaText: String = "زيارة الرابط",
+    val ctaText: String = "",
     val targetUrl: String = "",
     val imageBase64: String = "",
-    val placement: String = AdPlacement.BOTH.name,
+    val placement: String = AdPlacement.ALL.name,
     val targetAudience: String = TargetAudience.ALL.name,
     val targetWilayaCode: Long = 0L,
     val targetCohortKey: String = "ALL",
@@ -268,6 +313,11 @@ data class SponsoredAd(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val hasTargetUrl: Boolean
+        get() = targetUrl.trim().let {
+            it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
+        }
+
     fun matchesUser(user: UserProfile): Boolean {
         if (!active) return false
         val audienceOk = when (targetAudience) {
@@ -283,7 +333,24 @@ data class SponsoredAd(
     }
 
     fun supportsPlacement(slot: AdPlacement): Boolean {
-        return placement == AdPlacement.BOTH.name || placement == slot.name
+        return when (placement) {
+            AdPlacement.ALL.name -> true
+            AdPlacement.BOTH.name -> slot == AdPlacement.FEED_NATIVE || slot == AdPlacement.BOTTOM_BANNER
+            else -> placement == slot.name
+        }
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class AdSettings(
+    val interstitialEnabled: Boolean = true,
+    val showOnAppOpen: Boolean = true,
+    val interstitialCooldownSeconds: Long = 35L,
+    val interstitialEveryActions: Long = 2L,
+    val bannerRotateSeconds: Long = 8L,
+    val feedAdInterval: Long = 3L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 

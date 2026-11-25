@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,8 +52,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AdPlacement
+import com.example.model.AdSettings
 import com.example.model.AlgerianData
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
@@ -79,6 +85,7 @@ import com.example.model.UserProfile
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
+import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
 import com.example.ui.theme.InputBackground
@@ -89,8 +96,8 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.formatTimestampAr
-import com.example.util.decodeBase64Bitmap
 import com.example.util.encodeCompressedImage
+import com.example.util.rememberAsyncBase64Bitmap
 import kotlinx.coroutines.launch
 
 @Composable
@@ -667,6 +674,7 @@ fun AdminAnnouncementsTab(
 @Composable
 fun AdminSponsoredAdsTab(
     adsState: UiState<List<SponsoredAd>>,
+    adSettings: AdSettings = AdSettings(),
     isSubmitting: Boolean,
     onCreateAd: (
         title: String,
@@ -682,17 +690,37 @@ fun AdminSponsoredAdsTab(
         onSuccess: () -> Unit
     ) -> Unit,
     onToggleAdActive: (String, Boolean) -> Unit,
-    onDeleteAd: (String) -> Unit
+    onDeleteAd: (String) -> Unit,
+    onSaveAdSettings: (AdSettings) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    // Ad frequency & Interstitial settings state
+    var interstitialEnabled by remember(adSettings) { mutableStateOf(adSettings.interstitialEnabled) }
+    var showOnAppOpen by remember(adSettings) { mutableStateOf(adSettings.showOnAppOpen) }
+    var cooldownSeconds by remember(adSettings) { mutableLongStateOf(adSettings.interstitialCooldownSeconds) }
+    var everyActions by remember(adSettings) { mutableLongStateOf(adSettings.interstitialEveryActions) }
+    var bannerRotateSeconds by remember(adSettings) { mutableLongStateOf(adSettings.bannerRotateSeconds) }
+    var feedAdInterval by remember(adSettings) { mutableLongStateOf(adSettings.feedAdInterval) }
+
+    LaunchedEffect(adSettings) {
+        interstitialEnabled = adSettings.interstitialEnabled
+        showOnAppOpen = adSettings.showOnAppOpen
+        cooldownSeconds = adSettings.interstitialCooldownSeconds
+        everyActions = adSettings.interstitialEveryActions
+        bannerRotateSeconds = adSettings.bannerRotateSeconds
+        feedAdInterval = adSettings.feedAdInterval
+    }
+
+    // Create Ad form state
     var title by remember { mutableStateOf("") }
     var advertiserName by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
+    var includeExternalLink by remember { mutableStateOf(false) }
     var ctaText by remember { mutableStateOf("زيارة الموقع") }
-    var targetUrl by remember { mutableStateOf("https://") }
-    var placement by remember { mutableStateOf(AdPlacement.BOTH) }
+    var targetUrl by remember { mutableStateOf("") }
+    var placement by remember { mutableStateOf(AdPlacement.ALL) }
     var audience by remember { mutableStateOf(TargetAudience.ALL) }
     var selectedWilayaCode by remember { mutableIntStateOf(0) }
     var selectedCohortKey by remember { mutableStateOf("ALL") }
@@ -704,7 +732,7 @@ fun AdminSponsoredAdsTab(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val encoded = encodeCompressedImage(context, uri, maxDimension = 900)
+                val encoded = encodeCompressedImage(context, uri, maxDimension = 720)
                 if (encoded != null) {
                     imageBase64 = encoded.first
                     imageBitmap = encoded.second
@@ -719,12 +747,157 @@ fun AdminSponsoredAdsTab(
     val cohortOptions = remember {
         listOf("ALL" to "كل التلاميذ / كل الشعب") + AlgerianData.allChatCohorts.map { it.id to it.labelAr }
     }
+    val placementOptions = remember {
+        listOf(
+            AdPlacement.ALL,
+            AdPlacement.INTERSTITIAL,
+            AdPlacement.FEED_NATIVE,
+            AdPlacement.BOTTOM_BANNER
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // 1. Interstitial & Ad Display Rotation Settings Card
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, RoyalBlue.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Tune, null, tint = RoyalBlue)
+                        Text(
+                            text = "إعدادات عرض الإعلانات والإعلان البيني",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = SlateText
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("تفعيل الإعلان البيني (ملء الشاشة)", style = MaterialTheme.typography.labelLarge, color = SlateText)
+                            Text("يظهر بالتناوب بين جميع الإعلانات البينية النشطة", style = MaterialTheme.typography.labelSmall, color = MutedSlate)
+                        }
+                        Switch(
+                            checked = interstitialEnabled,
+                            onCheckedChange = { interstitialEnabled = it },
+                            modifier = Modifier.testTag("admin_interstitial_enabled_switch")
+                        )
+                    }
+
+                    if (interstitialEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("ظهور إعلان بيني عند فتح التطبيق", style = MaterialTheme.typography.labelLarge, color = SlateText)
+                                Text("يعرض إعلاناً ترحيبياً للتلاميذ فور دخول المنصة", style = MaterialTheme.typography.labelSmall, color = MutedSlate)
+                            }
+                            Switch(
+                                checked = showOnAppOpen,
+                                onCheckedChange = { showOnAppOpen = it },
+                                modifier = Modifier.testTag("admin_interstitial_open_switch")
+                            )
+                        }
+
+                        Text("الفاصل الزمني الأدنى بين الإعلانات البينية:", style = MaterialTheme.typography.labelMedium, color = SlateText)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val cooldownOptions = listOf(15L to "15 ثانية", 30L to "30 ثانية", 45L to "45 ثانية", 90L to "دقيقة ونصف", 180L to "3 دقائق")
+                            items(cooldownOptions) { (sec, label) ->
+                                FilterChip(
+                                    selected = cooldownSeconds == sec,
+                                    onClick = { cooldownSeconds = sec },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+
+                        Text("تكرار الظهور مع تنقلات التلميذ:", style = MaterialTheme.typography.labelMedium, color = SlateText)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val actionOptions = listOf(1L to "كل تنقل", 2L to "كل تنقلين", 3L to "كل 3 تنقلات", 5L to "كل 5 تنقلات")
+                            items(actionOptions) { (cnt, label) ->
+                                FilterChip(
+                                    selected = everyActions == cnt,
+                                    onClick = { everyActions = cnt },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = DividerGray)
+
+                    Text("تبديل إعلانات الشريط السفلي تلقائياً:", style = MaterialTheme.typography.labelMedium, color = SlateText)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val rotateOptions = listOf(5L to "كل 5 ثوانٍ", 8L to "كل 8 ثوانٍ", 12L to "كل 12 ثانية", 20L to "كل 20 ثانية")
+                        items(rotateOptions) { (sec, label) ->
+                            FilterChip(
+                                selected = bannerRotateSeconds == sec,
+                                onClick = { bannerRotateSeconds = sec },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    Text("تكرار الإعلانات داخل الرئيسية:", style = MaterialTheme.typography.labelMedium, color = SlateText)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val intervalOptions = listOf(2L to "كل منشورين", 3L to "كل 3 منشورات", 5L to "كل 5 منشورات")
+                        items(intervalOptions) { (cnt, label) ->
+                            FilterChip(
+                                selected = feedAdInterval == cnt,
+                                onClick = { feedAdInterval = cnt },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            onSaveAdSettings(
+                                AdSettings(
+                                    interstitialEnabled = interstitialEnabled,
+                                    showOnAppOpen = showOnAppOpen,
+                                    interstitialCooldownSeconds = cooldownSeconds,
+                                    interstitialEveryActions = everyActions,
+                                    bannerRotateSeconds = bannerRotateSeconds,
+                                    feedAdInterval = feedAdInterval
+                                )
+                            )
+                        },
+                        enabled = !isSubmitting,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("admin_save_ad_settings_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
+                    ) {
+                        Text("حفظ إعدادات الإعلانات", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // 2. Create New Sponsored Ad Card
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -741,7 +914,7 @@ fun AdminSponsoredAdsTab(
                     ) {
                         Icon(Icons.Filled.Campaign, null, tint = VerifiedGold)
                         Text(
-                            text = "نشر إعلان خارجي مموّل (بنظام AdMob)",
+                            text = "نشر إعلان جديد (بيني أو بانر أو داخلية)",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = SlateText
                         )
@@ -780,27 +953,48 @@ fun AdminSponsoredAdsTab(
                             .testTag("admin_ad_description_input")
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = ctaText,
-                            onValueChange = { if (it.length <= 40) ctaText = it },
-                            label = { Text("نص الزر") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
+                    Text("نوع التفاعل مع الإعلان:", style = MaterialTheme.typography.labelLarge, color = SlateText)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !includeExternalLink,
+                            onClick = { includeExternalLink = false },
+                            label = { Text("عرض فقط (بدون رابط)") },
+                            modifier = Modifier.testTag("admin_ad_display_only_chip")
                         )
-                        OutlinedTextField(
-                            value = targetUrl,
-                            onValueChange = { if (it.length <= 500) targetUrl = it },
-                            label = { Text("الرابط الخارجي") },
-                            placeholder = { Text("https://example.com") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1.6f)
-                                .testTag("admin_ad_url_input")
+                        FilterChip(
+                            selected = includeExternalLink,
+                            onClick = {
+                                includeExternalLink = true
+                                if (targetUrl.isBlank()) targetUrl = "https://"
+                            },
+                            label = { Text("مع رابط خارجي") },
+                            modifier = Modifier.testTag("admin_ad_with_link_chip")
                         )
+                    }
+
+                    if (includeExternalLink) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = ctaText,
+                                onValueChange = { if (it.length <= 40) ctaText = it },
+                                label = { Text("نص الزر") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = targetUrl,
+                                onValueChange = { if (it.length <= 500) targetUrl = it },
+                                label = { Text("الرابط الخارجي") },
+                                placeholder = { Text("https://example.com") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1.6f)
+                                    .testTag("admin_ad_url_input")
+                            )
+                        }
                     }
 
                     if (imageBitmap != null) {
@@ -852,7 +1046,7 @@ fun AdminSponsoredAdsTab(
 
                     Text("مكان عرض الإعلان:", style = MaterialTheme.typography.labelLarge, color = SlateText)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AdPlacement.entries) { slot ->
+                        items(placementOptions) { slot ->
                             FilterChip(
                                 selected = placement == slot,
                                 onClick = { placement = slot },
@@ -898,14 +1092,19 @@ fun AdminSponsoredAdsTab(
                         testTag = "admin_ad_cohort_dropdown"
                     )
 
+                    val urlValid = !includeExternalLink ||
+                        (targetUrl.trim().length >= 8 &&
+                            (targetUrl.trim().startsWith("https://", ignoreCase = true) ||
+                                targetUrl.trim().startsWith("http://", ignoreCase = true)))
+
                     Button(
                         onClick = {
                             onCreateAd(
                                 title,
                                 description,
                                 advertiserName,
-                                ctaText,
-                                targetUrl,
+                                if (includeExternalLink) ctaText else "",
+                                if (includeExternalLink) targetUrl.trim() else "",
                                 imageBase64,
                                 placement,
                                 audience,
@@ -915,13 +1114,13 @@ fun AdminSponsoredAdsTab(
                                 title = ""
                                 advertiserName = ""
                                 description = ""
-                                targetUrl = "https://"
+                                targetUrl = if (includeExternalLink) "https://" else ""
                                 imageBase64 = ""
                                 imageBitmap = null
                             }
                         },
                         enabled = title.isNotBlank() && advertiserName.isNotBlank() &&
-                            description.isNotBlank() && targetUrl.startsWith("http", ignoreCase = true) && !isSubmitting,
+                            description.isNotBlank() && urlValid && !isSubmitting,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -973,7 +1172,7 @@ fun AdminSponsoredAdsTab(
                     }
                 } else {
                     items(adsState.data, key = { it.id }) { ad ->
-                        val thumb = remember(ad.imageBase64) { decodeBase64Bitmap(ad.imageBase64) }
+                        val thumb = rememberAsyncBase64Bitmap(ad.imageBase64)
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
@@ -990,7 +1189,7 @@ fun AdminSponsoredAdsTab(
                                 ) {
                                     if (thumb != null) {
                                         Image(
-                                            bitmap = thumb.asImageBitmap(),
+                                            bitmap = thumb,
                                             contentDescription = ad.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -1004,8 +1203,9 @@ fun AdminSponsoredAdsTab(
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                             color = SlateText
                                         )
+                                        val linkTag = if (ad.hasTargetUrl) "${ad.clicksCount} نقرة" else "عرض فقط (بدون رابط)"
                                         Text(
-                                            text = "${ad.advertiserName} • ${ad.clicksCount} نقرة",
+                                            text = "${ad.advertiserName} • $linkTag",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = RoyalBlue
                                         )
@@ -1047,3 +1247,4 @@ fun AdminSponsoredAdsTab(
         }
     }
 }
+

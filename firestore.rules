@@ -158,7 +158,13 @@ service cloud.firestore {
              isValidId(data.authorId) &&
              isValidString(data.authorName, 1, 90) &&
              data.authorVerifiedTeacher is bool &&
-             isValidString(data.content, 1, 3000) &&
+             data.content is string && data.content.size() <= 3000 &&
+             (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
+             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10)) &&
+             (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
+             (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
+             (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
+             (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 200)) &&
              data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 200 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -169,14 +175,49 @@ service cloud.firestore {
              isValidString(data.authorName, 1, 90) &&
              data.authorVerifiedTeacher is bool &&
              (!('authorWilaya' in data) || isValidString(data.authorWilaya, 0, 60)) &&
-             isValidString(data.content, 1, 1500) &&
+             data.content is string && data.content.size() <= 1500 &&
+             (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
+             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10)) &&
+             (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
+             (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
+             (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
+             (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidDirectConversation(data) {
+      return data.participantIds is list && data.participantIds.size() == 2 &&
+             isValidId(data.participantIds[0]) && isValidId(data.participantIds[1]) &&
+             data.participantIds[0] != data.participantIds[1] &&
+             data.participantNames is map &&
+             (!('participantVerified' in data) || data.participantVerified is map) &&
+             (!('participantRoles' in data) || data.participantRoles is map) &&
+             isValidString(data.lastMessageText, 0, 300) &&
+             (!('lastSenderId' in data) || data.lastSenderId is string) &&
+             (!('unreadBy' in data) || (data.unreadBy is list && data.unreadBy.size() <= 2)) &&
+             data.lastMessageAt is timestamp && data.lastMessageAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDirectMessage(data) {
+      return isValidId(data.conversationId) &&
+             isValidId(data.senderId) &&
+             isValidString(data.senderName, 1, 90) &&
+             data.senderVerifiedTeacher is bool &&
+             data.content is string && data.content.size() <= 2000 &&
+             (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
+             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10)) &&
+             (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
+             (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
+             (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
+             (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 10)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidReport(data) {
       return isValidId(data.reporterId) &&
              isValidString(data.reporterName, 1, 90) &&
-             data.targetType in ['POST', 'COMMENT', 'CHAT_MESSAGE', 'ROOM_MESSAGE'] &&
+             data.targetType in ['POST', 'COMMENT', 'CHAT_MESSAGE', 'ROOM_MESSAGE', 'DIRECT_MESSAGE'] &&
              isValidString(data.targetId, 1, 128) &&
              (!('parentId' in data) || isValidString(data.parentId, 0, 128)) &&
              isValidId(data.targetAuthorId) &&
@@ -206,11 +247,10 @@ service cloud.firestore {
       return isValidString(data.title, 2, 100) &&
              isValidString(data.description, 2, 350) &&
              isValidString(data.advertiserName, 2, 80) &&
-             isValidString(data.ctaText, 2, 40) &&
-             isValidString(data.targetUrl, 8, 500) &&
-             data.targetUrl.matches('^https?://.+') &&
+             (!('ctaText' in data) || isValidString(data.ctaText, 0, 40)) &&
+             (!('targetUrl' in data) || data.targetUrl == '' || (isValidString(data.targetUrl, 8, 500) && data.targetUrl.matches('^https?://.+'))) &&
              (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
-             data.placement in ['FEED_NATIVE', 'BOTTOM_BANNER', 'BOTH'] &&
+             data.placement in ['FEED_NATIVE', 'BOTTOM_BANNER', 'INTERSTITIAL', 'BOTH', 'ALL'] &&
              data.targetAudience in ['ALL', 'STUDENTS', 'TEACHERS'] &&
              data.targetWilayaCode is int && data.targetWilayaCode >= 0 && data.targetWilayaCode <= 58 &&
              isValidString(data.targetCohortKey, 2, 80) &&
@@ -218,6 +258,16 @@ service cloud.firestore {
              data.clicksCount is int && data.clicksCount >= 0 &&
              isValidId(data.createdBy) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdSettings(data) {
+      return data.interstitialEnabled is bool &&
+             data.showOnAppOpen is bool &&
+             data.interstitialCooldownSeconds is int && data.interstitialCooldownSeconds >= 5 && data.interstitialCooldownSeconds <= 3600 &&
+             data.interstitialEveryActions is int && data.interstitialEveryActions >= 1 && data.interstitialEveryActions <= 20 &&
+             data.bannerRotateSeconds is int && data.bannerRotateSeconds >= 3 && data.bannerRotateSeconds <= 120 &&
+             data.feedAdInterval is int && data.feedAdInterval >= 1 && data.feedAdInterval <= 15 &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -458,7 +508,7 @@ service cloud.firestore {
                          incoming().roomId == roomId &&
                          (request.auth.uid in incoming().memberIds) &&
                          incoming().keys().hasAll(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'memberIds', 'createdAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'memberIds', 'createdAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'memberIds', 'createdAt']) &&
                          isValidRoomMessage(incoming()) &&
                          isNotSuspended() &&
                          request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds;
@@ -467,9 +517,13 @@ service cloud.firestore {
                          isValidRoomMessage(incoming()) &&
                          incoming().roomId == existing().roomId &&
                          incoming().authorId == existing().authorId &&
-                         incoming().createdAt == existing().createdAt &&
-                         get(/databases/$(database)/documents/rooms/$(roomId)).data.teacherId == request.auth.uid &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberIds']);
+                         incoming().createdAt == existing().createdAt && (
+                           (get(/databases/$(database)/documents/rooms/$(roomId)).data.teacherId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['memberIds'])) ||
+                           (request.auth.uid in existing().memberIds &&
+                            isNotSuspended() &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['reactions']))
+                         );
         allow delete: if isSignedIn() && isValidId(msgId) && (request.auth.uid == existing().authorId || isAdmin());
       }
     }
@@ -483,10 +537,68 @@ service cloud.firestore {
                        incoming().authorId == request.auth.uid &&
                        incoming().cohortId == cohortId &&
                        incoming().keys().hasAll(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
-                       incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'createdAt']) &&
+                       incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
                        isValidCohortMessage(incoming()) &&
                        isNotSuspended();
+      allow update: if isSignedIn() &&
+                       isValidId(cohortId) &&
+                       isValidId(msgId) &&
+                       isValidCohortMessage(incoming()) &&
+                       incoming().cohortId == existing().cohortId &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+                       isNotSuspended();
       allow delete: if isSignedIn() && isValidId(msgId) && (request.auth.uid == existing().authorId || isAdmin());
+    }
+
+    function isConvParticipant(convId) {
+      return isSignedIn() &&
+             request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+    }
+
+    match /conversations/{convId} {
+      allow get: if isSignedIn() && isValidId(convId) && (request.auth.uid in existing().participantIds || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participantIds || isBootstrappedAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(convId) &&
+                       request.auth.uid in incoming().participantIds &&
+                       incoming().keys().hasAll(['participantIds', 'participantNames', 'lastMessageText', 'lastMessageAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantIds', 'participantNames', 'participantVerified', 'participantRoles', 'lastMessageText', 'lastSenderId', 'unreadBy', 'lastMessageAt', 'updatedAt']) &&
+                       isValidDirectConversation(incoming()) &&
+                       isNotSuspended();
+      allow update: if isSignedIn() &&
+                       isValidId(convId) &&
+                       request.auth.uid in existing().participantIds &&
+                       incoming().participantIds == existing().participantIds &&
+                       isValidDirectConversation(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['participantNames', 'participantVerified', 'participantRoles', 'lastMessageText', 'lastSenderId', 'unreadBy', 'lastMessageAt', 'updatedAt']);
+      allow delete: if isAdmin();
+
+      match /messages/{msgId} {
+        allow get, list: if isSignedIn() && isValidId(convId) && (isConvParticipant(convId) || isAdmin());
+        allow create: if isSignedIn() &&
+                         isValidId(convId) &&
+                         isValidId(msgId) &&
+                         isConvParticipant(convId) &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().conversationId == convId &&
+                         incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'senderVerifiedTeacher', 'content', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'senderVerifiedTeacher', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
+                         isValidDirectMessage(incoming()) &&
+                         isNotSuspended();
+        allow update: if isSignedIn() &&
+                         isValidId(convId) &&
+                         isValidId(msgId) &&
+                         isConvParticipant(convId) &&
+                         isValidDirectMessage(incoming()) &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+                         isNotSuspended();
+        allow delete: if isSignedIn() && isValidId(convId) && isValidId(msgId) && ((isConvParticipant(convId) && existing().senderId == request.auth.uid) || isAdmin());
+      }
     }
 
     match /reports/{reportId} {
@@ -531,7 +643,7 @@ service cloud.firestore {
                        isValidId(adId) &&
                        incoming().createdBy == request.auth.uid &&
                        incoming().clicksCount == 0 &&
-                       incoming().keys().hasAll(['title', 'description', 'advertiserName', 'ctaText', 'targetUrl', 'placement', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'active', 'clicksCount', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['title', 'description', 'advertiserName', 'placement', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'active', 'clicksCount', 'createdBy', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'description', 'advertiserName', 'ctaText', 'targetUrl', 'imageBase64', 'placement', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'active', 'clicksCount', 'createdBy', 'createdAt', 'updatedAt']) &&
                        isValidSponsoredAd(incoming());
       allow update: if isSignedIn() &&
@@ -543,6 +655,17 @@ service cloud.firestore {
                          (incoming().diff(existing()).affectedKeys().hasOnly(['clicksCount']) &&
                           incoming().clicksCount == existing().clicksCount + 1)
                        );
+      allow delete: if isAdmin();
+    }
+
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && configId == 'ad_settings';
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               configId == 'ad_settings' &&
+                               incoming().keys().hasAll(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
+                               isValidAdSettings(incoming());
       allow delete: if isAdmin();
     }
   }

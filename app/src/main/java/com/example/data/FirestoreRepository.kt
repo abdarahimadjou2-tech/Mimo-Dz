@@ -3,11 +3,14 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.model.AdPlacement
+import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.AppNotification
 import com.example.model.CohortMessage
 import com.example.model.Comment
+import com.example.model.DirectConversation
+import com.example.model.DirectMessage
 import com.example.model.NotificationType
 import com.example.model.Post
 import com.example.model.PrivateRoom
@@ -280,7 +283,7 @@ class FirestoreRepository(
 
     // --- FEED POSTS ---
 
-    fun observeCohortPosts(cohortKey: String, limitCount: Long = 40L): Flow<List<Post>> = flow {
+    fun observeCohortPosts(cohortKey: String, limitCount: Long = 20L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
@@ -297,7 +300,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 40L): Flow<List<Post>> = flow {
+    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 20L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
@@ -924,12 +927,13 @@ class FirestoreRepository(
         }
     }
 
-    fun observeRoomMessages(roomId: String): Flow<List<RoomMessage>> = flow {
+    fun observeRoomMessages(roomId: String, limitCount: Long = 60L): Flow<List<RoomMessage>> = flow {
         val uid = requireUserId()
         val path = "rooms/$roomId/messages"
         emitAll(
             db.collection("rooms").document(roomId).collection("messages")
                 .whereArrayContains("memberIds", uid)
+                .limit(limitCount)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -944,26 +948,37 @@ class FirestoreRepository(
     suspend fun sendRoomMessage(
         room: PrivateRoom,
         author: UserProfile,
-        content: String
+        content: String,
+        imageBase64: String = "",
+        replyToId: String = "",
+        replyToAuthorName: String = "",
+        replyToPreview: String = ""
     ): Result<Unit> {
         val path = "rooms/${room.id}/messages"
         return try {
             val uid = requireUserId()
             val clean = content.trim().take(3000)
-            require(clean.isNotEmpty())
+            require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
+            require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+
             val ref = db.collection("rooms").document(room.id).collection("messages").document()
             val members = if (uid in room.memberIds) room.memberIds else room.memberIds + uid
-            ref.set(
-                mapOf(
-                    "roomId" to room.id,
-                    "authorId" to uid,
-                    "authorName" to author.fullName,
-                    "authorVerifiedTeacher" to author.verifiedTeacher,
-                    "content" to clean,
-                    "memberIds" to members,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "roomId" to room.id,
+                "authorId" to uid,
+                "authorName" to author.fullName,
+                "authorVerifiedTeacher" to author.verifiedTeacher,
+                "content" to clean,
+                "memberIds" to members,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (imageBase64.isNotBlank()) payload["imageBase64"] = imageBase64
+            if (replyToId.isNotBlank()) {
+                payload["replyToId"] = replyToId.take(128)
+                payload["replyToAuthorName"] = replyToAuthorName.take(90)
+                payload["replyToPreview"] = replyToPreview.take(180)
+            }
+            ref.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -973,14 +988,60 @@ class FirestoreRepository(
         }
     }
 
+    suspend fun toggleRoomMessageReaction(
+        roomId: String,
+        msgId: String,
+        currentReactions: Map<String, String>,
+        emoji: String
+    ): Result<Unit> {
+        val path = "rooms/$roomId/messages/$msgId"
+        return try {
+            val uid = requireUserId()
+            val updated = currentReactions.toMutableMap()
+            if (updated[uid] == emoji) {
+                updated.remove(uid)
+            } else {
+                updated[uid] = emoji
+            }
+            db.collection("rooms").document(roomId)
+                .collection("messages").document(msgId)
+                .update("reactions", updated)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteRoomMessage(roomId: String, msgId: String): Result<Unit> {
+        val path = "rooms/$roomId/messages/$msgId"
+        return try {
+            requireUserId()
+            db.collection("rooms").document(roomId)
+                .collection("messages").document(msgId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- GENERAL COHORT CHAT ---
 
-    fun observeCohortMessages(cohortId: String): Flow<List<CohortMessage>> = flow {
+    fun observeCohortMessages(cohortId: String, limitCount: Long = 60L): Flow<List<CohortMessage>> = flow {
         val uid = requireUserId()
         val path = "cohort_chats/$cohortId/messages"
         emitAll(
             db.collection("cohort_chats").document(cohortId).collection("messages")
                 .whereEqualTo("cohortId", cohortId)
+                .limit(limitCount)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -995,26 +1056,37 @@ class FirestoreRepository(
     suspend fun sendCohortMessage(
         cohortId: String,
         author: UserProfile,
-        content: String
+        content: String,
+        imageBase64: String = "",
+        replyToId: String = "",
+        replyToAuthorName: String = "",
+        replyToPreview: String = ""
     ): Result<Unit> {
         val path = "cohort_chats/$cohortId/messages"
         return try {
             val uid = requireUserId()
             val clean = content.trim().take(1500)
-            require(clean.isNotEmpty())
+            require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
+            require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+
             val ref = db.collection("cohort_chats").document(cohortId)
                 .collection("messages").document()
-            ref.set(
-                mapOf(
-                    "cohortId" to cohortId,
-                    "authorId" to uid,
-                    "authorName" to author.fullName,
-                    "authorVerifiedTeacher" to author.verifiedTeacher,
-                    "authorWilaya" to author.wilayaName,
-                    "content" to clean,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "cohortId" to cohortId,
+                "authorId" to uid,
+                "authorName" to author.fullName,
+                "authorVerifiedTeacher" to author.verifiedTeacher,
+                "authorWilaya" to author.wilayaName,
+                "content" to clean,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (imageBase64.isNotBlank()) payload["imageBase64"] = imageBase64
+            if (replyToId.isNotBlank()) {
+                payload["replyToId"] = replyToId.take(128)
+                payload["replyToAuthorName"] = replyToAuthorName.take(90)
+                payload["replyToPreview"] = replyToPreview.take(180)
+            }
+            ref.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1024,13 +1096,303 @@ class FirestoreRepository(
         }
     }
 
+    suspend fun toggleCohortMessageReaction(
+        cohortId: String,
+        msgId: String,
+        currentReactions: Map<String, String>,
+        emoji: String
+    ): Result<Unit> {
+        val path = "cohort_chats/$cohortId/messages/$msgId"
+        return try {
+            val uid = requireUserId()
+            val updated = currentReactions.toMutableMap()
+            if (updated[uid] == emoji) {
+                updated.remove(uid)
+            } else {
+                updated[uid] = emoji
+            }
+            db.collection("cohort_chats").document(cohortId)
+                .collection("messages").document(msgId)
+                .update("reactions", updated)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCohortMessage(cohortId: String, msgId: String): Result<Unit> {
+        val path = "cohort_chats/$cohortId/messages/$msgId"
+        return try {
+            requireUserId()
+            db.collection("cohort_chats").document(cohortId)
+                .collection("messages").document(msgId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- INSTAGRAM-STYLE 1-ON-1 DIRECT MESSAGES ---
+
+    fun directConversationId(uidA: String, uidB: String): String {
+        return if (uidA <= uidB) "${uidA}_$uidB" else "${uidB}_$uidA"
+    }
+
+    fun observeMyConversations(limitCount: Long = 35L): Flow<List<DirectConversation>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("conversations")
+                .whereArrayContains("participantIds", uid)
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        DirectConversation::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "conversations", uid)
+        )
+    }
+
+    fun observeConversation(convId: String): Flow<DirectConversation?> = flow {
+        val uid = requireUserId()
+        val path = "conversations/$convId"
+        emitAll(
+            db.collection("conversations").document(convId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(
+                            DirectConversation::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .handleStreamErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    suspend fun ensureConversation(
+        currentUser: UserProfile,
+        peerUser: UserProfile
+    ): Result<String> {
+        val convId = directConversationId(currentUser.uid, peerUser.uid)
+        val path = "conversations/$convId"
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.uid && uid != peerUser.uid) { "لا يمكنك مراسلة نفسك" }
+            val docRef = db.collection("conversations").document(convId)
+            val existing = docRef.get().await()
+            val participants = listOf(currentUser.uid, peerUser.uid).sorted()
+            val names = mapOf(
+                currentUser.uid to currentUser.fullName,
+                peerUser.uid to peerUser.fullName
+            )
+            val verifiedMap = mapOf(
+                currentUser.uid to currentUser.verifiedTeacher,
+                peerUser.uid to peerUser.verifiedTeacher
+            )
+            val rolesMap = mapOf(
+                currentUser.uid to currentUser.role,
+                peerUser.uid to peerUser.role
+            )
+            if (!existing.exists()) {
+                docRef.set(
+                    mapOf(
+                        "participantIds" to participants,
+                        "participantNames" to names,
+                        "participantVerified" to verifiedMap,
+                        "participantRoles" to rolesMap,
+                        "lastMessageText" to "",
+                        "lastSenderId" to "",
+                        "unreadBy" to emptyList<String>(),
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "participantNames" to names,
+                        "participantVerified" to verifiedMap,
+                        "participantRoles" to rolesMap,
+                        "unreadBy" to FieldValue.arrayRemove(uid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(convId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markConversationRead(convId: String): Result<Unit> {
+        val path = "conversations/$convId"
+        return try {
+            val uid = requireUserId()
+            db.collection("conversations").document(convId)
+                .update(
+                    mapOf(
+                        "unreadBy" to FieldValue.arrayRemove(uid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeDirectMessages(convId: String, limitCount: Long = 60L): Flow<List<DirectMessage>> = flow {
+        val uid = requireUserId()
+        val path = "conversations/$convId/messages"
+        emitAll(
+            db.collection("conversations").document(convId).collection("messages")
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        DirectMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun sendDirectMessage(
+        convId: String,
+        sender: UserProfile,
+        peerUid: String,
+        content: String,
+        imageBase64: String = "",
+        replyToId: String = "",
+        replyToAuthorName: String = "",
+        replyToPreview: String = ""
+    ): Result<Unit> {
+        val path = "conversations/$convId/messages"
+        return try {
+            val uid = requireUserId()
+            val clean = content.trim().take(2000)
+            require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
+            require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+
+            val convRef = db.collection("conversations").document(convId)
+            val msgRef = convRef.collection("messages").document()
+            val payload = mutableMapOf<String, Any>(
+                "conversationId" to convId,
+                "senderId" to uid,
+                "senderName" to sender.fullName,
+                "senderVerifiedTeacher" to sender.verifiedTeacher,
+                "content" to clean,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (imageBase64.isNotBlank()) payload["imageBase64"] = imageBase64
+            if (replyToId.isNotBlank()) {
+                payload["replyToId"] = replyToId.take(128)
+                payload["replyToAuthorName"] = replyToAuthorName.take(90)
+                payload["replyToPreview"] = replyToPreview.take(180)
+            }
+
+            val previewSummary = when {
+                clean.isNotBlank() && imageBase64.isNotBlank() -> "📷 $clean"
+                imageBase64.isNotBlank() -> "📷 أرسل صورة"
+                else -> clean
+            }.take(300)
+
+            val batch = db.batch()
+            batch.set(msgRef, payload)
+            batch.update(
+                convRef,
+                mapOf(
+                    "lastMessageText" to previewSummary,
+                    "lastSenderId" to uid,
+                    "unreadBy" to if (peerUid.isNotBlank() && peerUid != uid) listOf(peerUid) else emptyList(),
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleDirectMessageReaction(
+        convId: String,
+        msgId: String,
+        currentReactions: Map<String, String>,
+        emoji: String
+    ): Result<Unit> {
+        val path = "conversations/$convId/messages/$msgId"
+        return try {
+            val uid = requireUserId()
+            val updated = currentReactions.toMutableMap()
+            if (updated[uid] == emoji) {
+                updated.remove(uid)
+            } else {
+                updated[uid] = emoji
+            }
+            db.collection("conversations").document(convId)
+                .collection("messages").document(msgId)
+                .update("reactions", updated)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDirectMessage(convId: String, msgId: String): Result<Unit> {
+        val path = "conversations/$convId/messages/$msgId"
+        return try {
+            requireUserId()
+            db.collection("conversations").document(convId)
+                .collection("messages").document(msgId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- NOTIFICATIONS ---
 
-    fun observeNotifications(): Flow<List<AppNotification>> = flow {
+    fun observeNotifications(limitCount: Long = 30L): Flow<List<AppNotification>> = flow {
         val uid = requireUserId()
         val path = "users/$uid/notifications"
         emitAll(
             db.collection("users").document(uid).collection("notifications")
+                .limit(limitCount)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -1158,6 +1520,14 @@ class FirestoreRepository(
                         )
                     }
                 }
+                ReportTargetType.DIRECT_MESSAGE.name -> {
+                    if (report.parentId.isNotBlank() && report.targetId.isNotBlank()) {
+                        batch.delete(
+                            db.collection("conversations").document(report.parentId)
+                                .collection("messages").document(report.targetId)
+                        )
+                    }
+                }
             }
             batch.update(
                 db.collection("reports").document(report.id),
@@ -1252,7 +1622,7 @@ class FirestoreRepository(
 
     // --- ADMIN FULL CONTROL (USERS, POSTS, ROOMS) ---
 
-    fun observeAllUsers(limitCount: Long = 120L): Flow<List<UserProfile>> = flow {
+    fun observeAllUsers(limitCount: Long = 80L): Flow<List<UserProfile>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("users")
@@ -1268,7 +1638,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeAllPostsAdmin(limitCount: Long = 80L): Flow<List<Post>> = flow {
+    fun observeAllPostsAdmin(limitCount: Long = 50L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
@@ -1284,7 +1654,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeAllRoomsAdmin(limitCount: Long = 80L): Flow<List<PrivateRoom>> = flow {
+    fun observeAllRoomsAdmin(limitCount: Long = 50L): Flow<List<PrivateRoom>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("rooms")
@@ -1475,17 +1845,24 @@ class FirestoreRepository(
             val cleanTitle = title.trim().take(100)
             val cleanDesc = description.trim().take(350)
             val cleanAdvertiser = advertiserName.trim().take(80)
-            val cleanCta = ctaText.trim().ifBlank { "زيارة الرابط" }.take(40)
             val cleanUrl = targetUrl.trim().take(500)
+            val cleanCta = if (cleanUrl.isNotEmpty()) {
+                ctaText.trim().ifBlank { "زيارة الرابط" }.take(40)
+            } else {
+                ctaText.trim().take(40)
+            }
 
             require(cleanTitle.length >= 2) { "عنوان الإعلان قصير جداً" }
             require(cleanDesc.length >= 2) { "وصف الإعلان مطلوب" }
             require(cleanAdvertiser.length >= 2) { "اسم المعلن مطلوب" }
-            require(
-                cleanUrl.startsWith("https://", ignoreCase = true) ||
-                    cleanUrl.startsWith("http://", ignoreCase = true)
-            ) {
-                "يجب أن يبدأ الرابط الخارجي بـ https:// أو http://"
+            if (cleanUrl.isNotEmpty()) {
+                require(
+                    cleanUrl.length >= 8 &&
+                        (cleanUrl.startsWith("https://", ignoreCase = true) ||
+                            cleanUrl.startsWith("http://", ignoreCase = true))
+                ) {
+                    "يجب أن يبدأ الرابط الخارجي بـ https:// أو http:// أو اتركه فارغاً للعرض فقط"
+                }
             }
             require(imageBase64.length <= 220000) { "حجم صورة الإعلان كبير جداً" }
 
@@ -1565,6 +1942,52 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- GLOBAL AD FREQUENCY & INTERSTITIAL SETTINGS ---
+
+    fun observeAdSettings(): Flow<AdSettings> = flow {
+        val uid = requireUserId()
+        val path = "app_config/ad_settings"
+        emitAll(
+            db.collection("app_config").document("ad_settings")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(
+                            AdSettings::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ) ?: AdSettings()
+                    } else {
+                        AdSettings()
+                    }
+                }
+                .handleStreamErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    suspend fun saveAdSettings(settings: AdSettings): Result<Unit> {
+        val path = "app_config/ad_settings"
+        return try {
+            requireUserId()
+            db.collection("app_config").document("ad_settings").set(
+                mapOf(
+                    "interstitialEnabled" to settings.interstitialEnabled,
+                    "showOnAppOpen" to settings.showOnAppOpen,
+                    "interstitialCooldownSeconds" to settings.interstitialCooldownSeconds.coerceIn(5L, 3600L),
+                    "interstitialEveryActions" to settings.interstitialEveryActions.coerceIn(1L, 20L),
+                    "bannerRotateSeconds" to settings.bannerRotateSeconds.coerceIn(3L, 120L),
+                    "feedAdInterval" to settings.feedAdInterval.coerceIn(1L, 15L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

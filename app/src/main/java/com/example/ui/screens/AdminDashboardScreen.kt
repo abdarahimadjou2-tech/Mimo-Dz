@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AdPlacement
+import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.Post
@@ -93,6 +94,7 @@ fun AdminDashboardScreen(
     roomsState: UiState<List<PrivateRoom>> = UiState.Loading,
     announcementsState: UiState<List<Announcement>> = UiState.Loading,
     adsState: UiState<List<SponsoredAd>> = UiState.Loading,
+    adSettings: AdSettings = AdSettings(),
     isSubmitting: Boolean = false,
     adminMessage: String? = null,
     onClearMessage: () -> Unit = {},
@@ -129,7 +131,8 @@ fun AdminDashboardScreen(
         onSuccess: () -> Unit
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onToggleAdActive: (String, Boolean) -> Unit = { _, _ -> },
-    onDeleteAd: (String) -> Unit = {}
+    onDeleteAd: (String) -> Unit = {},
+    onSaveAdSettings: (AdSettings) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -284,10 +287,12 @@ fun AdminDashboardScreen(
 
                 else -> AdminSponsoredAdsTab(
                     adsState = adsState,
+                    adSettings = adSettings,
                     isSubmitting = isSubmitting,
                     onCreateAd = onCreateAd,
                     onToggleAdActive = onToggleAdActive,
-                    onDeleteAd = onDeleteAd
+                    onDeleteAd = onDeleteAd,
+                    onSaveAdSettings = onSaveAdSettings
                 )
             }
         }

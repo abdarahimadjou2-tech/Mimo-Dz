@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +48,7 @@ import com.example.model.AlgerianData
 import com.example.model.CohortMessage
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DividerGray
@@ -56,7 +57,7 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.WarningAmberBorder
 import com.example.ui.theme.WarningAmberContainer
-import com.example.ui.theme.formatTimestampAr
+import com.example.ui.theme.formatChatTimeAr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,10 +67,16 @@ fun GeneralChatScreen(
     messagesState: UiState<List<CohortMessage>>,
     onBack: () -> Unit,
     onSelectCohort: (String) -> Unit,
-    onSendMessage: (String, () -> Unit) -> Unit,
+    onSendMessage: (content: String, imageBase64: String, reply: PendingChatReply?, onSent: () -> Unit) -> Unit,
+    onReactMessage: (CohortMessage, String) -> Unit,
+    onDeleteMessage: (String) -> Unit,
+    onAuthorClick: (String) -> Unit,
     onReportMessage: (CohortMessage) -> Unit
 ) {
     var messageText by remember { mutableStateOf("") }
+    var attachedImageBase64 by remember { mutableStateOf("") }
+    var replyTarget by remember { mutableStateOf<PendingChatReply?>(null) }
+    var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
     val listState = rememberLazyListState()
 
     val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
@@ -97,7 +104,7 @@ fun GeneralChatScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "رجوع",
-                                tint = RoyalBlue
+                                tint = SlateText
                             )
                         }
                     },
@@ -113,13 +120,21 @@ fun GeneralChatScreen(
                 placeholder = "رسالة...",
                 inputTag = "general_chat_input",
                 sendButtonTag = "send_general_chat_button",
+                selectedImageBase64 = attachedImageBase64,
+                onImageSelected = { attachedImageBase64 = it },
+                replyTarget = replyTarget,
+                onClearReply = { replyTarget = null },
                 onSend = {
-                    if (messageText.isNotBlank()) {
-                        onSendMessage(messageText) { messageText = "" }
+                    if (messageText.isNotBlank() || attachedImageBase64.isNotBlank()) {
+                        onSendMessage(messageText, attachedImageBase64, replyTarget) {
+                            messageText = ""
+                            attachedImageBase64 = ""
+                            replyTarget = null
+                        }
                     }
                 },
                 onQuickLike = {
-                    onSendMessage("👍") {}
+                    onSendMessage("❤️", "", null) {}
                 }
             )
         }
@@ -158,7 +173,6 @@ fun GeneralChatScreen(
                 }
             }
 
-            // Allow teachers to switch cohorts to assist different levels/streams
             if (currentUser.isTeacherRole) {
                 Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                     SelectorDropdown(
@@ -221,18 +235,41 @@ fun GeneralChatScreen(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                items(messagesState.data, key = { it.id }) { msg ->
+                                itemsIndexed(messagesState.data, key = { _, item -> item.id }) { idx, msg ->
                                     val isMine = msg.authorId == currentUser.uid
-                                    MessengerChatBubble(
+                                    val nextMsg = messagesState.data.getOrNull(idx + 1)
+                                    val showAvatarAndHeader = nextMsg == null || nextMsg.authorId != msg.authorId
+
+                                    InstagramChatBubble(
                                         authorName = msg.authorName,
                                         isVerifiedTeacher = msg.authorVerifiedTeacher,
                                         wilayaOrRole = msg.authorWilaya,
                                         content = msg.content,
-                                        timestampLabel = formatTimestampAr(msg.createdAt),
+                                        imageBase64 = msg.imageBase64,
+                                        replyToAuthorName = msg.replyToAuthorName,
+                                        replyToPreview = msg.replyToPreview,
+                                        reactions = msg.reactions,
+                                        timestampLabel = formatChatTimeAr(msg.createdAt),
                                         isMine = isMine,
+                                        showAvatarAndHeader = showAvatarAndHeader,
                                         reportButtonTag = "report_chat_msg_${msg.id}",
+                                        onAuthorClick = if (!isMine) {
+                                            { onAuthorClick(msg.authorId) }
+                                        } else null,
+                                        onImagePreview = { b64, title -> previewImagePair = b64 to title },
+                                        onReact = { emoji -> onReactMessage(msg, emoji) },
+                                        onReplyClick = {
+                                            replyTarget = PendingChatReply(
+                                                messageId = msg.id,
+                                                authorName = msg.authorName,
+                                                preview = msg.content.ifBlank { "📷 صورة" }
+                                            )
+                                        },
+                                        onDeleteClick = if (isMine) {
+                                            { onDeleteMessage(msg.id) }
+                                        } else null,
                                         onReportClick = { onReportMessage(msg) }
                                     )
                                 }
@@ -242,5 +279,13 @@ fun GeneralChatScreen(
                 }
             }
         }
+    }
+
+    previewImagePair?.let { (b64, title) ->
+        FullscreenImageViewerDialog(
+            imageBase64 = b64,
+            title = title,
+            onDismiss = { previewImagePair = null }
+        )
     }
 }

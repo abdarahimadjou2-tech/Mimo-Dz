@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AuthRepository
 import com.example.data.FirestoreRepository
+import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AppNotification
 import com.example.model.SponsoredAd
@@ -76,6 +77,14 @@ class SessionViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = emptyList()
+        )
+
+    val adSettingsState: StateFlow<AdSettings> = repository.observeAdSettings()
+        .catch { emit(AdSettings()) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = AdSettings()
         )
 
     private val _isAdmin = MutableStateFlow(false)

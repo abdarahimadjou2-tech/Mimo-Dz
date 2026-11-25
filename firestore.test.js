@@ -588,6 +588,161 @@ test("Admin full control: users list/verify/suspend/delete, posts/rooms delete, 
     })
   );
   await assertSucceeds(adminDb.collection("ads").doc("ad_1").delete());
+
+  // Display-only Interstitial / All-placement ad WITHOUT targetUrl succeeds
+  await assertSucceeds(
+    adminDb.collection("ads").doc("ad_display_only").set({
+      title: "إعلان عرض فقط بيني",
+      description: "تخفيض 50% في جميع المدارس الشريكة لهذا الأسبوع",
+      advertiserName: "معهد المعرفة",
+      ctaText: "",
+      targetUrl: "",
+      placement: "INTERSTITIAL",
+      targetAudience: "ALL",
+      targetWilayaCode: 0,
+      targetCohortKey: "ALL",
+      active: true,
+      clicksCount: 0,
+      createdBy: "real_admin",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("ads").doc("ad_all_slots").set({
+      title: "حملة شاملة لكل الأماكن",
+      description: "بدون رابط خارجي للعرض السريع",
+      advertiserName: "مكتبة الأمل",
+      placement: "ALL",
+      targetAudience: "ALL",
+      targetWilayaCode: 0,
+      targetCohortKey: "ALL",
+      active: true,
+      clicksCount: 0,
+      createdBy: "real_admin",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Ad Settings (/app_config/ad_settings): Admin can write, student can get, student cannot write
+  await assertFails(
+    aliDb.collection("app_config").doc("ad_settings").set({
+      interstitialEnabled: false,
+      showOnAppOpen: false,
+      interstitialCooldownSeconds: 30,
+      interstitialEveryActions: 2,
+      bannerRotateSeconds: 8,
+      feedAdInterval: 3,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("ad_settings").set({
+      interstitialEnabled: true,
+      showOnAppOpen: true,
+      interstitialCooldownSeconds: 30,
+      interstitialEveryActions: 2,
+      bannerRotateSeconds: 8,
+      feedAdInterval: 3,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(aliDb.collection("app_config").doc("ad_settings").get());
+  await assertFails(aliDb.collection("app_config").get());
+
   await assertSucceeds(adminDb.collection("users").doc(OTHER_UID).delete());
 });
+
+test("Instagram-style Direct Messages, reactions, image replies, and participant isolation", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const convId = `${STUDENT_UID}_${OTHER_UID}`;
+  const created = pastDate();
+
+  // Create DM conversation between Ali and Karim
+  await assertSucceeds(
+    aliDb.collection("conversations").doc(convId).set({
+      participantIds: [STUDENT_UID, OTHER_UID],
+      participantNames: {
+        [STUDENT_UID]: "علي بن يوسف",
+        [OTHER_UID]: "كريم مراد",
+      },
+      participantVerified: {
+        [STUDENT_UID]: false,
+        [OTHER_UID]: false,
+      },
+      participantRoles: {
+        [STUDENT_UID]: "STUDENT",
+        [OTHER_UID]: "STUDENT",
+      },
+      lastMessageText: "أهلاً كريم!",
+      lastSenderId: STUDENT_UID,
+      unreadBy: [OTHER_UID],
+      lastMessageAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Send image + reply message inside DM
+  await assertSucceeds(
+    aliDb.collection("conversations").doc(convId).collection("messages").doc("dm_1").set({
+      conversationId: convId,
+      senderId: STUDENT_UID,
+      senderName: "علي بن يوسف",
+      senderVerifiedTeacher: false,
+      content: "راجع هذه الصورة للدرس",
+      imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+      replyToId: "",
+      replyToAuthorName: "",
+      replyToPreview: "",
+      reactions: {},
+      createdAt: created,
+    })
+  );
+
+  // Karim (participant) can read messages and toggle ❤️ reaction
+  await assertSucceeds(karimDb.collection("conversations").doc(convId).collection("messages").get());
+  await assertSucceeds(
+    karimDb.collection("conversations").doc(convId).collection("messages").doc("dm_1").update({
+      reactions: { [OTHER_UID]: "❤️" },
+    })
+  );
+
+  // Outsider (Teacher not in conversation) CANNOT read or write DM conversation or messages
+  await assertFails(teacherDb.collection("conversations").doc(convId).get());
+  await assertFails(teacherDb.collection("conversations").doc(convId).collection("messages").get());
+  await assertFails(
+    teacherDb.collection("conversations").doc(convId).collection("messages").doc("dm_2").set({
+      conversationId: convId,
+      senderId: TEACHER_UID,
+      senderName: "أمينة أستاذة",
+      senderVerifiedTeacher: true,
+      content: "تطفل",
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Cohort chat supports reactions update cleanly
+  await assertSucceeds(
+    aliDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").doc("cm_1").set({
+      cohortId: "3AS_SCI",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      authorWilaya: "16 الجزائر",
+      content: "ملخص الفيزياء جاهز",
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    karimDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").doc("cm_1").update({
+      reactions: { [OTHER_UID]: "🔥" },
+    })
+  );
+});
+
+
 
