@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -127,6 +128,8 @@ fun CreatePostSheet(
                 if (encoded != null) {
                     imageBase64 = encoded.first
                     imageBitmap = encoded.second
+                } else {
+                    Toast.makeText(context, "تعذر قراءة الصورة، جرب صورة أخرى", Toast.LENGTH_SHORT).show()
                 }
             }
         }

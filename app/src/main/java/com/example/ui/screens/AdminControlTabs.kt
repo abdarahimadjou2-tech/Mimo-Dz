@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -726,16 +727,22 @@ fun AdminSponsoredAdsTab(
     var selectedCohortKey by remember { mutableStateOf("ALL") }
     var imageBase64 by remember { mutableStateOf("") }
     var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isEncodingImage by remember { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
+            isEncodingImage = true
             scope.launch {
                 val encoded = encodeCompressedImage(context, uri, maxDimension = 720)
+                isEncodingImage = false
                 if (encoded != null) {
                     imageBase64 = encoded.first
                     imageBitmap = encoded.second
+                    Toast.makeText(context, "تم تحديد صورة الإعلان بنجاح", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "تعذر قراءة الصورة، جرب صورة أخرى", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1034,14 +1041,21 @@ fun AdminSponsoredAdsTab(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
+                        enabled = !isEncodingImage,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Icon(Icons.Filled.PhotoLibrary, null, tint = EmeraldGreen)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (imageBitmap == null) "رفع صورة الإعلان (اختياري)" else "تغيير صورة الإعلان")
+                        if (isEncodingImage) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("جاري تجهيز الصورة...")
+                        } else {
+                            Icon(Icons.Filled.PhotoLibrary, null, tint = EmeraldGreen)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (imageBitmap == null) "رفع صورة الإعلان (اختياري)" else "تغيير صورة الإعلان")
+                        }
                     }
 
                     Text("مكان عرض الإعلان:", style = MaterialTheme.typography.labelLarge, color = SlateText)

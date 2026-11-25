@@ -56,21 +56,43 @@ suspend fun encodeCompressedImage(
 ): Pair<String, Bitmap>? = withContext(Dispatchers.IO) {
     try {
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+        val openedBounds = context.contentResolver.openInputStream(uri) ?: return@withContext null
+        openedBounds.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOptions)
-        } ?: return@withContext null
-
-        val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(
-                boundsOptions.outWidth,
-                boundsOptions.outHeight,
-                maxDimension
-            )
-            inPreferredConfig = Bitmap.Config.RGB_565
         }
-        val sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOptions)
-        } ?: return@withContext null
+        if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) {
+            return@withContext null
+        }
+
+        val sampleSize = calculateInSampleSize(
+            boundsOptions.outWidth,
+            boundsOptions.outHeight,
+            maxDimension
+        )
+
+        var sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(
+                stream,
+                null,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+            )
+        }
+        if (sampled == null) {
+            sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(
+                    stream,
+                    null,
+                    BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                )
+            }
+        }
+        if (sampled == null) return@withContext null
 
         val scale = minOf(
             maxDimension.toFloat() / sampled.width,
@@ -79,7 +101,7 @@ suspend fun encodeCompressedImage(
         )
         val targetW = (sampled.width * scale).toInt().coerceAtLeast(1)
         val targetH = (sampled.height * scale).toInt().coerceAtLeast(1)
-        val scaled = if (targetW == sampled.width && targetH == sampled.height) {
+        var current = if (targetW == sampled.width && targetH == sampled.height) {
             sampled
         } else {
             Bitmap.createScaledBitmap(sampled, targetW, targetH, true).also {
@@ -88,16 +110,30 @@ suspend fun encodeCompressedImage(
         }
 
         val baos = ByteArrayOutputStream()
-        var quality = 74
-        scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-        while (baos.size() > 95_000 && quality > 30) {
+        var b64 = ""
+        for (attempt in 0..3) {
+            var quality = 74
             baos.reset()
-            quality -= 12
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            current.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            while (baos.size() > 95_000 && quality > 30) {
+                baos.reset()
+                quality -= 12
+                current.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            }
+            b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            if (b64.length <= 205_000) {
+                return@withContext b64 to current
+            }
+            val nextW = (current.width * 0.75f).toInt().coerceAtLeast(160)
+            val nextH = (current.height * 0.75f).toInt().coerceAtLeast(160)
+            val smaller = Bitmap.createScaledBitmap(current, nextW, nextH, true)
+            if (smaller !== current) {
+                current.recycle()
+                current = smaller
+            }
         }
-        val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-        if (b64.length > 210_000) return@withContext null
-        b64 to scaled
+
+        if (b64.length <= 215_000) b64 to current else null
     } catch (_: Exception) {
         null
     }
