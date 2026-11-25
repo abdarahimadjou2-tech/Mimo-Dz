@@ -200,3 +200,90 @@ data class Report(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+enum class AnnouncementPriority(val labelAr: String) {
+    NORMAL("إشعار عادي"),
+    IMPORTANT("تنبيه هام")
+}
+
+enum class TargetAudience(val labelAr: String) {
+    ALL("الجميع (تلاميذ وأساتذة)"),
+    STUDENTS("التلاميذ فقط"),
+    TEACHERS("الأساتذة فقط")
+}
+
+enum class AdPlacement(val labelAr: String) {
+    BOTH("الرئيسية + الشريط السفلي"),
+    FEED_NATIVE("بطاقة داخل الرئيسية"),
+    BOTTOM_BANNER("شريط إعلاني سفلي")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Announcement(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val message: String = "",
+    val priority: String = AnnouncementPriority.NORMAL.name,
+    val targetAudience: String = TargetAudience.ALL.name,
+    val targetWilayaCode: Long = 0L,
+    val targetCohortKey: String = "ALL",
+    val senderId: String = "",
+    val senderName: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun matchesUser(user: UserProfile): Boolean {
+        if (!active) return false
+        val audienceOk = when (targetAudience) {
+            TargetAudience.STUDENTS.name -> !user.isTeacherRole
+            TargetAudience.TEACHERS.name -> user.isTeacherRole
+            else -> true
+        }
+        val wilayaOk = targetWilayaCode == 0L || targetWilayaCode == user.wilayaCode
+        val cohortOk = targetCohortKey == "ALL" || targetCohortKey.isBlank() ||
+            user.isTeacherRole && targetAudience == TargetAudience.TEACHERS.name ||
+            targetCohortKey == user.cohortKey
+        return audienceOk && wilayaOk && cohortOk
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SponsoredAd(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val description: String = "",
+    val advertiserName: String = "",
+    val ctaText: String = "زيارة الرابط",
+    val targetUrl: String = "",
+    val imageBase64: String = "",
+    val placement: String = AdPlacement.BOTH.name,
+    val targetAudience: String = TargetAudience.ALL.name,
+    val targetWilayaCode: Long = 0L,
+    val targetCohortKey: String = "ALL",
+    val active: Boolean = true,
+    val clicksCount: Long = 0L,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun matchesUser(user: UserProfile): Boolean {
+        if (!active) return false
+        val audienceOk = when (targetAudience) {
+            TargetAudience.STUDENTS.name -> !user.isTeacherRole
+            TargetAudience.TEACHERS.name -> user.isTeacherRole
+            else -> true
+        }
+        val wilayaOk = targetWilayaCode == 0L || targetWilayaCode == user.wilayaCode
+        val cohortOk = targetCohortKey == "ALL" || targetCohortKey.isBlank() ||
+            (user.isTeacherRole && targetAudience == TargetAudience.TEACHERS.name) ||
+            targetCohortKey == user.cohortKey
+        return audienceOk && wilayaOk && cohortOk
+    }
+
+    fun supportsPlacement(slot: AdPlacement): Boolean {
+        return placement == AdPlacement.BOTH.name || placement == slot.name
+    }
+}
+

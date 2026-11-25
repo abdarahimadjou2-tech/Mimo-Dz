@@ -413,3 +413,181 @@ test("Admin security: email_verified spoofing rejected, verified admin allowed",
     .firestore();
   await assertSucceeds(secondAdminVerified.collection("reports").get());
 });
+
+test("Admin full control: users list/verify/suspend/delete, posts/rooms delete, announcements & sponsored ads", async () => {
+  await seedUsers();
+  const created = pastDate();
+
+  const adminDb = testEnv
+    .authenticatedContext("real_admin", {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+
+  // Admin can list all users; student cannot list other users
+  await assertSucceeds(adminDb.collection("users").get());
+  await assertFails(aliDb.collection("users").get());
+
+  // Admin can verify/unverify and suspend/unsuspend users
+  await assertSucceeds(
+    adminDb.collection("users").doc(STUDENT_UID).update({
+      suspended: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(TEACHER_UID).update({
+      verifiedTeacher: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Admin can directly delete a post and a room
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("posts").doc("post_admin_del").set({
+      authorId: OTHER_UID,
+      authorName: "كريم",
+      authorShortId: "DZ-7721",
+      authorVerifiedTeacher: false,
+      cohortKey: "3AS_SCI",
+      wilayaCode: 16,
+      subjectTag: "رياضيات",
+      content: "منشور للحذف الإداري",
+      likesCount: 0,
+      commentsCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("rooms").doc("room_admin_del").set({
+      title: "غرفة للحذف",
+      subject: "رياضيات",
+      description: "",
+      teacherId: TEACHER_UID,
+      teacherName: "أمينة أستاذة",
+      memberIds: [TEACHER_UID],
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  await assertSucceeds(adminDb.collection("rooms").get());
+  await assertSucceeds(adminDb.collection("posts").doc("post_admin_del").delete());
+  await assertSucceeds(adminDb.collection("rooms").doc("room_admin_del").delete());
+
+  // Announcements: admin creates, signed-in reads, non-admin cannot create/delete
+  await assertFails(
+    aliDb.collection("announcements").doc("ann_fake").set({
+      title: "إشعار مزيف",
+      message: "اختبار",
+      priority: "NORMAL",
+      targetAudience: "ALL",
+      targetWilayaCode: 0,
+      targetCohortKey: "ALL",
+      senderId: STUDENT_UID,
+      senderName: "علي",
+      active: true,
+      createdAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("announcements").doc("ann_1").set({
+      title: "تنبيه رسمي لبكالوريا 2026",
+      message: "تم فتح مراجعة الرياضيات الوطنية لجميع التلاميذ",
+      priority: "IMPORTANT",
+      targetAudience: "STUDENTS",
+      targetWilayaCode: 16,
+      targetCohortKey: "3AS_SCI",
+      senderId: "real_admin",
+      senderName: "إدارة MIMO DZ",
+      active: true,
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(aliDb.collection("announcements").get());
+  await assertFails(aliDb.collection("announcements").doc("ann_1").delete());
+  await assertSucceeds(adminDb.collection("announcements").doc("ann_1").delete());
+
+  // Sponsored Ads: admin creates, validates URL scheme, signed-in reads & increments clicks atomically
+  await assertFails(
+    adminDb.collection("ads").doc("ad_bad_url").set({
+      title: "إعلان خطير",
+      description: "رابط غير صالح",
+      advertiserName: "معلن",
+      ctaText: "افتح",
+      targetUrl: "javascript:alert(1)",
+      placement: "BOTH",
+      targetAudience: "ALL",
+      targetWilayaCode: 0,
+      targetCohortKey: "ALL",
+      active: true,
+      clicksCount: 0,
+      createdBy: "real_admin",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertFails(
+    aliDb.collection("ads").doc("ad_student").set({
+      title: "إعلان طالب",
+      description: "محاولة إنشاء من طالب",
+      advertiserName: "طالب",
+      ctaText: "زيارة",
+      targetUrl: "https://example.com",
+      placement: "FEED_NATIVE",
+      targetAudience: "ALL",
+      targetWilayaCode: 0,
+      targetCohortKey: "ALL",
+      active: true,
+      clicksCount: 0,
+      createdBy: STUDENT_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("ads").doc("ad_1").set({
+      title: "دورة المراجعة النهائية في الفيزياء",
+      description: "دروس مباشرة وتمارين شاملة للبكالوريا بخصم خاص",
+      advertiserName: "أكاديمية النجاح DZ",
+      ctaText: "سجّل الآن",
+      targetUrl: "https://example.com/physics-bac",
+      placement: "BOTH",
+      targetAudience: "STUDENTS",
+      targetWilayaCode: 0,
+      targetCohortKey: "ALL",
+      active: true,
+      clicksCount: 0,
+      createdBy: "real_admin",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(aliDb.collection("ads").get());
+  // Student can increment clicksCount by +1 only
+  await assertSucceeds(aliDb.collection("ads").doc("ad_1").update({ clicksCount: 1 }));
+  await assertFails(aliDb.collection("ads").doc("ad_1").update({ clicksCount: 5 }));
+  await assertFails(
+    aliDb.collection("ads").doc("ad_1").update({
+      title: "تعديل مخترق",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Admin can pause and delete ad
+  await assertSucceeds(
+    adminDb.collection("ads").doc("ad_1").update({
+      active: false,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(adminDb.collection("ads").doc("ad_1").delete());
+  await assertSucceeds(adminDb.collection("users").doc(OTHER_UID).delete());
+});
+

@@ -198,6 +198,47 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterId", "reporterName", "targetType", "targetId", "targetAuthorId", "targetContentPreview", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Admin broadcast notification targeted by role, wilaya, and cohort",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "priority": { "type": "string", "enum": ["NORMAL", "IMPORTANT"] },
+        "targetAudience": { "type": "string", "enum": ["ALL", "STUDENTS", "TEACHERS"] },
+        "targetWilayaCode": { "type": "integer" },
+        "targetCohortKey": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "priority", "targetAudience", "targetWilayaCode", "targetCohortKey", "senderId", "senderName", "active", "createdAt"]
+    },
+    "SponsoredAd": {
+      "title": "SponsoredAd",
+      "description": "Admin-managed external sponsored ad with wilaya, audience, and cohort targeting",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "advertiserName": { "type": "string" },
+        "ctaText": { "type": "string" },
+        "targetUrl": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "placement": { "type": "string", "enum": ["FEED_NATIVE", "BOTTOM_BANNER", "BOTH"] },
+        "targetAudience": { "type": "string", "enum": ["ALL", "STUDENTS", "TEACHERS"] },
+        "targetWilayaCode": { "type": "integer" },
+        "targetCohortKey": { "type": "string" },
+        "active": { "type": "boolean" },
+        "clicksCount": { "type": "integer" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "advertiserName", "ctaText", "targetUrl", "placement", "targetAudience", "targetWilayaCode", "targetCohortKey", "active", "clicksCount", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -248,6 +289,14 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/Report" },
       "description": "Moderation reports submitted by users"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Official admin broadcast notifications"
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/SponsoredAd" },
+      "description": "Admin-managed sponsored external advertisements"
     }
   }
 }

@@ -1,6 +1,11 @@
 package com.example.navigation
 
+import android.Manifest
+import android.content.Context
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +61,7 @@ import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.AuthRepository
 import com.example.data.FirestoreRepository
+import com.example.model.AdPlacement
 import com.example.model.Post
 import com.example.model.ReportTargetType
 import com.example.model.UiState
@@ -88,6 +94,7 @@ import com.example.ui.theme.ReportModalDialog
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
+import com.example.util.AppNotificationHelper
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.FeedViewModel
 import com.example.viewmodel.RoomsChatViewModel
@@ -213,15 +220,43 @@ private fun AuthenticatedAppRoot(
             }
         )
         val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
+        val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
+        val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
+        val roomsState by adminVm.allRoomsState.collectAsStateWithLifecycle()
+        val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
+        val adsState by adminVm.adsState.collectAsStateWithLifecycle()
+        val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
+        val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
         BackHandler { showDirectAdminPortal = false }
         AdminDashboardScreen(
             isAdmin = isAdmin,
             currentUid = currentUserId,
             reportsState = reportsState,
+            usersState = usersState,
+            postsState = postsState,
+            roomsState = roomsState,
+            announcementsState = announcementsState,
+            adsState = adsState,
+            isSubmitting = isSubmitting,
+            adminMessage = adminMsg,
+            onClearMessage = { adminVm.clearMessage() },
             onBack = { showDirectAdminPortal = false },
             onResolveAndDelete = { adminVm.resolveAndDelete(it) },
             onDismissReport = { adminVm.dismissReport(it) },
-            onSuspendUser = { adminVm.suspendUser(it) }
+            onSuspendUser = { uid, suspend -> adminVm.suspendUser(uid, suspend) },
+            onVerifyTeacher = { uid, verified -> adminVm.verifyTeacher(uid, verified) },
+            onDeleteUser = { adminVm.deleteUser(it) },
+            onDeletePost = { adminVm.deletePost(it) },
+            onDeleteRoom = { adminVm.deleteRoom(it) },
+            onSendAnnouncement = { sender, title, msg, prio, aud, wilaya, cohort, onDone ->
+                adminVm.sendAnnouncement(sender, title, msg, prio, aud, wilaya, cohort, onDone)
+            },
+            onDeleteAnnouncement = { adminVm.deleteAnnouncement(it) },
+            onCreateAd = { title, desc, adv, cta, url, img, place, aud, wilaya, cohort, onDone ->
+                adminVm.createSponsoredAd(title, desc, adv, cta, url, img, place, aud, wilaya, cohort, onDone)
+            },
+            onToggleAdActive = { id, active -> adminVm.toggleAdActive(id, active) },
+            onDeleteAd = { adminVm.deleteAd(it) }
         )
         return
     }
@@ -436,6 +471,65 @@ private fun MainNavHost(
 
     val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
     val notificationsState by sessionVm.notificationsState.collectAsStateWithLifecycle()
+    val allAnnouncements by sessionVm.announcementsState.collectAsStateWithLifecycle()
+    val allSponsoredAds by sessionVm.sponsoredAdsState.collectAsStateWithLifecycle()
+
+    val matchingAnnouncements = remember(allAnnouncements, currentUser) {
+        allAnnouncements.filter { it.matchesUser(currentUser) }
+    }
+    val matchingAds = remember(allSponsoredAds, currentUser) {
+        allSponsoredAds.filter { it.matchesUser(currentUser) }
+    }
+    val nativeAds = remember(matchingAds) {
+        matchingAds.filter { it.supportsPlacement(AdPlacement.FEED_NATIVE) }
+    }
+    val bannerAd = remember(matchingAds) {
+        matchingAds.firstOrNull { it.supportsPlacement(AdPlacement.BOTTOM_BANNER) }
+    }
+
+    // Request POST_NOTIFICATIONS runtime permission politely once on Android 13+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) AppNotificationHelper.ensureChannels(context)
+    }
+    LaunchedEffect(Unit) {
+        AppNotificationHelper.ensureChannels(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !AppNotificationHelper.hasNotificationPermission(context)
+        ) {
+            val prefs = context.getSharedPreferences("mimo_dz_notif_prefs", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("asked_once", false)) {
+                prefs.edit().putBoolean("asked_once", true).apply()
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // Deliver local Android notifications for new matching announcements and unread activity
+    LaunchedEffect(matchingAnnouncements) {
+        matchingAnnouncements.take(3).forEach { ann ->
+            AppNotificationHelper.showNotificationOnce(
+                context = context,
+                uniqueKey = "ann_${ann.id}",
+                title = ann.title,
+                body = ann.message,
+                isAnnouncement = true
+            )
+        }
+    }
+    LaunchedEffect(notificationsState) {
+        val unread = (notificationsState as? UiState.Success)?.data?.filter { !it.read }.orEmpty()
+        unread.take(3).forEach { notif ->
+            AppNotificationHelper.showNotificationOnce(
+                context = context,
+                uniqueKey = "notif_${notif.id}",
+                title = "MIMO DZ",
+                body = notif.message,
+                isAnnouncement = false
+            )
+        }
+    }
 
     val feedMsg by feedVm.actionMessage.collectAsStateWithLifecycle()
     val roomsMsg by roomsChatVm.statusMessage.collectAsStateWithLifecycle()
@@ -559,7 +653,11 @@ private fun MainNavHost(
                         bio = bio
                     )
                 },
-                onSignOut = onSignOut
+                onSignOut = onSignOut,
+                announcements = matchingAnnouncements,
+                nativeAds = nativeAds,
+                bannerAd = bannerAd,
+                onAdClick = { ad -> sessionVm.recordAdClick(ad.id) }
             )
         }
 
@@ -705,14 +803,42 @@ private fun MainNavHost(
 
         composable(ROUTE_ADMIN) {
             val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
+            val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
+            val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
+            val roomsState by adminVm.allRoomsState.collectAsStateWithLifecycle()
+            val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
+            val adsState by adminVm.adsState.collectAsStateWithLifecycle()
+            val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
             AdminDashboardScreen(
                 isAdmin = isAdmin,
                 currentUid = currentUser.uid,
+                adminDisplayName = currentUser.fullName,
                 reportsState = reportsState,
+                usersState = usersState,
+                postsState = postsState,
+                roomsState = roomsState,
+                announcementsState = announcementsState,
+                adsState = adsState,
+                isSubmitting = isSubmitting,
+                adminMessage = adminMsg,
+                onClearMessage = { adminVm.clearMessage() },
                 onBack = { navController.popBackStack() },
                 onResolveAndDelete = { adminVm.resolveAndDelete(it) },
                 onDismissReport = { adminVm.dismissReport(it) },
-                onSuspendUser = { adminVm.suspendUser(it) }
+                onSuspendUser = { uid, suspend -> adminVm.suspendUser(uid, suspend) },
+                onVerifyTeacher = { uid, verified -> adminVm.verifyTeacher(uid, verified) },
+                onDeleteUser = { adminVm.deleteUser(it) },
+                onDeletePost = { adminVm.deletePost(it) },
+                onDeleteRoom = { adminVm.deleteRoom(it) },
+                onSendAnnouncement = { sender, title, msg, prio, aud, wilaya, cohort, onDone ->
+                    adminVm.sendAnnouncement(sender, title, msg, prio, aud, wilaya, cohort, onDone)
+                },
+                onDeleteAnnouncement = { adminVm.deleteAnnouncement(it) },
+                onCreateAd = { title, desc, adv, cta, url, img, place, aud, wilaya, cohort, onDone ->
+                    adminVm.createSponsoredAd(title, desc, adv, cta, url, img, place, aud, wilaya, cohort, onDone)
+                },
+                onToggleAdActive = { id, active -> adminVm.toggleAdActive(id, active) },
+                onDeleteAd = { adminVm.deleteAd(it) }
             )
         }
 

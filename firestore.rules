@@ -189,6 +189,38 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidAnnouncement(data) {
+      return isValidString(data.title, 2, 120) &&
+             isValidString(data.message, 2, 1000) &&
+             data.priority in ['NORMAL', 'IMPORTANT'] &&
+             data.targetAudience in ['ALL', 'STUDENTS', 'TEACHERS'] &&
+             data.targetWilayaCode is int && data.targetWilayaCode >= 0 && data.targetWilayaCode <= 58 &&
+             isValidString(data.targetCohortKey, 2, 80) &&
+             isValidId(data.senderId) &&
+             isValidString(data.senderName, 1, 90) &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidSponsoredAd(data) {
+      return isValidString(data.title, 2, 100) &&
+             isValidString(data.description, 2, 350) &&
+             isValidString(data.advertiserName, 2, 80) &&
+             isValidString(data.ctaText, 2, 40) &&
+             isValidString(data.targetUrl, 8, 500) &&
+             data.targetUrl.matches('^https?://.+') &&
+             (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
+             data.placement in ['FEED_NATIVE', 'BOTTOM_BANNER', 'BOTH'] &&
+             data.targetAudience in ['ALL', 'STUDENTS', 'TEACHERS'] &&
+             data.targetWilayaCode is int && data.targetWilayaCode >= 0 && data.targetWilayaCode <= 58 &&
+             isValidString(data.targetCohortKey, 2, 80) &&
+             data.active is bool &&
+             data.clicksCount is int && data.clicksCount >= 0 &&
+             isValidId(data.createdBy) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // 4. Collection Rules
     match /admins/{adminUid} {
       allow get: if isSignedIn() && (request.auth.uid == adminUid || isBootstrappedAdmin());
@@ -474,6 +506,43 @@ service cloud.firestore {
                        incoming().reporterId == existing().reporterId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /announcements/{announcementId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(announcementId) &&
+                       incoming().senderId == request.auth.uid &&
+                       incoming().keys().hasAll(['title', 'message', 'priority', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'senderId', 'senderName', 'active', 'createdAt']) &&
+                       incoming().keys().hasOnly(['title', 'message', 'priority', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'senderId', 'senderName', 'active', 'createdAt']) &&
+                       isValidAnnouncement(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(announcementId) &&
+                       isValidAnnouncement(incoming()) &&
+                       incoming().senderId == existing().senderId &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /ads/{adId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(adId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().clicksCount == 0 &&
+                       incoming().keys().hasAll(['title', 'description', 'advertiserName', 'ctaText', 'targetUrl', 'placement', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'active', 'clicksCount', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'description', 'advertiserName', 'ctaText', 'targetUrl', 'imageBase64', 'placement', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'active', 'clicksCount', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       isValidSponsoredAd(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(adId) &&
+                       isValidSponsoredAd(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['clicksCount']) &&
+                          incoming().clicksCount == existing().clicksCount + 1)
+                       );
       allow delete: if isAdmin();
     }
   }

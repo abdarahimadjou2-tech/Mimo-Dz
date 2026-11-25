@@ -2,6 +2,9 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.model.AdPlacement
+import com.example.model.Announcement
+import com.example.model.AnnouncementPriority
 import com.example.model.AppNotification
 import com.example.model.CohortMessage
 import com.example.model.Comment
@@ -13,6 +16,8 @@ import com.example.model.ReportStatus
 import com.example.model.ReportTargetType
 import com.example.model.RoomMessage
 import com.example.model.ShortIdEntry
+import com.example.model.SponsoredAd
+import com.example.model.TargetAudience
 import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.google.firebase.Firebase
@@ -1241,6 +1246,325 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ADMIN FULL CONTROL (USERS, POSTS, ROOMS) ---
+
+    fun observeAllUsers(limitCount: Long = 120L): Flow<List<UserProfile>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("users")
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        UserProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "users", uid)
+        )
+    }
+
+    fun observeAllPostsAdmin(limitCount: Long = 80L): Flow<List<Post>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("posts")
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        Post::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "posts", uid)
+        )
+    }
+
+    fun observeAllRoomsAdmin(limitCount: Long = 80L): Flow<List<PrivateRoom>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("rooms")
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        PrivateRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "rooms", uid)
+        )
+    }
+
+    suspend fun adminVerifyTeacher(targetUid: String, verified: Boolean): Result<Unit> {
+        val path = "users/$targetUid"
+        return try {
+            requireUserId()
+            db.collection("users").document(targetUid).update(
+                mapOf(
+                    "verifiedTeacher" to verified,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeletePost(postId: String): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            requireUserId()
+            db.collection("posts").document(postId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteRoom(roomId: String): Result<Unit> {
+        val path = "rooms/$roomId"
+        return try {
+            requireUserId()
+            db.collection("rooms").document(roomId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteUser(targetUser: UserProfile): Result<Unit> {
+        val path = "users/${targetUser.uid}"
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            val normalizedShortId = targetUser.shortId.trim().removePrefix("#").uppercase()
+            if (normalizedShortId.isNotBlank()) {
+                batch.delete(db.collection("short_ids").document(normalizedShortId))
+            }
+            batch.delete(db.collection("users").document(targetUser.uid))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ADMIN BROADCAST ANNOUNCEMENTS ---
+
+    fun observeAnnouncements(): Flow<List<Announcement>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("announcements")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        Announcement::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "announcements", uid)
+        )
+    }
+
+    suspend fun createAnnouncement(
+        senderName: String,
+        title: String,
+        message: String,
+        priority: AnnouncementPriority,
+        targetAudience: TargetAudience,
+        targetWilayaCode: Int,
+        targetCohortKey: String
+    ): Result<Unit> {
+        var path = "announcements"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(120)
+            val cleanMsg = message.trim().take(1000)
+            require(cleanTitle.length >= 2) { "يرجى كتابة عنوان واضح للإشعار" }
+            require(cleanMsg.length >= 2) { "يرجى كتابة نص الإشعار" }
+
+            val ref = db.collection("announcements").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "title" to cleanTitle,
+                    "message" to cleanMsg,
+                    "priority" to priority.name,
+                    "targetAudience" to targetAudience.name,
+                    "targetWilayaCode" to targetWilayaCode.toLong().coerceIn(0L, 58L),
+                    "targetCohortKey" to targetCohortKey.ifBlank { "ALL" },
+                    "senderId" to uid,
+                    "senderName" to senderName.ifBlank { "إدارة MIMO DZ" }.take(90),
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAnnouncement(announcementId: String): Result<Unit> {
+        val path = "announcements/$announcementId"
+        return try {
+            requireUserId()
+            db.collection("announcements").document(announcementId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ADMIN-MANAGED SPONSORED ADS ---
+
+    fun observeSponsoredAds(): Flow<List<SponsoredAd>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("ads")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        SponsoredAd::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "ads", uid)
+        )
+    }
+
+    suspend fun createSponsoredAd(
+        title: String,
+        description: String,
+        advertiserName: String,
+        ctaText: String,
+        targetUrl: String,
+        imageBase64: String,
+        placement: AdPlacement,
+        targetAudience: TargetAudience,
+        targetWilayaCode: Int,
+        targetCohortKey: String
+    ): Result<Unit> {
+        var path = "ads"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(100)
+            val cleanDesc = description.trim().take(350)
+            val cleanAdvertiser = advertiserName.trim().take(80)
+            val cleanCta = ctaText.trim().ifBlank { "زيارة الرابط" }.take(40)
+            val cleanUrl = targetUrl.trim().take(500)
+
+            require(cleanTitle.length >= 2) { "عنوان الإعلان قصير جداً" }
+            require(cleanDesc.length >= 2) { "وصف الإعلان مطلوب" }
+            require(cleanAdvertiser.length >= 2) { "اسم المعلن مطلوب" }
+            require(
+                cleanUrl.startsWith("https://", ignoreCase = true) ||
+                    cleanUrl.startsWith("http://", ignoreCase = true)
+            ) {
+                "يجب أن يبدأ الرابط الخارجي بـ https:// أو http://"
+            }
+            require(imageBase64.length <= 220000) { "حجم صورة الإعلان كبير جداً" }
+
+            val ref = db.collection("ads").document()
+            path = ref.path
+            val payload = mutableMapOf<String, Any>(
+                "title" to cleanTitle,
+                "description" to cleanDesc,
+                "advertiserName" to cleanAdvertiser,
+                "ctaText" to cleanCta,
+                "targetUrl" to cleanUrl,
+                "placement" to placement.name,
+                "targetAudience" to targetAudience.name,
+                "targetWilayaCode" to targetWilayaCode.toLong().coerceIn(0L, 58L),
+                "targetCohortKey" to targetCohortKey.ifBlank { "ALL" },
+                "active" to true,
+                "clicksCount" to 0L,
+                "createdBy" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (imageBase64.isNotBlank()) {
+                payload["imageBase64"] = imageBase64
+            }
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleSponsoredAdActive(adId: String, active: Boolean): Result<Unit> {
+        val path = "ads/$adId"
+        return try {
+            requireUserId()
+            db.collection("ads").document(adId).update(
+                mapOf(
+                    "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSponsoredAd(adId: String): Result<Unit> {
+        val path = "ads/$adId"
+        return try {
+            requireUserId()
+            db.collection("ads").document(adId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordAdClick(adId: String): Result<Unit> {
+        val path = "ads/$adId"
+        return try {
+            requireUserId()
+            db.collection("ads").document(adId).update(
+                mapOf("clicksCount" to FieldValue.increment(1L))
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

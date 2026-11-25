@@ -54,11 +54,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.Announcement
 import com.example.model.AppNotification
 import com.example.model.Post
 import com.example.model.PrivateRoom
+import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.SponsoredBannerAdStrip
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.EmeraldGreen
@@ -125,7 +128,12 @@ fun MainScreen(
     onLoadBookmarks: () -> Unit,
     onCopyIdFeedback: (String) -> Unit,
     onUpdateBioAndName: (String, String, String) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    // Announcements & Ads props
+    announcements: List<Announcement> = emptyList(),
+    nativeAds: List<SponsoredAd> = emptyList(),
+    bannerAd: SponsoredAd? = null,
+    onAdClick: (SponsoredAd) -> Unit = {}
 ) {
     var searchVisible by remember { mutableStateOf(false) }
 
@@ -223,11 +231,18 @@ fun MainScreen(
             }
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = CardWhite,
-                tonalElevation = 4.dp,
-                windowInsets = WindowInsets.navigationBars
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (bannerAd != null) {
+                    SponsoredBannerAdStrip(
+                        ad = bannerAd,
+                        onAdClick = onAdClick
+                    )
+                }
+                NavigationBar(
+                    containerColor = CardWhite,
+                    tonalElevation = 4.dp,
+                    windowInsets = WindowInsets.navigationBars
+                ) {
                 MainBottomTab.entries.forEach { tab ->
                     val selected = tab == selectedBottomTab
                     NavigationBarItem(
@@ -277,6 +292,7 @@ fun MainScreen(
                     )
                 }
             }
+            }
         }
     ) { innerPadding ->
         Box(
@@ -307,7 +323,10 @@ fun MainScreen(
                         onBookmarkClick = onBookmarkClick,
                         onReportClick = onReportPost,
                         onEditClick = onEditPost,
-                        onDeleteClick = onDeletePost
+                        onDeleteClick = onDeletePost,
+                        latestAnnouncement = announcements.firstOrNull(),
+                        nativeAds = nativeAds,
+                        onAdClick = onAdClick
                     )
                 }
 
@@ -324,6 +343,7 @@ fun MainScreen(
                 MainBottomTab.NOTIFICATIONS -> {
                     NotificationsScreen(
                         notificationsState = notificationsState,
+                        announcements = announcements,
                         onMarkAllRead = onMarkAllNotificationsRead
                     )
                 }

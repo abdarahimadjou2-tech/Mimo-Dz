@@ -6,7 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AuthRepository
 import com.example.data.FirestoreRepository
+import com.example.model.Announcement
 import com.example.model.AppNotification
+import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
@@ -58,6 +60,22 @@ class SessionViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = UiState.Loading
+        )
+
+    val announcementsState: StateFlow<List<Announcement>> = repository.observeAnnouncements()
+        .catch { emit(emptyList()) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val sponsoredAdsState: StateFlow<List<SponsoredAd>> = repository.observeSponsoredAds()
+        .catch { emit(emptyList()) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
         )
 
     private val _isAdmin = MutableStateFlow(false)
@@ -153,6 +171,12 @@ class SessionViewModel(
         if (unreadIds.isEmpty()) return
         viewModelScope.launch {
             repository.markAllNotificationsRead(unreadIds)
+        }
+    }
+
+    fun recordAdClick(adId: String) {
+        viewModelScope.launch {
+            repository.recordAdClick(adId)
         }
     }
 

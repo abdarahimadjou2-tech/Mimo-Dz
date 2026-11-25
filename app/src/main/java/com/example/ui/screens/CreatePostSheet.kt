@@ -1,10 +1,7 @@
 package com.example.ui.screens
 
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,10 +71,8 @@ import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
-import kotlinx.coroutines.Dispatchers
+import com.example.util.encodeCompressedImage
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -393,33 +388,3 @@ fun CreatePostSheet(
         }
     }
 }
-
-private suspend fun encodeCompressedImage(context: Context, uri: Uri): Pair<String, Bitmap>? =
-    withContext(Dispatchers.IO) {
-        try {
-            val stream = context.contentResolver.openInputStream(uri) ?: return@withContext null
-            val original = stream.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
-            val maxDim = 720
-            val scale = minOf(
-                maxDim.toFloat() / original.width,
-                maxDim.toFloat() / original.height,
-                1f
-            )
-            val targetW = (original.width * scale).toInt().coerceAtLeast(1)
-            val targetH = (original.height * scale).toInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(original, targetW, targetH, true)
-            val baos = ByteArrayOutputStream()
-            var quality = 70
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-            while (baos.size() > 140_000 && quality > 30) {
-                baos.reset()
-                quality -= 15
-                scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-            }
-            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            if (b64.length > 210_000) return@withContext null
-            b64 to scaled
-        } catch (_: Exception) {
-            null
-        }
-    }

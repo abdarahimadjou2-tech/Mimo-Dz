@@ -38,7 +38,15 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,18 +56,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AlgerianData
+import com.example.model.Announcement
+import com.example.model.AnnouncementPriority
 import com.example.model.Post
+import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.SponsoredNativeAdCard
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.InputBackground
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.RoyalBlueDark
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
 import com.example.ui.theme.UserAvatar
+import com.example.ui.theme.VerifiedGold
+import com.example.ui.theme.WarningAmberBorder
+import com.example.ui.theme.WarningAmberContainer
 import com.example.viewmodel.FeedTab
 
 @Composable
@@ -84,8 +100,13 @@ fun FeedScreen(
     onBookmarkClick: (String) -> Unit,
     onReportClick: (Post) -> Unit,
     onEditClick: (Post) -> Unit,
-    onDeleteClick: (String) -> Unit
+    onDeleteClick: (String) -> Unit,
+    latestAnnouncement: Announcement? = null,
+    nativeAds: List<SponsoredAd> = emptyList(),
+    onAdClick: (SponsoredAd) -> Unit = {}
 ) {
+    var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -195,6 +216,65 @@ fun FeedScreen(
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = RoyalBlue,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Official Admin Announcement Banner (if active & not dismissed)
+            if (latestAnnouncement != null && latestAnnouncement.id != dismissedAnnouncementId) {
+                item(key = "feed_announcement_${latestAnnouncement.id}") {
+                    val isImportant = latestAnnouncement.priority == AnnouncementPriority.IMPORTANT.name
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (isImportant) WarningAmberBorder else RoyalBlue.copy(alpha = 0.35f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .testTag("feed_announcement_banner"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isImportant) WarningAmberContainer else RoyalBlueContainer
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Campaign,
+                                contentDescription = null,
+                                tint = if (isImportant) VerifiedGold else RoyalBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = latestAnnouncement.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText
+                                )
+                                Text(
+                                    text = latestAnnouncement.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateText
+                                )
+                            }
+                            IconButton(
+                                onClick = { dismissedAnnouncementId = latestAnnouncement.id },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "إخفاء الإشعار",
+                                    tint = MutedSlate,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -450,21 +530,55 @@ fun FeedScreen(
                                 }
                             }
                         }
+                        if (nativeAds.isNotEmpty()) {
+                            item(key = "native_ad_empty_slot") {
+                                SponsoredNativeAdCard(
+                                    ad = nativeAds.first(),
+                                    onAdClick = onAdClick
+                                )
+                            }
+                        }
                     } else {
-                        items(filtered, key = { it.id }) { post ->
-                            PostCard(
-                                post = post,
-                                currentUserId = currentUser.uid,
-                                isLiked = post.id in likedPostIds,
-                                isBookmarked = post.id in bookmarkedPostIds,
-                                onAuthorClick = onAuthorClick,
-                                onLikeClick = { onLikeClick(post) },
-                                onCommentClick = { onCommentClick(post) },
-                                onBookmarkClick = { onBookmarkClick(post.id) },
-                                onReportClick = { onReportClick(post) },
-                                onEditClick = { onEditClick(post) },
-                                onDeleteClick = { onDeleteClick(post.id) }
-                            )
+                        filtered.forEachIndexed { index, post ->
+                            item(key = post.id) {
+                                PostCard(
+                                    post = post,
+                                    currentUserId = currentUser.uid,
+                                    isLiked = post.id in likedPostIds,
+                                    isBookmarked = post.id in bookmarkedPostIds,
+                                    onAuthorClick = onAuthorClick,
+                                    onLikeClick = { onLikeClick(post) },
+                                    onCommentClick = { onCommentClick(post) },
+                                    onBookmarkClick = { onBookmarkClick(post.id) },
+                                    onReportClick = { onReportClick(post) },
+                                    onEditClick = { onEditClick(post) },
+                                    onDeleteClick = { onDeleteClick(post.id) }
+                                )
+                            }
+                            if (index == 1 && nativeAds.isNotEmpty()) {
+                                item(key = "native_ad_slot_primary_${nativeAds.first().id}") {
+                                    SponsoredNativeAdCard(
+                                        ad = nativeAds.first(),
+                                        onAdClick = onAdClick
+                                    )
+                                }
+                            } else if (index == 5 && nativeAds.size > 1) {
+                                val secondAd = nativeAds[1]
+                                item(key = "native_ad_slot_secondary_${secondAd.id}") {
+                                    SponsoredNativeAdCard(
+                                        ad = secondAd,
+                                        onAdClick = onAdClick
+                                    )
+                                }
+                            }
+                        }
+                        if (filtered.size == 1 && nativeAds.isNotEmpty()) {
+                            item(key = "native_ad_slot_single_${nativeAds.first().id}") {
+                                SponsoredNativeAdCard(
+                                    ad = nativeAds.first(),
+                                    onAdClick = onAdClick
+                                )
+                            }
                         }
                     }
                 }

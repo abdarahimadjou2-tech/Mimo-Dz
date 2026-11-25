@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +19,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,20 +36,37 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AdPlacement
+import com.example.model.Announcement
+import com.example.model.AnnouncementPriority
+import com.example.model.Post
+import com.example.model.PrivateRoom
 import com.example.model.Report
 import com.example.model.ReportStatus
+import com.example.model.SponsoredAd
+import com.example.model.TargetAudience
 import com.example.model.UiState
+import com.example.model.UserProfile
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
@@ -66,41 +86,125 @@ import com.example.ui.theme.formatTimestampAr
 fun AdminDashboardScreen(
     isAdmin: Boolean,
     currentUid: String,
+    adminDisplayName: String = "إدارة MIMO DZ",
     reportsState: UiState<List<Report>>,
+    usersState: UiState<List<UserProfile>> = UiState.Loading,
+    postsState: UiState<List<Post>> = UiState.Loading,
+    roomsState: UiState<List<PrivateRoom>> = UiState.Loading,
+    announcementsState: UiState<List<Announcement>> = UiState.Loading,
+    adsState: UiState<List<SponsoredAd>> = UiState.Loading,
+    isSubmitting: Boolean = false,
+    adminMessage: String? = null,
+    onClearMessage: () -> Unit = {},
     onBack: () -> Unit,
     onResolveAndDelete: (Report) -> Unit,
     onDismissReport: (String) -> Unit,
-    onSuspendUser: (String) -> Unit
+    onSuspendUser: (String, Boolean) -> Unit,
+    onVerifyTeacher: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteUser: (UserProfile) -> Unit = {},
+    onDeletePost: (String) -> Unit = {},
+    onDeleteRoom: (String) -> Unit = {},
+    onSendAnnouncement: (
+        senderName: String,
+        title: String,
+        message: String,
+        priority: AnnouncementPriority,
+        targetAudience: TargetAudience,
+        targetWilayaCode: Int,
+        targetCohortKey: String,
+        onSuccess: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteAnnouncement: (String) -> Unit = {},
+    onCreateAd: (
+        title: String,
+        description: String,
+        advertiserName: String,
+        ctaText: String,
+        targetUrl: String,
+        imageBase64: String,
+        placement: AdPlacement,
+        targetAudience: TargetAudience,
+        targetWilayaCode: Int,
+        targetCohortKey: String,
+        onSuccess: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onToggleAdActive: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteAd: (String) -> Unit = {}
 ) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(adminMessage) {
+        if (!adminMessage.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(adminMessage)
+            onClearMessage()
+        }
+    }
+
     Scaffold(
         containerColor = SurfaceBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = EmeraldGreen
+                            )
+                            Text(
+                                text = "مركز تحكم الإدارة",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SlateText
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
+                )
+
+                if (isAdmin) {
+                    val adminTabs = listOf(
+                        "البلاغات" to Icons.Filled.Flag,
+                        "التحكم الشامل" to Icons.Filled.ManageAccounts,
+                        "الإشعارات" to Icons.Filled.NotificationsActive,
+                        "الإعلانات" to Icons.Filled.Campaign
+                    )
+                    ScrollableTabRow(
+                        selectedTabIndex = selectedTab,
+                        containerColor = CardWhite,
+                        contentColor = RoyalBlue,
+                        edgePadding = 8.dp
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = EmeraldGreen
-                        )
-                        Text(
-                            text = "لوحة تحكم الإدارة",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = SlateText
-                        )
+                        adminTabs.forEachIndexed { index, (label, icon) ->
+                            Tab(
+                                selected = selectedTab == index,
+                                onClick = { selectedTab = index },
+                                modifier = Modifier.testTag("admin_tab_$index"),
+                                icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                text = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    )
+                                }
+                            )
+                        }
                     }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
-            )
+                }
+            }
         }
     ) { padding ->
         if (!isAdmin) {
@@ -142,113 +246,159 @@ fun AdminDashboardScreen(
             return@Scaffold
         }
 
-        when (reportsState) {
-            is UiState.Loading -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = RoyalBlue)
-                }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            when (selectedTab) {
+                0 -> AdminReportsTab(
+                    reportsState = reportsState,
+                    usersCount = (usersState as? UiState.Success)?.data?.size ?: 0,
+                    postsCount = (postsState as? UiState.Success)?.data?.size ?: 0,
+                    adsCount = (adsState as? UiState.Success)?.data?.count { it.active } ?: 0,
+                    onResolveAndDelete = onResolveAndDelete,
+                    onDismissReport = onDismissReport,
+                    onSuspendUser = { uid -> onSuspendUser(uid, true) }
+                )
+
+                1 -> AdminControlUsersPostsRoomsTab(
+                    currentUid = currentUid,
+                    usersState = usersState,
+                    postsState = postsState,
+                    roomsState = roomsState,
+                    onSuspendUser = onSuspendUser,
+                    onVerifyTeacher = onVerifyTeacher,
+                    onDeleteUser = onDeleteUser,
+                    onDeletePost = onDeletePost,
+                    onDeleteRoom = onDeleteRoom
+                )
+
+                2 -> AdminAnnouncementsTab(
+                    senderName = adminDisplayName,
+                    announcementsState = announcementsState,
+                    isSubmitting = isSubmitting,
+                    onSendAnnouncement = onSendAnnouncement,
+                    onDeleteAnnouncement = onDeleteAnnouncement
+                )
+
+                else -> AdminSponsoredAdsTab(
+                    adsState = adsState,
+                    isSubmitting = isSubmitting,
+                    onCreateAd = onCreateAd,
+                    onToggleAdActive = onToggleAdActive,
+                    onDeleteAd = onDeleteAd
+                )
             }
+        }
+    }
+}
 
-            is UiState.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = reportsState.message,
-                        color = DangerRed,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
+@Composable
+private fun AdminReportsTab(
+    reportsState: UiState<List<Report>>,
+    usersCount: Int,
+    postsCount: Int,
+    adsCount: Int,
+    onResolveAndDelete: (Report) -> Unit,
+    onDismissReport: (String) -> Unit,
+    onSuspendUser: (String) -> Unit
+) {
+    when (reportsState) {
+        is UiState.Loading -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = RoyalBlue)
             }
+        }
 
-            is UiState.Success -> {
-                val reports = reportsState.data
-                val pendingCount = reports.count { it.status == ReportStatus.PENDING.name }
-                val resolvedCount = reports.count { it.status == ReportStatus.RESOLVED.name }
+        is UiState.Error -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(reportsState.message, color = DangerRed, modifier = Modifier.padding(16.dp))
+            }
+        }
 
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AdminStatCard(
-                                title = "إجمالي البلاغات",
-                                value = reports.size.toString(),
-                                color = RoyalBlue,
-                                modifier = Modifier.weight(1f)
-                            )
-                            AdminStatCard(
-                                title = "قيد المراجعة",
-                                value = pendingCount.toString(),
-                                color = DangerRed,
-                                modifier = Modifier.weight(1f)
-                            )
-                            AdminStatCard(
-                                title = "تمت المعالجة",
-                                value = resolvedCount.toString(),
-                                color = EmeraldGreen,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+        is UiState.Success -> {
+            val reports = reportsState.data
+            val pendingCount = reports.count { it.status == ReportStatus.PENDING.name }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AdminStatCard(
+                            title = "بلاغات معلّقة",
+                            value = pendingCount.toString(),
+                            color = DangerRed,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminStatCard(
+                            title = "المستخدمون",
+                            value = usersCount.toString(),
+                            color = RoyalBlue,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminStatCard(
+                            title = "المنشورات",
+                            value = postsCount.toString(),
+                            color = EmeraldGreen,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminStatCard(
+                            title = "إعلانات نشطة",
+                            value = adsCount.toString(),
+                            color = VerifiedGold,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
+                }
 
-                    if (reports.isEmpty()) {
-                        item {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = CardWhite)
+                if (reports.isEmpty()) {
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(32.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = EmeraldGreen,
-                                        modifier = Modifier.size(44.dp)
-                                    )
-                                    Text(
-                                        text = "لا توجد بلاغات حالياً",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = SlateText
-                                    )
-                                    Text(
-                                        text = "المنصة نظيفة ومراقبة بالكامل.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MutedSlate
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = EmeraldGreen,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text(
+                                    text = "لا توجد بلاغات حالياً",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = SlateText
+                                )
+                                Text(
+                                    text = "المنصة نظيفة ومراقبة بالكامل.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MutedSlate
+                                )
                             }
                         }
-                    } else {
-                        items(reports, key = { it.id }) { report ->
-                            ReportAdminCard(
-                                report = report,
-                                onResolveAndDelete = { onResolveAndDelete(report) },
-                                onDismiss = { onDismissReport(report.id) },
-                                onSuspendUser = { onSuspendUser(report.targetAuthorId) }
-                            )
-                        }
+                    }
+                } else {
+                    items(reports, key = { it.id }) { report ->
+                        ReportAdminCard(
+                            report = report,
+                            onResolveAndDelete = { onResolveAndDelete(report) },
+                            onDismiss = { onDismissReport(report.id) },
+                            onSuspendUser = { onSuspendUser(report.targetAuthorId) }
+                        )
                     }
                 }
             }
@@ -271,12 +421,12 @@ private fun AdminStatCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = color
             )
             Text(
