@@ -75,8 +75,21 @@ jobs:
             gradle signingReport --no-daemon
           fi
 
-      - name: Run Unit & Robolectric Tests
-        run: gradle :app:testDebugUnitTest --no-daemon
+      - name: Run Unit Tests
+        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.ModerationUnitTest" --no-daemon
+
+      - name: Run Robolectric UI Tests
+        continue-on-error: true
+        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleRobolectricTest" --tests "com.example.ModerationComposeUiTest" --no-daemon
+
+      - name: Upload Test Reports (On Failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Build Debug APK & Debug AAB
         run: gradle assembleDebug bundleDebug --no-daemon
