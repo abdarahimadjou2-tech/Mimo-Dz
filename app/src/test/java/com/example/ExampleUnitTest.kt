@@ -64,6 +64,20 @@ class ExampleUnitTest {
         assertTrue(settings.interstitialEnabled)
         assertTrue(settings.interstitialCooldownSeconds >= 5L)
         assertTrue(settings.bannerRotateSeconds >= 3L)
+        assertTrue(settings.admobEnabled)
+        assertTrue(settings.admobBannerEnabled)
+        assertTrue(settings.admobInterstitialEnabled)
+        assertEquals(AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID, settings.effectiveBannerUnitId())
+        assertEquals(AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID, settings.effectiveInterstitialUnitId())
+
+        val invalidIdSettings = AdSettings(
+            admobBannerUnitId = "invalid-id",
+            admobInterstitialUnitId = ""
+        )
+        assertFalse(AdSettings.isValidAdMobUnitId("invalid-id"))
+        assertTrue(AdSettings.isValidAdMobUnitId("ca-app-pub-1234567890123456/1234567890"))
+        assertEquals(AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID, invalidIdSettings.effectiveBannerUnitId())
+        assertEquals(AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID, invalidIdSettings.effectiveInterstitialUnitId())
     }
 }
 

@@ -31,9 +31,16 @@ class ModerationUnitTest {
     fun `teacher subject and level group helpers compute deterministic ids`() {
         assertEquals("TG_MATH_3AS", AlgerianData.teacherGroupId("رياضيات", "3AS"))
         assertEquals("TG_PHYS_4AM", AlgerianData.teacherGroupId("فيزياء", "4AM"))
+        assertEquals("TG_MATH_SEC", AlgerianData.teacherGroupIdForCycle("رياضيات", "ثانوي"))
+        assertEquals("TG_MATH_CEM", AlgerianData.teacherGroupIdForCycle("رياضيات", "متوسط"))
+        assertEquals("CEM", AlgerianData.normalizeTeacherCycle("4AM"))
+        assertEquals("SEC", AlgerianData.normalizeTeacherCycle("3AS"))
+        assertEquals("المستوى المتوسط", AlgerianData.teacherCycleLabelAr("متوسط"))
+        assertEquals("المستوى الثانوي", AlgerianData.teacherCycleLabelAr("ثانوي"))
         assertEquals(3, AlgerianData.teacherLevelsForCycle("ثانوي").size)
         assertEquals(4, AlgerianData.teacherLevelsForCycle("متوسط").size)
-        assertTrue(AlgerianData.teacherGroupLabel("رياضيات", "3AS").contains("رياضيات"))
+        assertTrue(AlgerianData.teacherGroupLabel("رياضيات", "ثانوي").contains("رياضيات"))
+        assertTrue(AlgerianData.teacherGroupLabel("رياضيات", "ثانوي").contains("الثانوي"))
     }
 
     @Test

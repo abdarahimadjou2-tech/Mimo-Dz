@@ -36,11 +36,32 @@ service cloud.firestore {
              (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
-    function isTeacherOrAdmin() {
-      return isAdmin() ||
-             (isSignedIn() &&
-              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER');
+    function subjectToCode(subj) {
+      return subj.matches('.*رياضيات.*') ? 'MATH' :
+             subj.matches('.*فيزياء.*') ? 'PHYS' :
+             subj.matches('.*علوم طبيعية.*') ? 'SCI' :
+             subj.matches('.*لغة عربية.*') ? 'AR' :
+             subj.matches('.*فلسفة.*') ? 'PHILO' :
+             subj.matches('.*لغات.*') ? 'LANG' :
+             subj.matches('.*تاريخ.*') ? 'HIST' :
+             subj.matches('.*إسلامية.*') ? 'ISL' :
+             subj.matches('.*تسيير.*') ? 'GEST' :
+             subj.matches('.*هندسة.*') ? 'TECH' :
+             subj.matches('.*معلوماتية.*') ? 'INFO' :
+             'GEN';
+    }
+
+    function teacherMatchesGroupSubject(cohortId) {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER' &&
+        'subject' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        (
+          cohortId == ('TG_' + subjectToCode(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.subject) + '_CEM') ||
+          cohortId == ('TG_' + subjectToCode(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.subject) + '_SEC')
+        )
+      );
     }
 
     function isNotSuspended() {
@@ -250,9 +271,21 @@ service cloud.firestore {
              isValidString(data.targetContentPreview, 1, 300) &&
              isValidString(data.reason, 2, 120) &&
              (!('details' in data) || isValidString(data.details, 0, 500)) &&
+             (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
              data.status in ['PENDING', 'RESOLVED', 'DISMISSED'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUploadedImage(data) {
+      return isValidId(data.uploaderId) &&
+             isValidString(data.uploaderName, 1, 90) &&
+             data.sourceType in ['POST', 'COHORT', 'ROOM', 'DM'] &&
+             isValidId(data.sourceId) &&
+             (!('parentId' in data) || isValidString(data.parentId, 0, 128)) &&
+             (!('caption' in data) || isValidString(data.caption, 0, 200)) &&
+             isValidString(data.imageBase64, 10, 220000) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidAnnouncement(data) {
@@ -293,6 +326,11 @@ service cloud.firestore {
              data.interstitialEveryActions is int && data.interstitialEveryActions >= 1 && data.interstitialEveryActions <= 20 &&
              data.bannerRotateSeconds is int && data.bannerRotateSeconds >= 3 && data.bannerRotateSeconds <= 120 &&
              data.feedAdInterval is int && data.feedAdInterval >= 1 && data.feedAdInterval <= 15 &&
+             (!('admobEnabled' in data) || data.admobEnabled is bool) &&
+             (!('admobBannerEnabled' in data) || data.admobBannerEnabled is bool) &&
+             (!('admobInterstitialEnabled' in data) || data.admobInterstitialEnabled is bool) &&
+             (!('admobBannerUnitId' in data) || isValidString(data.admobBannerUnitId, 0, 80)) &&
+             (!('admobInterstitialUnitId' in data) || isValidString(data.admobInterstitialUnitId, 0, 80)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -371,7 +409,7 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
@@ -483,7 +521,7 @@ service cloud.firestore {
     match /posts/{postId} {
       allow get: if isSignedIn() && isValidId(postId);
       allow list: if isSignedIn() && (
-        isBootstrappedAdmin() ||
+        isAdmin() ||
         resource.data.cohortKey is string ||
         resource.data.wilayaCode is int ||
         resource.data.authorId == request.auth.uid
@@ -584,7 +622,7 @@ service cloud.firestore {
 
     match /rooms/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId) && (request.auth.uid in existing().memberIds || isAdmin());
-      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(roomId) &&
@@ -594,7 +632,10 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['title', 'subject', 'description', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
                        isValidRoom(incoming()) &&
                        isNotSuspended() &&
-                       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER';
+                       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER' &&
+                       (!('subject' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+                        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.subject.size() == 0 ||
+                        incoming().subject == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.subject);
 
       allow update: if isSignedIn() &&
                        isValidId(roomId) &&
@@ -651,14 +692,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
                     isValidId(cohortId) &&
                     isValidId(msgId) &&
-                    (!cohortId.matches('^TG_.*') || isTeacherOrAdmin());
+                    (!cohortId.matches('^TG_.*') || teacherMatchesGroupSubject(cohortId));
       allow list: if isSignedIn() &&
                      isValidId(cohortId) &&
-                     (!cohortId.matches('^TG_.*') || isTeacherOrAdmin());
+                     (!cohortId.matches('^TG_.*') || teacherMatchesGroupSubject(cohortId));
       allow create: if isSignedIn() &&
                        isValidId(cohortId) &&
                        isValidId(msgId) &&
-                       (!cohortId.matches('^TG_.*') || isTeacherOrAdmin()) &&
+                       (!cohortId.matches('^TG_.*') || teacherMatchesGroupSubject(cohortId)) &&
                        incoming().cohortId == cohortId &&
                        incoming().keys().hasAll(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
                        incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
@@ -671,7 +712,7 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(cohortId) &&
                        isValidId(msgId) &&
-                       (!cohortId.matches('^TG_.*') || isTeacherOrAdmin()) &&
+                       (!cohortId.matches('^TG_.*') || teacherMatchesGroupSubject(cohortId)) &&
                        isValidCohortMessage(incoming()) &&
                        incoming().cohortId == existing().cohortId &&
                        incoming().authorId == existing().authorId &&
@@ -765,13 +806,13 @@ service cloud.firestore {
 
     match /reports/{reportId} {
       allow get: if isSignedIn() && isValidId(reportId) && (existing().reporterId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(reportId) &&
                        incoming().reporterId == request.auth.uid &&
                        incoming().status == 'PENDING' &&
                        incoming().keys().hasAll(['reporterId', 'reporterName', 'targetType', 'targetId', 'targetAuthorId', 'targetContentPreview', 'reason', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetType', 'targetId', 'parentId', 'targetAuthorId', 'targetAuthorName', 'targetContentPreview', 'reason', 'details', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetType', 'targetId', 'parentId', 'targetAuthorId', 'targetAuthorName', 'targetContentPreview', 'reason', 'details', 'imageBase64', 'status', 'createdAt', 'updatedAt']) &&
                        isValidReport(incoming()) &&
                        isNotSuspended();
       allow update: if isAdmin() &&
@@ -826,7 +867,7 @@ service cloud.firestore {
       allow create, update: if isAdmin() && (
                                (configId == 'ad_settings' &&
                                 incoming().keys().hasAll(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
-                                incoming().keys().hasOnly(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
+                                incoming().keys().hasOnly(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'admobEnabled', 'admobBannerEnabled', 'admobInterstitialEnabled', 'admobBannerUnitId', 'admobInterstitialUnitId', 'updatedAt']) &&
                                 isValidAdSettings(incoming())) ||
                                (configId == 'moderation_config' &&
                                 incoming().keys().hasAll(['bannedWords', 'autoRestrictStrikes', 'autoSuspendStrikes', 'restrictionMinutes', 'updatedAt']) &&
@@ -838,7 +879,7 @@ service cloud.firestore {
 
     match /user_warnings/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
-      allow list: if isBootstrappedAdmin();
+      allow list: if isAdmin();
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        incoming().uid == userId &&
@@ -876,7 +917,7 @@ service cloud.firestore {
 
     match /moderation_logs/{logId} {
       allow get: if isSignedIn() && isValidId(logId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(logId) &&
                        incoming().userId == request.auth.uid &&
@@ -888,7 +929,7 @@ service cloud.firestore {
 
     match /moderation_queue/{itemId} {
       allow get: if isSignedIn() && isValidId(itemId) && (existing().senderId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.senderId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isSignedIn() && (resource.data.senderId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
                        isValidId(itemId) &&
                        incoming().senderId == request.auth.uid &&
@@ -901,6 +942,20 @@ service cloud.firestore {
                        isValidModerationQueueItem(incoming()) &&
                        incoming().senderId == existing().senderId &&
                        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /uploaded_images/{imgId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(imgId) &&
+                       incoming().keys().hasAll(['uploaderId', 'uploaderName', 'sourceType', 'sourceId', 'imageBase64', 'createdAt']) &&
+                       incoming().keys().hasOnly(['uploaderId', 'uploaderName', 'sourceType', 'sourceId', 'parentId', 'caption', 'imageBase64', 'createdAt']) &&
+                       isValidUploadedImage(incoming()) && (
+                         (incoming().uploaderId == request.auth.uid && isNotSuspended()) ||
+                         isAdmin()
+                       );
+      allow update: if false;
       allow delete: if isAdmin();
     }
   }

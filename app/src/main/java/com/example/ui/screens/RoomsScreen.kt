@@ -139,8 +139,7 @@ fun RoomsScreen(
 
             if (currentUser.isTeacherRole) {
                 item {
-                    val teacherFallbackLevel = if (currentUser.cycle == "متوسط") "4AM" else "3AS"
-                    val teacherLevel = currentUser.level.ifBlank { teacherFallbackLevel }
+                    val teacherCycle = if (currentUser.cycle == "متوسط") "متوسط" else "ثانوي"
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -181,7 +180,7 @@ fun RoomsScreen(
                                         color = EmeraldGreen
                                     )
                                     Text(
-                                        text = AlgerianData.teacherGroupLabel(currentUser.subject, teacherLevel),
+                                        text = AlgerianData.teacherGroupLabel(currentUser.subject, teacherCycle),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = SlateText
                                     )
@@ -387,13 +386,26 @@ fun RoomsScreen(
                             .fillMaxWidth()
                             .testTag("room_title_input")
                     )
-                    SelectorDropdown(
-                        label = "المادة",
-                        selectedText = subject,
-                        options = AlgerianData.subjects,
-                        onOptionSelected = { idx -> subject = AlgerianData.subjects[idx] },
-                        testTag = "room_subject_dropdown"
-                    )
+                    if (currentUser.subject.isNotBlank()) {
+                        OutlinedTextField(
+                            value = currentUser.subject,
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = false,
+                            label = { Text("المادة (مخصصة لحسابك)") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("room_locked_subject_badge")
+                        )
+                    } else {
+                        SelectorDropdown(
+                            label = "المادة",
+                            selectedText = subject,
+                            options = AlgerianData.subjects,
+                            onOptionSelected = { idx -> subject = AlgerianData.subjects[idx] },
+                            testTag = "room_subject_dropdown"
+                        )
+                    }
                     OutlinedTextField(
                         value = description,
                         onValueChange = { if (it.length <= 300) description = it },

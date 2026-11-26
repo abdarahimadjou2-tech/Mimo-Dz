@@ -72,7 +72,8 @@ class RoomsChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    private val _activeTeacherGroupId = MutableStateFlow("TG_MATH_3AS")
+    private var lockedTeacherSubject: String? = null
+    private val _activeTeacherGroupId = MutableStateFlow("TG_MATH_SEC")
     val activeTeacherGroupId: StateFlow<String> = _activeTeacherGroupId.asStateFlow()
 
     val teacherGroupMessagesState: StateFlow<UiState<List<CohortMessage>>> = _activeTeacherGroupId
@@ -178,17 +179,18 @@ class RoomsChatViewModel(
         }
     }
 
-    fun setTeacherGroup(subject: String, levelCode: String) {
-        _activeTeacherGroupId.value = AlgerianData.teacherGroupId(subject, levelCode)
+    fun setTeacherGroup(subject: String, cycle: String) {
+        val effectiveSubject = lockedTeacherSubject?.takeIf { it.isNotBlank() }
+            ?: subject.ifBlank { AlgerianData.subjects.first() }
+        _activeTeacherGroupId.value = AlgerianData.teacherGroupIdForCycle(effectiveSubject, cycle)
     }
 
     fun syncTeacherGroupFromProfile(profile: UserProfile) {
         if (profile.isTeacherRole) {
-            val fallbackLevel = if (profile.cycle == "متوسط") "4AM" else "3AS"
-            setTeacherGroup(
-                subject = profile.subject,
-                levelCode = profile.level.ifBlank { fallbackLevel }
-            )
+            val subject = profile.subject.ifBlank { AlgerianData.subjects.first() }
+            lockedTeacherSubject = subject
+            val cycle = if (profile.cycle == "متوسط") "متوسط" else "ثانوي"
+            _activeTeacherGroupId.value = AlgerianData.teacherGroupIdForCycle(subject, cycle)
         }
     }
 
@@ -481,12 +483,13 @@ class RoomsChatViewModel(
         targetAuthorName: String,
         preview: String,
         reason: String,
-        details: String
+        details: String,
+        imageBase64: String = ""
     ) {
         viewModelScope.launch {
             val res = repository.submitReport(
                 reporter, targetType, targetId, parentId,
-                targetAuthorId, targetAuthorName, preview, reason, details
+                targetAuthorId, targetAuthorName, preview, reason, details, imageBase64
             )
             _statusMessage.value = if (res.isSuccess) {
                 "تم إرسال البلاغ للإدارة"

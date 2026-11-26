@@ -193,6 +193,7 @@
         "targetContentPreview": { "type": "string" },
         "reason": { "type": "string" },
         "details": { "type": "string" },
+        "imageBase64": { "type": "string" },
         "status": { "type": "string", "enum": ["PENDING", "RESOLVED", "DISMISSED"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -242,7 +243,7 @@
     },
     "AdSettings": {
       "title": "AdSettings",
-      "description": "Admin-controlled ad rotation, feed interval, and interstitial frequency configuration",
+      "description": "Admin-controlled ad rotation, feed interval, interstitial frequency, and Google AdMob configuration",
       "type": "object",
       "properties": {
         "interstitialEnabled": { "type": "boolean" },
@@ -251,6 +252,11 @@
         "interstitialEveryActions": { "type": "integer" },
         "bannerRotateSeconds": { "type": "integer" },
         "feedAdInterval": { "type": "integer" },
+        "admobEnabled": { "type": "boolean" },
+        "admobBannerEnabled": { "type": "boolean" },
+        "admobInterstitialEnabled": { "type": "boolean" },
+        "admobBannerUnitId": { "type": "string" },
+        "admobInterstitialUnitId": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["interstitialEnabled", "showOnAppOpen", "interstitialCooldownSeconds", "interstitialEveryActions", "bannerRotateSeconds", "feedAdInterval", "updatedAt"]
@@ -341,6 +347,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["bannedWords", "autoRestrictStrikes", "autoSuspendStrikes", "restrictionMinutes", "updatedAt"]
+    },
+    "UploadedImageRecord": {
+      "title": "UploadedImageRecord",
+      "description": "Admin-visible mirror record for every image uploaded in posts or chats",
+      "type": "object",
+      "properties": {
+        "uploaderId": { "type": "string" },
+        "uploaderName": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["POST", "COHORT", "ROOM", "DM"] },
+        "sourceId": { "type": "string" },
+        "parentId": { "type": "string" },
+        "caption": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uploaderId", "uploaderName", "sourceType", "sourceId", "imageBase64", "createdAt"]
     }
   },
   "firestore": {
@@ -419,6 +441,10 @@
     "/moderation_queue/{itemId}": {
       "schema": { "$ref": "#/entities/ModerationQueueItem" },
       "description": "Pending review queue for suspicious text or uncertain images"
+    },
+    "/uploaded_images/{imgId}": {
+      "schema": { "$ref": "#/entities/UploadedImageRecord" },
+      "description": "Admin-only index of uploaded user images across posts and chats"
     }
   }
 }

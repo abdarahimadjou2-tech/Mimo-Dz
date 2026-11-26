@@ -357,7 +357,8 @@ class FeedViewModel(
         targetAuthorName: String,
         preview: String,
         reason: String,
-        details: String
+        details: String,
+        imageBase64: String = ""
     ) {
         viewModelScope.launch {
             val res = repository.submitReport(
@@ -369,7 +370,8 @@ class FeedViewModel(
                 targetAuthorName = targetAuthorName,
                 targetContentPreview = preview,
                 reason = reason,
-                details = details
+                details = details,
+                imageBase64 = imageBase64
             )
             _actionMessage.value = if (res.isSuccess) {
                 "تم إرسال البلاغ للإدارة بنجاح"

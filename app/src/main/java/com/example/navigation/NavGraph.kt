@@ -81,6 +81,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import com.example.model.AlgerianData
 import com.example.ui.components.SponsoredInterstitialAdDialog
+import com.example.ui.components.findActivity
+import com.example.ui.components.rememberAdMobInterstitialController
 import com.example.ui.screens.AboutAndPrivacyScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.ChatInboxScreen
@@ -133,7 +135,8 @@ private data class PendingReportTarget(
     val parentId: String,
     val targetAuthorId: String,
     val targetAuthorName: String,
-    val preview: String
+    val preview: String,
+    val imageBase64: String = ""
 )
 
 @Composable
@@ -246,6 +249,7 @@ private fun AuthenticatedAppRoot(
         val moderationQueueState by adminVm.moderationQueueState.collectAsStateWithLifecycle()
         val userWarningsState by adminVm.userWarningsState.collectAsStateWithLifecycle()
         val moderationConfig by adminVm.moderationConfigState.collectAsStateWithLifecycle()
+        val uploadedImagesState by adminVm.uploadedImagesState.collectAsStateWithLifecycle()
         val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
         val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
         BackHandler { showDirectAdminPortal = false }
@@ -288,7 +292,9 @@ private fun AuthenticatedAppRoot(
             onRejectAndDeleteQueueItem = { adminVm.rejectAndDeleteQueueItem(it) },
             onLiftPenaltyAndApproveAppeal = { uid, reset -> adminVm.liftUserPenaltyAndApproveAppeal(uid, reset) },
             onRejectAppeal = { adminVm.rejectUserAppeal(it) },
-            onSaveModerationConfig = { adminVm.saveModerationConfig(it) }
+            onSaveModerationConfig = { adminVm.saveModerationConfig(it) },
+            uploadedImagesState = uploadedImagesState,
+            onDeleteUploadedImage = { adminVm.deleteUploadedImage(it) }
         )
         return
     }
@@ -610,15 +616,39 @@ private fun MainNavHost(
         matchingAds.filter { it.supportsPlacement(AdPlacement.INTERSTITIAL) }
     }
 
-    // Interstitial Ad Rotation & Cooldown Engine
+    // Google AdMob Interstitial Controller + Sponsored Ad Rotation & Cooldown Engine
+    val admobInterstitialActive = adSettings.admobEnabled && adSettings.admobInterstitialEnabled
+    val admobInterstitialController = rememberAdMobInterstitialController(
+        enabled = admobInterstitialActive && adSettings.interstitialEnabled,
+        adUnitId = adSettings.effectiveInterstitialUnitId()
+    )
     var activeInterstitialAd by remember { mutableStateOf<SponsoredAd?>(null) }
     var interstitialRotationIndex by remember { mutableIntStateOf(0) }
     var lastInterstitialShownAtMs by remember { mutableLongStateOf(0L) }
     var navActionCount by remember { mutableIntStateOf(0) }
     var shownInitialInterstitial by remember { mutableStateOf(false) }
 
+    fun displayInterstitialNow(now: Long): Boolean {
+        if (admobInterstitialActive) {
+            val activity = context.findActivity()
+            if (activity != null && admobInterstitialController.showIfReady(activity)) {
+                lastInterstitialShownAtMs = now
+                return true
+            }
+        }
+        if (interstitialAds.isNotEmpty()) {
+            val ad = interstitialAds[interstitialRotationIndex % interstitialAds.size]
+            interstitialRotationIndex++
+            lastInterstitialShownAtMs = now
+            activeInterstitialAd = ad
+            return true
+        }
+        return false
+    }
+
     fun maybeTriggerInterstitial(forceOnOpen: Boolean = false) {
-        if (!adSettings.interstitialEnabled || interstitialAds.isEmpty() || activeInterstitialAd != null) return
+        if (!adSettings.interstitialEnabled || activeInterstitialAd != null) return
+        if (!admobInterstitialActive && interstitialAds.isEmpty()) return
         val currentRoute = navController.currentDestination?.route
         if (currentRoute == ROUTE_ADMIN || currentRoute == ROUTE_ABOUT_PRIVACY) return
 
@@ -626,30 +656,40 @@ private fun MainNavHost(
         val cooldownMs = adSettings.interstitialCooldownSeconds.coerceIn(5L, 3600L) * 1000L
         if (forceOnOpen) {
             if (!adSettings.showOnAppOpen || shownInitialInterstitial) return
-            shownInitialInterstitial = true
-            val ad = interstitialAds[interstitialRotationIndex % interstitialAds.size]
-            interstitialRotationIndex++
-            lastInterstitialShownAtMs = now
-            activeInterstitialAd = ad
+            if (displayInterstitialNow(now)) {
+                shownInitialInterstitial = true
+            }
             return
         }
 
         navActionCount++
         val everyN = adSettings.interstitialEveryActions.coerceIn(1L, 20L).toInt()
         if (navActionCount % everyN == 0 && (now - lastInterstitialShownAtMs) >= cooldownMs) {
-            val ad = interstitialAds[interstitialRotationIndex % interstitialAds.size]
-            interstitialRotationIndex++
-            lastInterstitialShownAtMs = now
-            activeInterstitialAd = ad
+            displayInterstitialNow(now)
         }
     }
 
-    LaunchedEffect(interstitialAds.size, adSettings.interstitialEnabled, adSettings.showOnAppOpen) {
+    LaunchedEffect(
+        interstitialAds.size,
+        adSettings.interstitialEnabled,
+        adSettings.showOnAppOpen,
+        admobInterstitialActive
+    ) {
         if (adSettings.interstitialEnabled && adSettings.showOnAppOpen &&
-            interstitialAds.isNotEmpty() && !shownInitialInterstitial
+            (admobInterstitialActive || interstitialAds.isNotEmpty()) && !shownInitialInterstitial
         ) {
-            delay(900L)
-            maybeTriggerInterstitial(forceOnOpen = true)
+            // Allow initial AdMob interstitial preload to finish briefly before showing on open
+            if (admobInterstitialActive) {
+                delay(1800L)
+                if (!shownInitialInterstitial) maybeTriggerInterstitial(forceOnOpen = true)
+                if (!shownInitialInterstitial) {
+                    delay(2000L)
+                    maybeTriggerInterstitial(forceOnOpen = true)
+                }
+            } else {
+                delay(900L)
+                maybeTriggerInterstitial(forceOnOpen = true)
+            }
         }
     }
 
@@ -803,7 +843,8 @@ private fun MainNavHost(
                         parentId = "",
                         targetAuthorId = post.authorId,
                         targetAuthorName = post.authorName,
-                        preview = post.content
+                        preview = post.content,
+                        imageBase64 = post.imageBase64
                     )
                 },
                 onReportPostImage = { post ->
@@ -813,7 +854,8 @@ private fun MainNavHost(
                         parentId = "post:${post.id}",
                         targetAuthorId = post.authorId,
                         targetAuthorName = post.authorName,
-                        preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}"
+                        preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}",
+                        imageBase64 = post.imageBase64
                     )
                 },
                 onEditPost = { post -> editingPost = post },
@@ -860,7 +902,9 @@ private fun MainNavHost(
                 bannerAds = bannerAds,
                 bannerRotateSeconds = adSettings.bannerRotateSeconds,
                 feedAdInterval = adSettings.feedAdInterval.toInt(),
-                onAdClick = { ad -> sessionVm.recordAdClick(ad.id) }
+                onAdClick = { ad -> sessionVm.recordAdClick(ad.id) },
+                admobBannerEnabled = adSettings.admobEnabled && adSettings.admobBannerEnabled,
+                admobBannerUnitId = adSettings.effectiveBannerUnitId()
             )
         }
 
@@ -921,7 +965,8 @@ private fun MainNavHost(
                         parentId = msg.roomId,
                         targetAuthorId = msg.authorId,
                         targetAuthorName = msg.authorName,
-                        preview = msg.content.ifBlank { "صورة مرفقة" }
+                        preview = msg.content.ifBlank { "صورة مرفقة" },
+                        imageBase64 = msg.imageBase64
                     )
                 },
                 isRestricted = isMessagingRestricted,
@@ -934,7 +979,8 @@ private fun MainNavHost(
                         parentId = "room:${msg.roomId}",
                         targetAuthorId = msg.authorId,
                         targetAuthorName = msg.authorName,
-                        preview = "صورة في الغرفة الخاصة"
+                        preview = "صورة في الغرفة الخاصة",
+                        imageBase64 = msg.imageBase64
                     )
                 }
             )
@@ -982,7 +1028,8 @@ private fun MainNavHost(
                         parentId = msg.cohortId,
                         targetAuthorId = msg.authorId,
                         targetAuthorName = msg.authorName,
-                        preview = msg.content.ifBlank { "صورة مرفقة" }
+                        preview = msg.content.ifBlank { "صورة مرفقة" },
+                        imageBase64 = msg.imageBase64
                     )
                 },
                 isRestricted = isMessagingRestricted,
@@ -995,7 +1042,8 @@ private fun MainNavHost(
                         parentId = "cohort:${msg.cohortId}",
                         targetAuthorId = msg.authorId,
                         targetAuthorName = msg.authorName,
-                        preview = "صورة في دردشة الشعبة"
+                        preview = "صورة في دردشة الشعبة",
+                        imageBase64 = msg.imageBase64
                     )
                 }
             )
@@ -1074,7 +1122,8 @@ private fun MainNavHost(
                             parentId = msg.cohortId,
                             targetAuthorId = msg.authorId,
                             targetAuthorName = msg.authorName,
-                            preview = msg.content.ifBlank { "صورة مرفقة" }
+                            preview = msg.content.ifBlank { "صورة مرفقة" },
+                            imageBase64 = msg.imageBase64
                         )
                     },
                     onReportImage = { msg ->
@@ -1084,7 +1133,8 @@ private fun MainNavHost(
                             parentId = "cohort:${msg.cohortId}",
                             targetAuthorId = msg.authorId,
                             targetAuthorName = msg.authorName,
-                            preview = "صورة في مجموعة الأساتذة"
+                            preview = "صورة في مجموعة الأساتذة",
+                            imageBase64 = msg.imageBase64
                         )
                     },
                     isRestricted = isMessagingRestricted,
@@ -1206,7 +1256,8 @@ private fun MainNavHost(
                         parentId = msg.conversationId,
                         targetAuthorId = msg.senderId,
                         targetAuthorName = msg.senderName,
-                        preview = msg.content.ifBlank { "صورة مرفقة" }
+                        preview = msg.content.ifBlank { "صورة مرفقة" },
+                        imageBase64 = msg.imageBase64
                     )
                 },
                 canSendMessage = canSend,
@@ -1242,7 +1293,8 @@ private fun MainNavHost(
                         parentId = "dm:${msg.conversationId}",
                         targetAuthorId = msg.senderId,
                         targetAuthorName = msg.senderName,
-                        preview = "صورة في محادثة خاصة"
+                        preview = "صورة في محادثة خاصة",
+                        imageBase64 = msg.imageBase64
                     )
                 },
                 onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null
@@ -1327,7 +1379,8 @@ private fun MainNavHost(
                                     parentId = "",
                                     targetAuthorId = post.authorId,
                                     targetAuthorName = post.authorName,
-                                    preview = post.content
+                                    preview = post.content,
+                                    imageBase64 = post.imageBase64
                                 )
                             },
                             onDeleteClick = {},
@@ -1355,7 +1408,8 @@ private fun MainNavHost(
                                     parentId = "post:${post.id}",
                                     targetAuthorId = post.authorId,
                                     targetAuthorName = post.authorName,
-                                    preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}"
+                                    preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}",
+                                    imageBase64 = post.imageBase64
                                 )
                             }
                         )
@@ -1386,6 +1440,7 @@ private fun MainNavHost(
             val moderationQueueState by adminVm.moderationQueueState.collectAsStateWithLifecycle()
             val userWarningsState by adminVm.userWarningsState.collectAsStateWithLifecycle()
             val moderationConfig by adminVm.moderationConfigState.collectAsStateWithLifecycle()
+            val uploadedImagesState by adminVm.uploadedImagesState.collectAsStateWithLifecycle()
             val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
             val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
             AdminDashboardScreen(
@@ -1428,7 +1483,9 @@ private fun MainNavHost(
                 onRejectAndDeleteQueueItem = { adminVm.rejectAndDeleteQueueItem(it) },
                 onLiftPenaltyAndApproveAppeal = { uid, reset -> adminVm.liftUserPenaltyAndApproveAppeal(uid, reset) },
                 onRejectAppeal = { adminVm.rejectUserAppeal(it) },
-                onSaveModerationConfig = { adminVm.saveModerationConfig(it) }
+                onSaveModerationConfig = { adminVm.saveModerationConfig(it) },
+                uploadedImagesState = uploadedImagesState,
+                onDeleteUploadedImage = { adminVm.deleteUploadedImage(it) }
             )
         }
 
@@ -1501,7 +1558,8 @@ private fun MainNavHost(
                     targetAuthorName = target.targetAuthorName,
                     preview = target.preview,
                     reason = reason,
-                    details = details
+                    details = details,
+                    imageBase64 = target.imageBase64
                 )
                 pendingReport = null
             }

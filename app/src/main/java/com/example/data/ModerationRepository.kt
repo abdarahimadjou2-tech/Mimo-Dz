@@ -748,7 +748,22 @@ class ModerationRepository(
                         "content" to item.content,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
-                    if (item.imageBase64.isNotBlank()) msgPayload["imageBase64"] = item.imageBase64
+                    if (item.imageBase64.isNotBlank()) {
+                        msgPayload["imageBase64"] = item.imageBase64
+                        batch.set(
+                            db.collection("uploaded_images").document("dm_${msgRef.id}"),
+                            mapOf(
+                                "uploaderId" to item.senderId,
+                                "uploaderName" to item.senderName.ifBlank { "مستخدم" }.take(90),
+                                "sourceType" to "DM",
+                                "sourceId" to msgRef.id,
+                                "parentId" to item.targetParentId.take(128),
+                                "caption" to item.content.ifBlank { "صورة موافق عليها في محادثة" }.take(200),
+                                "imageBase64" to item.imageBase64,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
                     if (item.replyToId.isNotBlank()) {
                         msgPayload["replyToId"] = item.replyToId
                         msgPayload["replyToAuthorName"] = item.replyToAuthorName
@@ -789,7 +804,22 @@ class ModerationRepository(
                         "content" to item.content,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
-                    if (item.imageBase64.isNotBlank()) payload["imageBase64"] = item.imageBase64
+                    if (item.imageBase64.isNotBlank()) {
+                        payload["imageBase64"] = item.imageBase64
+                        batch.set(
+                            db.collection("uploaded_images").document("cohort_${msgRef.id}"),
+                            mapOf(
+                                "uploaderId" to item.senderId,
+                                "uploaderName" to item.senderName.ifBlank { "مستخدم" }.take(90),
+                                "sourceType" to "COHORT",
+                                "sourceId" to msgRef.id,
+                                "parentId" to item.targetParentId.take(128),
+                                "caption" to item.content.ifBlank { "صورة موافق عليها في الدردشة" }.take(200),
+                                "imageBase64" to item.imageBase64,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
                     batch.set(msgRef, payload)
                 }
 
@@ -810,7 +840,22 @@ class ModerationRepository(
                         "memberIds" to members,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
-                    if (item.imageBase64.isNotBlank()) payload["imageBase64"] = item.imageBase64
+                    if (item.imageBase64.isNotBlank()) {
+                        payload["imageBase64"] = item.imageBase64
+                        batch.set(
+                            db.collection("uploaded_images").document("room_${msgRef.id}"),
+                            mapOf(
+                                "uploaderId" to item.senderId,
+                                "uploaderName" to item.senderName.ifBlank { "مستخدم" }.take(90),
+                                "sourceType" to "ROOM",
+                                "sourceId" to msgRef.id,
+                                "parentId" to item.targetParentId.take(128),
+                                "caption" to item.content.ifBlank { "صورة موافق عليها في غرفة" }.take(200),
+                                "imageBase64" to item.imageBase64,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
                     batch.set(msgRef, payload)
                 }
             }

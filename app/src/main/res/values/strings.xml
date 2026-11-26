@@ -4,4 +4,6 @@
     <string name="continue_with_google">المتابعة باستخدام Google</string>
     <string name="admin_portal">دخول الإدارة</string>
     <string name="legal_chat_warning">تنبيه قانوني وأخلاقي: يُمنع منعاً باتاً السب أو الشتم أو أي خطاب عنفي أو تحريضي. كل مخالف يتعرض للحظر الفوري والمساءلة القانونية.</string>
+    <!-- Replace with your real AdMob App ID from AdMob console before Google Play release -->
+    <string name="admob_app_id">ca-app-pub-3940256099942544~3347511713</string>
 </resources>

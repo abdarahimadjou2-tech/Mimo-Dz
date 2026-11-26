@@ -645,6 +645,11 @@ test("Admin full control: users list/verify/suspend/delete, posts/rooms delete, 
       interstitialEveryActions: 2,
       bannerRotateSeconds: 8,
       feedAdInterval: 3,
+      admobEnabled: true,
+      admobBannerEnabled: true,
+      admobInterstitialEnabled: true,
+      admobBannerUnitId: "ca-app-pub-3940256099942544/6300978111",
+      admobInterstitialUnitId: "ca-app-pub-3940256099942544/1033173712",
       updatedAt: created,
     })
   );
@@ -1029,16 +1034,16 @@ test("Blocking, reporting IMAGE/USER, progressive restrictions, appeals, and Adm
   );
 });
 
-test("Teacher Subject & Level Groups (TG_*) restrict students and allow teachers", async () => {
+test("Teacher Subject & Cycle Groups (TG_*_CEM / TG_*_SEC) enforce own subject, Middle/Secondary cycles, and room subject lock", async () => {
   await seedUsers();
   const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
   const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
   const created = pastDate();
 
-  // Student CANNOT write to or read from TG_MATH_3AS teacher group
+  // Student CANNOT write to or read from TG_MATH_SEC teacher group
   await assertFails(
-    aliDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("stu_try").set({
-      cohortId: "TG_MATH_3AS",
+    aliDb.collection("cohort_chats").doc("TG_MATH_SEC").collection("messages").doc("stu_try").set({
+      cohortId: "TG_MATH_SEC",
       authorId: STUDENT_UID,
       authorName: "علي بن يوسف",
       authorVerifiedTeacher: false,
@@ -1047,33 +1052,151 @@ test("Teacher Subject & Level Groups (TG_*) restrict students and allow teachers
     })
   );
   await assertFails(
-    aliDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").get()
+    aliDb.collection("cohort_chats").doc("TG_MATH_SEC").collection("messages").get()
   );
 
-  // Teacher CAN post and read in TG_MATH_3AS
+  // Math Teacher CAN post, read, and react in TG_MATH_SEC and TG_MATH_CEM
   await assertSucceeds(
-    teacherDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("t_msg_1").set({
-      cohortId: "TG_MATH_3AS",
+    teacherDb.collection("cohort_chats").doc("TG_MATH_SEC").collection("messages").doc("t_msg_sec").set({
+      cohortId: "TG_MATH_SEC",
       authorId: TEACHER_UID,
       authorName: "أمينة أستاذة",
       authorVerifiedTeacher: true,
       authorWilaya: "16 الجزائر",
-      content: "اقتراح موضوع بكالوريا رياضيات للثالثة ثانوي",
+      content: "تنسيق أساتذة الرياضيات للطور الثانوي",
       createdAt: created,
     })
   );
   await assertSucceeds(
-    teacherDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").get()
+    teacherDb.collection("cohort_chats").doc("TG_MATH_CEM").collection("messages").doc("t_msg_cem").set({
+      cohortId: "TG_MATH_CEM",
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorVerifiedTeacher: true,
+      authorWilaya: "16 الجزائر",
+      content: "تنسيق أساتذة الرياضيات للطور المتوسط",
+      createdAt: created,
+    })
   );
   await assertSucceeds(
-    teacherDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("t_msg_1").update({
+    teacherDb.collection("cohort_chats").doc("TG_MATH_SEC").collection("messages").get()
+  );
+  await assertSucceeds(
+    teacherDb.collection("cohort_chats").doc("TG_MATH_SEC").collection("messages").doc("t_msg_sec").update({
       reactions: { [TEACHER_UID]: "👏" },
     })
   );
 
-  // Student still CANNOT read existing TG_MATH_3AS document
+  // Math Teacher CANNOT access another subject group (TG_PHYS_SEC) or old single-year key (TG_MATH_3AS)
   await assertFails(
-    aliDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("t_msg_1").get()
+    teacherDb.collection("cohort_chats").doc("TG_PHYS_SEC").collection("messages").doc("wrong_subj").set({
+      cohortId: "TG_PHYS_SEC",
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorVerifiedTeacher: true,
+      content: "مادة أخرى",
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("cohort_chats").doc("TG_PHYS_SEC").collection("messages").get()
+  );
+  await assertFails(
+    teacherDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("old_year").set({
+      cohortId: "TG_MATH_3AS",
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorVerifiedTeacher: true,
+      content: "سنة فردية غير مسموحة",
+      createdAt: created,
+    })
+  );
+
+  // Math Teacher CANNOT create a private room for Physics, CAN create for Math
+  await assertFails(
+    teacherDb.collection("rooms").doc("room_wrong_subj").set({
+      title: "غرفة الفيزياء",
+      subject: "فيزياء",
+      description: "وصف",
+      teacherId: TEACHER_UID,
+      teacherName: "أمينة أستاذة",
+      memberIds: [TEACHER_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("room_math_ok").set({
+      title: "غرفة الرياضيات",
+      subject: "رياضيات",
+      description: "تمارين",
+      teacherId: TEACHER_UID,
+      teacherName: "أمينة أستاذة",
+      memberIds: [TEACHER_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Student still CANNOT read existing TG_MATH_SEC document
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("TG_MATH_SEC").collection("messages").doc("t_msg_sec").get()
   );
 });
+
+test("Uploaded images and image reports reach admin and stay private from non-admin users", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_uid_1", {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const created = pastDate();
+  const sampleImg = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+  // User CAN create uploaded_images record for their own upload
+  await assertSucceeds(
+    aliDb.collection("uploaded_images").doc("post_p1").set({
+      uploaderId: STUDENT_UID,
+      uploaderName: "علي بن يوسف",
+      sourceType: "POST",
+      sourceId: "p1",
+      parentId: "3AS_SCI",
+      caption: "ملخص الدوال",
+      imageBase64: sampleImg,
+      createdAt: created,
+    })
+  );
+
+  // User CAN submit report containing imageBase64
+  await assertSucceeds(
+    karimDb.collection("reports").doc("rep_img_1").set({
+      reporterId: OTHER_UID,
+      reporterName: "كريم مراد",
+      targetType: "IMAGE",
+      targetId: "p1",
+      parentId: "post:p1",
+      targetAuthorId: STUDENT_UID,
+      targetAuthorName: "علي بن يوسف",
+      targetContentPreview: "صورة في منشور",
+      reason: "محتوى غير لائق",
+      details: "يرجى مراجعة الصورة",
+      imageBase64: sampleImg,
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Non-admins CANNOT read or list /uploaded_images
+  await assertFails(aliDb.collection("uploaded_images").doc("post_p1").get());
+  await assertFails(karimDb.collection("uploaded_images").get());
+
+  // Admin CAN list /uploaded_images and /reports, and CAN delete uploaded_images
+  await assertSucceeds(adminDb.collection("uploaded_images").get());
+  await assertSucceeds(adminDb.collection("reports").get());
+  await assertSucceeds(adminDb.collection("uploaded_images").doc("post_p1").delete());
+});
+
 

@@ -192,20 +192,50 @@ object AlgerianData {
         else -> "GEN"
     }
 
-    fun teacherGroupId(subject: String, levelCode: String): String {
-        val cleanLevel = levelCode.trim().uppercase()
-        val safeLevel = if (cleanLevel in listOf("1AM", "2AM", "3AM", "4AM", "1AS", "2AS", "3AS")) {
-            cleanLevel
+    fun normalizeTeacherCycle(cycleOrLevel: String): String {
+        val clean = cycleOrLevel.trim().uppercase()
+        return when {
+            clean == "CEM" || clean == "متوسط" || clean.endsWith("AM") -> "CEM"
+            else -> "SEC"
+        }
+    }
+
+    fun teacherCycleLabelAr(cycleOrLevel: String): String {
+        return if (normalizeTeacherCycle(cycleOrLevel) == "CEM") {
+            "المستوى المتوسط"
         } else {
-            "3AS"
+            "المستوى الثانوي"
+        }
+    }
+
+    fun teacherGroupIdForCycle(subject: String, cycle: String): String {
+        return "TG_${subjectAsciiCode(subject)}_${normalizeTeacherCycle(cycle)}"
+    }
+
+    fun teacherGroupId(subject: String, levelOrCycle: String): String {
+        val clean = levelOrCycle.trim().uppercase()
+        if (clean == "CEM" || clean == "SEC" ||
+            levelOrCycle.trim() == "متوسط" || levelOrCycle.trim() == "ثانوي"
+        ) {
+            return "TG_${subjectAsciiCode(subject)}_${normalizeTeacherCycle(levelOrCycle)}"
+        }
+        val safeLevel = if (clean in listOf("1AM", "2AM", "3AM", "4AM", "1AS", "2AS", "3AS")) {
+            clean
+        } else {
+            "SEC"
         }
         return "TG_${subjectAsciiCode(subject)}_$safeLevel"
     }
 
-    fun teacherGroupLabel(subject: String, levelCode: String): String {
+    fun teacherGroupLabel(subject: String, levelOrCycle: String): String {
         val cleanSubj = subject.ifBlank { subjects.first() }
-        val cleanLevel = levelCode.ifBlank { "3AS" }
-        return "أساتذة $cleanSubj • ${levelLabelAr(cleanLevel)}"
+        val trimmed = levelOrCycle.trim()
+        val levelText = if (trimmed in listOf("1AM", "2AM", "3AM", "4AM", "1AS", "2AS", "3AS")) {
+            levelLabelAr(trimmed)
+        } else {
+            teacherCycleLabelAr(trimmed)
+        }
+        return "أساتذة $cleanSubj • $levelText"
     }
 
     fun cohortKeyForTeacher(cycle: String, subject: String, levelCode: String = ""): String {

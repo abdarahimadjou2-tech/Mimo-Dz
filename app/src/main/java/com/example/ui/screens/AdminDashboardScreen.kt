@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,11 +53,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,17 +69,22 @@ import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.ModerationConfig
+import com.example.model.ModerationContentType
 import com.example.model.ModerationLogEntry
 import com.example.model.ModerationQueueItem
+import com.example.model.ModerationQueueStatus
 import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.Report
 import com.example.model.ReportStatus
+import com.example.model.ReportTargetType
 import com.example.model.SponsoredAd
 import com.example.model.TargetAudience
 import com.example.model.UiState
+import com.example.model.UploadedImageRecord
 import com.example.model.UserProfile
 import com.example.model.UserWarningStatus
+import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
@@ -86,6 +98,7 @@ import com.example.ui.theme.SurfaceBackground
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.formatTimestampAr
+import com.example.util.rememberAsyncBase64Bitmap
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,7 +159,9 @@ fun AdminDashboardScreen(
     onRejectAndDeleteQueueItem: (String) -> Unit = {},
     onLiftPenaltyAndApproveAppeal: (uid: String, resetStrikes: Boolean) -> Unit = { _, _ -> },
     onRejectAppeal: (uid: String) -> Unit = {},
-    onSaveModerationConfig: (ModerationConfig) -> Unit = {}
+    onSaveModerationConfig: (ModerationConfig) -> Unit = {},
+    uploadedImagesState: UiState<List<UploadedImageRecord>> = UiState.Success(emptyList()),
+    onDeleteUploadedImage: (UploadedImageRecord) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -191,12 +206,26 @@ fun AdminDashboardScreen(
                 )
 
                 if (isAdmin) {
+                    val pendingReportsCount = (reportsState as? UiState.Success)?.data?.count {
+                        it.status == ReportStatus.PENDING.name
+                    } ?: 0
+                    val pendingImageReportsCount = (reportsState as? UiState.Success)?.data?.count {
+                        it.status == ReportStatus.PENDING.name &&
+                            (it.targetType == ReportTargetType.IMAGE.name || it.imageBase64.isNotBlank())
+                    } ?: 0
+                    val pendingQueueImagesCount = (moderationQueueState as? UiState.Success)?.data?.count {
+                        it.status == ModerationQueueStatus.PENDING.name &&
+                            (it.contentType == ModerationContentType.IMAGE.name || it.imageBase64.isNotBlank())
+                    } ?: 0
+                    val pendingImagesCount = pendingImageReportsCount + pendingQueueImagesCount
+
                     val adminTabs = listOf(
-                        "البلاغات" to Icons.Filled.Flag,
+                        (if (pendingReportsCount > 0) "البلاغات ($pendingReportsCount)" else "البلاغات") to Icons.Filled.Flag,
                         "التحكم الشامل" to Icons.Filled.ManageAccounts,
                         "الإشعارات" to Icons.Filled.NotificationsActive,
                         "الإعلانات" to Icons.Filled.Campaign,
-                        "الرقابة" to Icons.Filled.Security
+                        "الرقابة" to Icons.Filled.Security,
+                        (if (pendingImagesCount > 0) "الصور ($pendingImagesCount)" else "الصور") to Icons.Filled.PhotoLibrary
                     )
                     ScrollableTabRow(
                         selectedTabIndex = selectedTab,
@@ -310,7 +339,7 @@ fun AdminDashboardScreen(
                     onSaveAdSettings = onSaveAdSettings
                 )
 
-                else -> AdminModerationTab(
+                4 -> AdminModerationTab(
                     logsState = moderationLogsState,
                     queueState = moderationQueueState,
                     warningsState = userWarningsState,
@@ -322,6 +351,18 @@ fun AdminDashboardScreen(
                     onRejectAppeal = onRejectAppeal,
                     onSuspendUser = onSuspendUser,
                     onSaveModerationConfig = onSaveModerationConfig
+                )
+
+                else -> AdminImagesTab(
+                    uploadedImagesState = uploadedImagesState,
+                    reportsState = reportsState,
+                    queueState = moderationQueueState,
+                    onDeleteUploadedImage = onDeleteUploadedImage,
+                    onResolveAndDeleteReport = onResolveAndDelete,
+                    onDismissReport = onDismissReport,
+                    onApproveQueueItem = onApproveQueueItem,
+                    onRejectAndDeleteQueueItem = onRejectAndDeleteQueueItem,
+                    onSuspendUser = { uid -> onSuspendUser(uid, true) }
                 )
             }
         }
@@ -525,6 +566,9 @@ private fun ReportAdminCard(
                 color = MutedSlate
             )
 
+            val reportBmp = rememberAsyncBase64Bitmap(report.imageBase64)
+            var showImagePreview by remember { mutableStateOf(false) }
+
             Surface(
                 color = InputBackground,
                 shape = RoundedCornerShape(8.dp),
@@ -535,6 +579,28 @@ private fun ReportAdminCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = SlateText,
                     modifier = Modifier.padding(10.dp)
+                )
+            }
+
+            if (reportBmp != null) {
+                Image(
+                    bitmap = reportBmp,
+                    contentDescription = "صورة البلاغ من ${report.targetAuthorName}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 210.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showImagePreview = true }
+                        .testTag("report_card_image_${report.id}")
+                )
+            }
+
+            if (showImagePreview && report.imageBase64.isNotBlank()) {
+                FullscreenImageViewerDialog(
+                    imageBase64 = report.imageBase64,
+                    title = "صورة مُبلغ عنها — ${report.targetAuthorName}",
+                    onDismiss = { showImagePreview = false }
                 )
             }
 

@@ -16,6 +16,7 @@ import com.example.model.Report
 import com.example.model.SponsoredAd
 import com.example.model.TargetAudience
 import com.example.model.UiState
+import com.example.model.UploadedImageRecord
 import com.example.model.UserProfile
 import com.example.model.UserWarningStatus
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -79,6 +80,9 @@ class AdminViewModel(
     val moderationConfigState: StateFlow<ModerationConfig> = repository.moderation().observeModerationConfig()
         .catch { emit(ModerationConfig()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ModerationConfig())
+
+    val uploadedImagesState: StateFlow<UiState<List<UploadedImageRecord>>> =
+        repository.observeAllUploadedImages().asUiState("تعذر تحميل الصور المرفوعة")
 
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting.asStateFlow()
@@ -152,6 +156,17 @@ class AdminViewModel(
                 "تم حذف المنشور بنجاح"
             } else {
                 res.exceptionOrNull()?.localizedMessage ?: "تعذر حذف المنشور"
+            }
+        }
+    }
+
+    fun deleteUploadedImage(record: UploadedImageRecord) {
+        viewModelScope.launch {
+            val res = repository.adminDeleteUploadedImage(record)
+            _adminMessage.value = if (res.isSuccess) {
+                "تم حذف الصورة والمحتوى المرتبط بها نهائياً"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر حذف الصورة"
             }
         }
     }

@@ -8,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -83,6 +85,7 @@ import com.example.model.SponsoredAd
 import com.example.model.TargetAudience
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
@@ -275,6 +278,7 @@ fun AdminControlUsersPostsRoomsTab(
                     }
                     is UiState.Error -> Text(postsState.message, color = DangerRed, modifier = Modifier.padding(16.dp))
                     is UiState.Success -> {
+                        var previewPostImage by remember { mutableStateOf<Pair<String, String>?>(null) }
                         val q = search.trim()
                         val filtered = if (q.isBlank()) postsState.data else postsState.data.filter {
                             it.authorName.contains(q, true) ||
@@ -287,6 +291,7 @@ fun AdminControlUsersPostsRoomsTab(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(filtered, key = { it.id }) { post ->
+                                val postBmp = rememberAsyncBase64Bitmap(post.imageBase64)
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
@@ -325,6 +330,18 @@ fun AdminControlUsersPostsRoomsTab(
                                             maxLines = 3,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (postBmp != null) {
+                                            Image(
+                                                bitmap = postBmp,
+                                                contentDescription = "صورة المنشور",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 100.dp, max = 180.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { previewPostImage = post.imageBase64 to post.authorName }
+                                            )
+                                        }
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -348,6 +365,13 @@ fun AdminControlUsersPostsRoomsTab(
                                     }
                                 }
                             }
+                        }
+                        previewPostImage?.let { (base64, author) ->
+                            FullscreenImageViewerDialog(
+                                imageBase64 = base64,
+                                title = "صورة منشور — $author",
+                                onDismiss = { previewPostImage = null }
+                            )
                         }
                     }
                 }
@@ -697,13 +721,18 @@ fun AdminSponsoredAdsTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Ad frequency & Interstitial settings state
+    // Ad frequency, Interstitial & Google AdMob settings state
     var interstitialEnabled by remember(adSettings) { mutableStateOf(adSettings.interstitialEnabled) }
     var showOnAppOpen by remember(adSettings) { mutableStateOf(adSettings.showOnAppOpen) }
     var cooldownSeconds by remember(adSettings) { mutableLongStateOf(adSettings.interstitialCooldownSeconds) }
     var everyActions by remember(adSettings) { mutableLongStateOf(adSettings.interstitialEveryActions) }
     var bannerRotateSeconds by remember(adSettings) { mutableLongStateOf(adSettings.bannerRotateSeconds) }
     var feedAdInterval by remember(adSettings) { mutableLongStateOf(adSettings.feedAdInterval) }
+    var admobEnabled by remember(adSettings) { mutableStateOf(adSettings.admobEnabled) }
+    var admobBannerEnabled by remember(adSettings) { mutableStateOf(adSettings.admobBannerEnabled) }
+    var admobInterstitialEnabled by remember(adSettings) { mutableStateOf(adSettings.admobInterstitialEnabled) }
+    var admobBannerUnitId by remember(adSettings) { mutableStateOf(adSettings.admobBannerUnitId) }
+    var admobInterstitialUnitId by remember(adSettings) { mutableStateOf(adSettings.admobInterstitialUnitId) }
 
     LaunchedEffect(adSettings) {
         interstitialEnabled = adSettings.interstitialEnabled
@@ -712,6 +741,11 @@ fun AdminSponsoredAdsTab(
         everyActions = adSettings.interstitialEveryActions
         bannerRotateSeconds = adSettings.bannerRotateSeconds
         feedAdInterval = adSettings.feedAdInterval
+        admobEnabled = adSettings.admobEnabled
+        admobBannerEnabled = adSettings.admobBannerEnabled
+        admobInterstitialEnabled = adSettings.admobInterstitialEnabled
+        admobBannerUnitId = adSettings.admobBannerUnitId
+        admobInterstitialUnitId = adSettings.admobInterstitialUnitId
     }
 
     // Create Ad form state
@@ -877,6 +911,106 @@ fun AdminSponsoredAdsTab(
                         }
                     }
 
+                    HorizontalDivider(color = DividerGray)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "إعلانات Google AdMob",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SlateText
+                            )
+                            Text(
+                                "تفعيل شريط البانر والإعلان البيني عبر شبكة AdMob",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSlate
+                            )
+                        }
+                        Switch(
+                            checked = admobEnabled,
+                            onCheckedChange = { admobEnabled = it },
+                            modifier = Modifier.testTag("admin_admob_enabled_switch")
+                        )
+                    }
+
+                    if (admobEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("بانر AdMob السفلي (Banner)", style = MaterialTheme.typography.labelLarge, color = SlateText)
+                            Switch(
+                                checked = admobBannerEnabled,
+                                onCheckedChange = { admobBannerEnabled = it },
+                                modifier = Modifier.testTag("admin_admob_banner_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("إعلان AdMob البيني (Interstitial)", style = MaterialTheme.typography.labelLarge, color = SlateText)
+                            Switch(
+                                checked = admobInterstitialEnabled,
+                                onCheckedChange = { admobInterstitialEnabled = it },
+                                modifier = Modifier.testTag("admin_admob_interstitial_switch")
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = admobBannerUnitId,
+                            onValueChange = { if (it.length <= 80) admobBannerUnitId = it },
+                            label = { Text("معرّف وحدة البانر (Banner Unit ID)") },
+                            placeholder = { Text(AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID) },
+                            singleLine = true,
+                            isError = admobBannerUnitId.isNotBlank() && !AdSettings.isValidAdMobUnitId(admobBannerUnitId),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_admob_banner_id_input")
+                        )
+
+                        OutlinedTextField(
+                            value = admobInterstitialUnitId,
+                            onValueChange = { if (it.length <= 80) admobInterstitialUnitId = it },
+                            label = { Text("معرّف وحدة الإعلان البيني (Interstitial Unit ID)") },
+                            placeholder = { Text(AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID) },
+                            singleLine = true,
+                            isError = admobInterstitialUnitId.isNotBlank() && !AdSettings.isValidAdMobUnitId(admobInterstitialUnitId),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_admob_interstitial_id_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "تعمل المعرّفات التجريبية الرسمية لـ Google الآن؛ استبدلها بمعرّفات حسابك قبل النشر.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSlate,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    admobBannerUnitId = AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID
+                                    admobInterstitialUnitId = AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID
+                                },
+                                modifier = Modifier.testTag("admin_admob_reset_test_ids")
+                            ) {
+                                Text("معرّفات تجريبية")
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = {
                             onSaveAdSettings(
@@ -886,7 +1020,12 @@ fun AdminSponsoredAdsTab(
                                     interstitialCooldownSeconds = cooldownSeconds,
                                     interstitialEveryActions = everyActions,
                                     bannerRotateSeconds = bannerRotateSeconds,
-                                    feedAdInterval = feedAdInterval
+                                    feedAdInterval = feedAdInterval,
+                                    admobEnabled = admobEnabled,
+                                    admobBannerEnabled = admobBannerEnabled,
+                                    admobInterstitialEnabled = admobInterstitialEnabled,
+                                    admobBannerUnitId = admobBannerUnitId.trim(),
+                                    admobInterstitialUnitId = admobInterstitialUnitId.trim()
                                 )
                             )
                         },

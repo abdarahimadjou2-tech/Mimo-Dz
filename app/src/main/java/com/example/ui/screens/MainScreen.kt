@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AppNotification
 import com.example.model.Post
@@ -65,6 +66,7 @@ import com.example.model.PrivateRoom
 import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.AdMobBannerStrip
 import com.example.ui.components.SponsoredBannerAdStrip
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
@@ -143,7 +145,9 @@ fun MainScreen(
     bannerAds: List<SponsoredAd> = emptyList(),
     bannerRotateSeconds: Long = 8L,
     feedAdInterval: Int = 3,
-    onAdClick: (SponsoredAd) -> Unit = {}
+    onAdClick: (SponsoredAd) -> Unit = {},
+    admobBannerEnabled: Boolean = false,
+    admobBannerUnitId: String = AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID
 ) {
     var searchVisible by remember { mutableStateOf(false) }
     var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
@@ -274,6 +278,9 @@ fun MainScreen(
                             onAdClick = onAdClick
                         )
                     }
+                }
+                if (admobBannerEnabled) {
+                    AdMobBannerStrip(adUnitId = admobBannerUnitId)
                 }
                 NavigationBar(
                     containerColor = CardWhite,

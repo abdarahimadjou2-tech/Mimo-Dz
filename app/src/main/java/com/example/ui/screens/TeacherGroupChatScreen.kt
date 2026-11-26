@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,7 +70,7 @@ fun TeacherGroupChatScreen(
     currentUser: UserProfile,
     messagesState: UiState<List<CohortMessage>>,
     onBack: () -> Unit,
-    onSelectGroup: (subject: String, levelCode: String) -> Unit,
+    onSelectGroup: (subject: String, cycle: String) -> Unit,
     onSendMessage: (content: String, imageBase64: String, reply: PendingChatReply?, onSent: () -> Unit) -> Unit,
     onReactMessage: (CohortMessage, String) -> Unit,
     onDeleteMessage: (String) -> Unit,
@@ -78,13 +81,12 @@ fun TeacherGroupChatScreen(
     restrictionBannerText: String = "",
     onOpenAppealClick: (() -> Unit)? = null
 ) {
-    var selectedSubject by remember(currentUser.subject) {
-        mutableStateOf(currentUser.subject.ifBlank { AlgerianData.subjects.first() })
+    val lockedSubject = remember(currentUser.subject) {
+        currentUser.subject.ifBlank { AlgerianData.subjects.first() }
     }
-    val initialLevel = remember(currentUser.level, currentUser.cycle) {
-        currentUser.level.ifBlank { if (currentUser.cycle == "متوسط") "4AM" else "3AS" }
+    var selectedCycle by remember(currentUser.cycle) {
+        mutableStateOf(if (currentUser.cycle == "متوسط") "متوسط" else "ثانوي")
     }
-    var selectedLevelCode by remember(initialLevel) { mutableStateOf(initialLevel) }
 
     var messageText by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
@@ -92,8 +94,8 @@ fun TeacherGroupChatScreen(
     var previewImageMsg by remember { mutableStateOf<CohortMessage?>(null) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(selectedSubject, selectedLevelCode) {
-        onSelectGroup(selectedSubject, selectedLevelCode)
+    LaunchedEffect(lockedSubject, selectedCycle) {
+        onSelectGroup(lockedSubject, selectedCycle)
     }
 
     val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
@@ -112,7 +114,7 @@ fun TeacherGroupChatScreen(
                     title = {
                         MessengerTopBarHeader(
                             title = "مجموعة الأساتذة",
-                            subtitle = AlgerianData.teacherGroupLabel(selectedSubject, selectedLevelCode),
+                            subtitle = AlgerianData.teacherGroupLabel(lockedSubject, selectedCycle),
                             icon = Icons.Filled.MenuBook,
                             isVerifiedTeacher = true
                         )
@@ -136,7 +138,7 @@ fun TeacherGroupChatScreen(
                 MessengerChatComposer(
                     value = messageText,
                     onValueChange = { if (it.length <= 1500) messageText = it },
-                    placeholder = "شارك موضوعاً أو فكرة مع زملائك الأساتذة...",
+                    placeholder = "شارك موضوعاً أو فكرة مع أساتذة $lockedSubject...",
                     inputTag = "teacher_group_chat_input",
                     sendButtonTag = "send_teacher_group_button",
                     selectedImageBase64 = attachedImageBase64,
@@ -194,17 +196,18 @@ fun TeacherGroupChatScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Teachers-only notice + Subject & Level switchers
+            // Teachers-only notice + Locked Subject badge + Middle/Secondary cycle selector ONLY
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("teacher_locked_subject_badge"),
                 color = EmeraldGreenContainer,
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.45f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -214,11 +217,18 @@ fun TeacherGroupChatScreen(
                         tint = EmeraldGreen,
                         modifier = Modifier.size(20.dp)
                     )
-                    Text(
-                        text = "مساحة حصرية للأساتذة حسب المادة والمستوى لتنسيق الدروس والمواضيع (غير مرئية للتلاميذ).",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFF065F46)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "مادتك المخصصة: $lockedSubject",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFF065F46)
+                        )
+                        Text(
+                            text = "مساحة حصرية لأساتذة هذه المادة فقط (الطور المتوسط أو الثانوي).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF065F46)
+                        )
+                    }
                 }
             }
 
@@ -228,26 +238,27 @@ fun TeacherGroupChatScreen(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    SelectorDropdown(
-                        label = "المادة",
-                        selectedText = selectedSubject,
-                        options = AlgerianData.subjects,
-                        onOptionSelected = { idx ->
-                            selectedSubject = AlgerianData.subjects[idx]
+                AlgerianData.teacherCycles.forEach { cycleOption ->
+                    val isSelected = selectedCycle == cycleOption
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { selectedCycle = cycleOption },
+                        label = {
+                            Text(
+                                text = AlgerianData.teacherCycleLabelAr(cycleOption),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            )
                         },
-                        testTag = "teacher_group_subject_dropdown"
-                    )
-                }
-                Box(modifier = Modifier.weight(1f)) {
-                    SelectorDropdown(
-                        label = "المستوى",
-                        selectedText = AlgerianData.levelLabelAr(selectedLevelCode),
-                        options = AlgerianData.levels.map { it.labelAr },
-                        onOptionSelected = { idx ->
-                            selectedLevelCode = AlgerianData.levels[idx].code
-                        },
-                        testTag = "teacher_group_level_dropdown"
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldGreen,
+                            selectedLabelColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("teacher_cycle_$cycleOption")
                     )
                 }
             }
@@ -285,12 +296,12 @@ fun TeacherGroupChatScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = AlgerianData.teacherGroupLabel(selectedSubject, selectedLevelCode),
+                                    text = AlgerianData.teacherGroupLabel(lockedSubject, selectedCycle),
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = SlateText
                                 )
                                 Text(
-                                    text = "لا توجد رسائل بعد. شارك ملخصاً أو نموذج امتحان مع أساتذة نفس التخصص!",
+                                    text = "لا توجد رسائل بعد. شارك ملخصاً أو نموذج امتحان مع أساتذة نفس المادة!",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MutedSlate
                                 )

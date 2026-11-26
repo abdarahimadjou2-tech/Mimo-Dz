@@ -241,6 +241,7 @@ data class Report(
     val targetContentPreview: String = "",
     val reason: String = "",
     val details: String = "",
+    val imageBase64: String = "",
     val status: String = ReportStatus.PENDING.name,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -352,8 +353,32 @@ data class AdSettings(
     val interstitialEveryActions: Long = 2L,
     val bannerRotateSeconds: Long = 8L,
     val feedAdInterval: Long = 3L,
+    val admobEnabled: Boolean = true,
+    val admobBannerEnabled: Boolean = true,
+    val admobInterstitialEnabled: Boolean = true,
+    val admobBannerUnitId: String = DEFAULT_ADMOB_BANNER_UNIT_ID,
+    val admobInterstitialUnitId: String = DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun effectiveBannerUnitId(): String =
+        admobBannerUnitId.trim().takeIf { isValidAdMobUnitId(it) }
+            ?: DEFAULT_ADMOB_BANNER_UNIT_ID
+
+    fun effectiveInterstitialUnitId(): String =
+        admobInterstitialUnitId.trim().takeIf { isValidAdMobUnitId(it) }
+            ?: DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID
+
+    companion object {
+        const val DEFAULT_ADMOB_APP_ID = "ca-app-pub-3940256099942544~3347511713"
+        const val DEFAULT_ADMOB_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
+        const val DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+        private val ADMOB_UNIT_REGEX = Regex("^ca-app-pub-[0-9]{16}/[0-9]{10}$")
+
+        fun isValidAdMobUnitId(raw: String): Boolean {
+            return ADMOB_UNIT_REGEX.matches(raw.trim())
+        }
+    }
+}
 
 enum class MutualFollowStatus(val labelAr: String) {
     NONE("غير متابع"),
@@ -491,6 +516,21 @@ data class ModerationConfig(
     val restrictionMinutes: Long = 15L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class UploadedImageRecord(
+    @DocumentId val id: String = "",
+    val uploaderId: String = "",
+    val uploaderName: String = "",
+    val sourceType: String = "POST", // POST, COHORT, ROOM, DM
+    val sourceId: String = "",
+    val parentId: String = "",
+    val caption: String = "",
+    val imageBase64: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 
 
 

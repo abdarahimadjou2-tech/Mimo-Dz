@@ -22,6 +22,7 @@ import com.example.model.RoomMessage
 import com.example.model.ShortIdEntry
 import com.example.model.SponsoredAd
 import com.example.model.TargetAudience
+import com.example.model.UploadedImageRecord
 import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.google.firebase.Firebase
@@ -450,6 +451,21 @@ class FirestoreRepository(
 
             val batch = db.batch()
             batch.set(postRef, payload)
+            if (imageBase64.isNotBlank()) {
+                batch.set(
+                    db.collection("uploaded_images").document("post_${postRef.id}"),
+                    mapOf(
+                        "uploaderId" to uid,
+                        "uploaderName" to author.fullName.ifBlank { "مستخدم" }.take(90),
+                        "sourceType" to "POST",
+                        "sourceId" to postRef.id,
+                        "parentId" to resolvedCohort.take(128),
+                        "caption" to cleanTitle.ifBlank { cleanContent }.take(200),
+                        "imageBase64" to imageBase64,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
             batch.update(
                 db.collection("users").document(uid),
                 mapOf(
@@ -853,12 +869,13 @@ class FirestoreRepository(
             val cleanTitle = title.trim().take(100)
             require(cleanTitle.length >= 2) { "عنوان الغرفة قصير جداً" }
 
+            val lockedSubject = teacher.subject.trim().ifBlank { subject.trim().ifBlank { "عام" } }
             val ref = db.collection("rooms").document()
             path = ref.path
             ref.set(
                 mapOf(
                     "title" to cleanTitle,
-                    "subject" to subject.ifBlank { teacher.subject.ifBlank { "عام" } },
+                    "subject" to lockedSubject,
                     "description" to description.trim().take(500),
                     "teacherId" to uid,
                     "teacherName" to teacher.fullName,
@@ -1029,7 +1046,24 @@ class FirestoreRepository(
                 payload["replyToAuthorName"] = replyToAuthorName.take(90)
                 payload["replyToPreview"] = replyToPreview.take(180)
             }
-            ref.set(payload).await()
+            val batch = db.batch()
+            batch.set(ref, payload)
+            if (imageBase64.isNotBlank()) {
+                batch.set(
+                    db.collection("uploaded_images").document("room_${ref.id}"),
+                    mapOf(
+                        "uploaderId" to uid,
+                        "uploaderName" to author.fullName.ifBlank { "مستخدم" }.take(90),
+                        "sourceType" to "ROOM",
+                        "sourceId" to ref.id,
+                        "parentId" to room.id.take(128),
+                        "caption" to clean.ifBlank { "صورة في الغرفة: ${room.title}" }.take(200),
+                        "imageBase64" to imageBase64,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1154,7 +1188,24 @@ class FirestoreRepository(
                 payload["replyToAuthorName"] = replyToAuthorName.take(90)
                 payload["replyToPreview"] = replyToPreview.take(180)
             }
-            ref.set(payload).await()
+            val batch = db.batch()
+            batch.set(ref, payload)
+            if (imageBase64.isNotBlank()) {
+                batch.set(
+                    db.collection("uploaded_images").document("cohort_${ref.id}"),
+                    mapOf(
+                        "uploaderId" to uid,
+                        "uploaderName" to author.fullName.ifBlank { "مستخدم" }.take(90),
+                        "sourceType" to "COHORT",
+                        "sourceId" to ref.id,
+                        "parentId" to cohortId.take(128),
+                        "caption" to clean.ifBlank { "صورة في $cohortId" }.take(200),
+                        "imageBase64" to imageBase64,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1423,6 +1474,21 @@ class FirestoreRepository(
 
             val batch = db.batch()
             batch.set(msgRef, payload)
+            if (imageBase64.isNotBlank()) {
+                batch.set(
+                    db.collection("uploaded_images").document("dm_${msgRef.id}"),
+                    mapOf(
+                        "uploaderId" to uid,
+                        "uploaderName" to sender.fullName.ifBlank { "مستخدم" }.take(90),
+                        "sourceType" to "DM",
+                        "sourceId" to msgRef.id,
+                        "parentId" to convId.take(128),
+                        "caption" to clean.ifBlank { "صورة في محادثة خاصة" }.take(200),
+                        "imageBase64" to imageBase64,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
             batch.update(
                 convRef,
                 mapOf(
@@ -1540,30 +1606,34 @@ class FirestoreRepository(
         targetAuthorName: String,
         targetContentPreview: String,
         reason: String,
-        details: String
+        details: String,
+        imageBase64: String = ""
     ): Result<Unit> {
         var path = "reports"
         return try {
             val uid = requireUserId()
+            require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
             val ref = db.collection("reports").document()
             path = ref.path
-            ref.set(
-                mapOf(
-                    "reporterId" to uid,
-                    "reporterName" to reporter.fullName,
-                    "targetType" to targetType.name,
-                    "targetId" to targetId,
-                    "parentId" to parentId,
-                    "targetAuthorId" to targetAuthorId,
-                    "targetAuthorName" to targetAuthorName.take(90),
-                    "targetContentPreview" to targetContentPreview.ifBlank { "محتوى مُبلغ عنه" }.take(300),
-                    "reason" to reason.take(120),
-                    "details" to details.trim().take(500),
-                    "status" to ReportStatus.PENDING.name,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "reporterId" to uid,
+                "reporterName" to reporter.fullName.ifBlank { "مستخدم" }.take(90),
+                "targetType" to targetType.name,
+                "targetId" to targetId,
+                "parentId" to parentId,
+                "targetAuthorId" to targetAuthorId,
+                "targetAuthorName" to targetAuthorName.take(90),
+                "targetContentPreview" to targetContentPreview.ifBlank { "محتوى مُبلغ عنه" }.take(300),
+                "reason" to reason.take(120),
+                "details" to details.trim().take(500),
+                "status" to ReportStatus.PENDING.name,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (imageBase64.isNotBlank()) {
+                payload["imageBase64"] = imageBase64
+            }
+            ref.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1597,6 +1667,7 @@ class FirestoreRepository(
                 ReportTargetType.POST.name -> {
                     if (report.targetId.isNotBlank()) {
                         batch.delete(db.collection("posts").document(report.targetId))
+                        batch.delete(db.collection("uploaded_images").document("post_${report.targetId}"))
                     }
                 }
                 ReportTargetType.COMMENT.name -> {
@@ -1613,6 +1684,7 @@ class FirestoreRepository(
                             db.collection("cohort_chats").document(report.parentId)
                                 .collection("messages").document(report.targetId)
                         )
+                        batch.delete(db.collection("uploaded_images").document("cohort_${report.targetId}"))
                     }
                 }
                 ReportTargetType.ROOM_MESSAGE.name -> {
@@ -1621,6 +1693,7 @@ class FirestoreRepository(
                             db.collection("rooms").document(report.parentId)
                                 .collection("messages").document(report.targetId)
                         )
+                        batch.delete(db.collection("uploaded_images").document("room_${report.targetId}"))
                     }
                 }
                 ReportTargetType.DIRECT_MESSAGE.name -> {
@@ -1629,6 +1702,7 @@ class FirestoreRepository(
                             db.collection("conversations").document(report.parentId)
                                 .collection("messages").document(report.targetId)
                         )
+                        batch.delete(db.collection("uploaded_images").document("dm_${report.targetId}"))
                     }
                 }
                 ReportTargetType.IMAGE.name -> {
@@ -1639,6 +1713,7 @@ class FirestoreRepository(
                                 db.collection("conversations").document(cid)
                                     .collection("messages").document(report.targetId)
                             )
+                            batch.delete(db.collection("uploaded_images").document("dm_${report.targetId}"))
                         }
                         report.parentId.startsWith("room:") && report.targetId.isNotBlank() -> {
                             val rid = report.parentId.removePrefix("room:")
@@ -1646,6 +1721,7 @@ class FirestoreRepository(
                                 db.collection("rooms").document(rid)
                                     .collection("messages").document(report.targetId)
                             )
+                            batch.delete(db.collection("uploaded_images").document("room_${report.targetId}"))
                         }
                         report.parentId.startsWith("cohort:") && report.targetId.isNotBlank() -> {
                             val chId = report.parentId.removePrefix("cohort:")
@@ -1653,9 +1729,11 @@ class FirestoreRepository(
                                 db.collection("cohort_chats").document(chId)
                                     .collection("messages").document(report.targetId)
                             )
+                            batch.delete(db.collection("uploaded_images").document("cohort_${report.targetId}"))
                         }
                         report.targetId.isNotBlank() -> {
                             batch.delete(db.collection("posts").document(report.targetId))
+                            batch.delete(db.collection("uploaded_images").document("post_${report.targetId}"))
                         }
                     }
                 }
@@ -1835,7 +1913,65 @@ class FirestoreRepository(
         val path = "posts/$postId"
         return try {
             requireUserId()
-            db.collection("posts").document(postId).delete().await()
+            val batch = db.batch()
+            batch.delete(db.collection("posts").document(postId))
+            batch.delete(db.collection("uploaded_images").document("post_$postId"))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllUploadedImages(limitCount: Long = 60L): Flow<List<UploadedImageRecord>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("uploaded_images")
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        UploadedImageRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "uploaded_images", uid)
+        )
+    }
+
+    suspend fun adminDeleteUploadedImage(record: UploadedImageRecord): Result<Unit> {
+        val path = "uploaded_images/${record.id}"
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            batch.delete(db.collection("uploaded_images").document(record.id))
+            if (record.sourceId.isNotBlank()) {
+                when (record.sourceType) {
+                    "POST" -> batch.delete(db.collection("posts").document(record.sourceId))
+                    "COHORT" -> if (record.parentId.isNotBlank()) {
+                        batch.delete(
+                            db.collection("cohort_chats").document(record.parentId)
+                                .collection("messages").document(record.sourceId)
+                        )
+                    }
+                    "ROOM" -> if (record.parentId.isNotBlank()) {
+                        batch.delete(
+                            db.collection("rooms").document(record.parentId)
+                                .collection("messages").document(record.sourceId)
+                        )
+                    }
+                    "DM" -> if (record.parentId.isNotBlank()) {
+                        batch.delete(
+                            db.collection("conversations").document(record.parentId)
+                                .collection("messages").document(record.sourceId)
+                        )
+                    }
+                }
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2122,6 +2258,11 @@ class FirestoreRepository(
                     "interstitialEveryActions" to settings.interstitialEveryActions.coerceIn(1L, 20L),
                     "bannerRotateSeconds" to settings.bannerRotateSeconds.coerceIn(3L, 120L),
                     "feedAdInterval" to settings.feedAdInterval.coerceIn(1L, 15L),
+                    "admobEnabled" to settings.admobEnabled,
+                    "admobBannerEnabled" to settings.admobBannerEnabled,
+                    "admobInterstitialEnabled" to settings.admobInterstitialEnabled,
+                    "admobBannerUnitId" to settings.admobBannerUnitId.trim().take(80),
+                    "admobInterstitialUnitId" to settings.admobInterstitialUnitId.trim().take(80),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
