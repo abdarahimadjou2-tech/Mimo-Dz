@@ -3,6 +3,7 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
+import com.example.data.QueuedForModerationNotice
 import com.example.model.Comment
 import com.example.model.Post
 import com.example.model.ReportTargetType
@@ -76,6 +77,36 @@ class FeedViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     val followingIds: StateFlow<Set<String>> = repository.observeFollowingIds()
+        .catch { error ->
+            val firestoreError = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptySet())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val followerIds: StateFlow<Set<String>> = repository.moderation().observeFollowerIds()
+        .catch { error ->
+            val firestoreError = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptySet())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val blockedByMeIds: StateFlow<Set<String>> = repository.moderation().observeBlockedByMeIds()
+        .catch { error ->
+            val firestoreError = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptySet())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val blockedMeIds: StateFlow<Set<String>> = repository.moderation().observeBlockedMeIds()
         .catch { error ->
             val firestoreError = generateSequence<Throwable>(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -222,8 +253,9 @@ class FeedViewModel(
             res.onSuccess {
                 _actionMessage.value = "تم نشر مشاركتك بنجاح"
                 onDone()
-            }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "تعذر النشر"
+            }.onFailure { err ->
+                if (err is QueuedForModerationNotice) onDone()
+                _actionMessage.value = err.localizedMessage ?: "تعذر النشر"
             }
         }
     }
@@ -252,7 +284,10 @@ class FeedViewModel(
         viewModelScope.launch {
             val res = repository.addComment(post, author, content)
             res.onSuccess { onDone() }
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر إرسال التعليق" }
+                .onFailure { err ->
+                    if (err is QueuedForModerationNotice) onDone()
+                    _actionMessage.value = err.localizedMessage ?: "تعذر إرسال التعليق"
+                }
         }
     }
 
@@ -286,10 +321,30 @@ class FeedViewModel(
     }
 
     fun toggleFollow(actor: UserProfile, targetUid: String) {
+        if (targetUid in blockedByMeIds.value || targetUid in blockedMeIds.value) {
+            _actionMessage.value = "لا يمكن متابعة مستخدم محظور"
+            return
+        }
         val isFollowing = targetUid in followingIds.value
         viewModelScope.launch {
             repository.toggleFollow(actor, targetUid, isFollowing)
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث المتابعة" }
+        }
+    }
+
+    fun toggleBlockUser(targetUid: String, targetName: String) {
+        val isBlocked = targetUid in blockedByMeIds.value
+        viewModelScope.launch {
+            val res = if (isBlocked) {
+                repository.moderation().unblockUser(targetUid)
+            } else {
+                repository.moderation().blockUser(targetUid, targetName)
+            }
+            _actionMessage.value = if (res.isSuccess) {
+                if (isBlocked) "تم إلغاء حظر $targetName" else "تم حظر $targetName بنجاح"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر تحديث حالة الحظر"
+            }
         }
     }
 

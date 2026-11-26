@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
@@ -92,7 +93,8 @@ fun ChatInboxScreen(
     onOpenRoom: (String) -> Unit,
     onOpenDirectConversation: (String) -> Unit,
     onStartChatWithUser: (UserProfile) -> Unit,
-    onStartChatByShortId: (String) -> Unit
+    onStartChatByShortId: (String) -> Unit,
+    onOpenTeacherGroup: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showNewChatDialog by remember { mutableStateOf(false) }
@@ -297,6 +299,50 @@ fun ChatInboxScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
                             )
+                        }
+                    }
+
+                    if (currentUser.isTeacherRole) {
+                        item(key = "story_teacher_group") {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .width(72.dp)
+                                    .clickable(onClick = onOpenTeacherGroup)
+                                    .testTag("inbox_teacher_group_ring")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .border(
+                                            width = 2.5.dp,
+                                            brush = Brush.linearGradient(
+                                                listOf(VerifiedGold, EmeraldGreen, RoyalBlue)
+                                            ),
+                                            shape = CircleShape
+                                        )
+                                        .padding(4.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(listOf(EmeraldGreen, Color(0xFF065F46)))),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MenuBook,
+                                        contentDescription = "مجموعة أساتذة المادة",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "مجموعة الأساتذة",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = EmeraldGreen,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
 

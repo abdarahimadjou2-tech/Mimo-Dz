@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -60,6 +64,7 @@ import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SlateText
+import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.theme.formatChatTimeAr
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,12 +80,16 @@ fun RoomDetailScreen(
     onReactMessage: (String, RoomMessage, String) -> Unit,
     onDeleteMessage: (String, String) -> Unit,
     onAuthorClick: (String) -> Unit,
-    onReportMessage: (RoomMessage) -> Unit
+    onReportMessage: (RoomMessage) -> Unit,
+    isRestricted: Boolean = false,
+    restrictionBannerText: String = "",
+    onOpenAppealClick: (() -> Unit)? = null,
+    onReportImage: (RoomMessage) -> Unit = {}
 ) {
     var messageInput by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<PendingChatReply?>(null) }
-    var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var previewImageMsg by remember { mutableStateOf<RoomMessage?>(null) }
     var showAddStudentDialog by remember { mutableStateOf(false) }
     var showLeaveRoomDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -158,7 +167,7 @@ fun RoomDetailScreen(
             }
         },
         bottomBar = {
-            if (room != null) {
+            if (room != null && !isRestricted) {
                 MessengerChatComposer(
                     value = messageInput,
                     onValueChange = { if (it.length <= 3000) messageInput = it },
@@ -182,6 +191,36 @@ fun RoomDetailScreen(
                         onSendMessage(room, "❤️", "", null) {}
                     }
                 )
+            } else if (isRestricted) {
+                Surface(
+                    color = WarningAmberContainer,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .testTag("chat_restricted_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = DangerRed)
+                        Text(
+                            text = restrictionBannerText.ifBlank { "تم تقييد إرسال الرسائل مؤقتاً." },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SlateText,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onOpenAppealClick != null) {
+                            OutlinedButton(onClick = onOpenAppealClick) {
+                                Text("تقديم اعتراض", color = RoyalBlue)
+                            }
+                        }
+                    }
+                }
             }
         }
     ) { padding ->
@@ -256,7 +295,7 @@ fun RoomDetailScreen(
                                     onAuthorClick = if (!isMine) {
                                         { onAuthorClick(msg.authorId) }
                                     } else null,
-                                    onImagePreview = { b64, title -> previewImagePair = b64 to title },
+                                    onImagePreview = { _, _ -> previewImageMsg = msg },
                                     onReact = { emoji -> onReactMessage(msg.roomId, msg, emoji) },
                                     onReplyClick = {
                                         replyTarget = PendingChatReply(
@@ -268,6 +307,9 @@ fun RoomDetailScreen(
                                     onDeleteClick = if (isMine) {
                                         { onDeleteMessage(msg.roomId, msg.id) }
                                     } else null,
+                                    onReportImage = if (msg.imageBase64.isNotBlank()) {
+                                        { onReportImage(msg) }
+                                    } else null,
                                     onReportClick = { onReportMessage(msg) }
                                 )
                             }
@@ -278,12 +320,18 @@ fun RoomDetailScreen(
         }
     }
 
-    previewImagePair?.let { (b64, title) ->
-        FullscreenImageViewerDialog(
-            imageBase64 = b64,
-            title = title,
-            onDismiss = { previewImagePair = null }
-        )
+    previewImageMsg?.let { msg ->
+        if (msg.imageBase64.isNotBlank()) {
+            FullscreenImageViewerDialog(
+                imageBase64 = msg.imageBase64,
+                title = msg.authorName,
+                onReportImage = {
+                    previewImageMsg = null
+                    onReportImage(msg)
+                },
+                onDismiss = { previewImageMsg = null }
+            )
+        }
     }
 
     if (showAddStudentDialog && room != null) {

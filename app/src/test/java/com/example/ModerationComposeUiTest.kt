@@ -1,0 +1,149 @@
+package com.example
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import com.example.model.DirectConversation
+import com.example.model.DirectMessage
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.example.ui.screens.DirectChatScreen
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.RoomsScreen
+import com.example.ui.theme.MimoDzTheme
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ModerationComposeUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `direct chat screen preserves message history and displays mutual follow rejection notice when locked`() {
+        val me = UserProfile(uid = "u1", firstName = "أمين", lastName = "بن علي")
+        val conv = DirectConversation(
+            id = "u1_u2",
+            participantIds = listOf("u1", "u2"),
+            participantNames = mapOf("u1" to "أمين بن علي", "u2" to "ياسمين")
+        )
+        val oldMessages = listOf(
+            DirectMessage(
+                id = "m1",
+                conversationId = "u1_u2",
+                senderId = "u2",
+                senderName = "ياسمين",
+                content = "مرحباً أمين، هذا ملخص التاريخ القديم."
+            )
+        )
+
+        composeRule.setContent {
+            MimoDzTheme {
+                DirectChatScreen(
+                    currentUser = me,
+                    conversationState = UiState.Success(conv),
+                    messagesState = UiState.Success(oldMessages),
+                    onBack = {},
+                    onPeerProfileClick = {},
+                    onSendMessage = { _, _, _, _, _ -> },
+                    onReactMessage = { _, _ -> },
+                    onDeleteMessage = {},
+                    onReportMessage = {},
+                    canSendMessage = false,
+                    disabledReasonMessage = "لا يمكنك إرسال رسالة لهذا المستخدم حتى يقوم بمتابعتك أيضاً.",
+                    showFollowBackButton = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("مرحباً أمين، هذا ملخص التاريخ القديم.").assertIsDisplayed()
+        composeRule.onNodeWithTag("dm_locked_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("لا يمكنك إرسال رسالة لهذا المستخدم حتى يقوم بمتابعتك أيضاً.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `profile screen renders mutual follow badge and block report controls`() {
+        val me = UserProfile(uid = "u1", firstName = "كريم", lastName = "سالم")
+        val peer = UserProfile(
+            uid = "u2",
+            firstName = "سارة",
+            lastName = "مراد",
+            wilayaName = "16 - الجزائر",
+            cohortKey = "3AS_SCI"
+        )
+
+        composeRule.setContent {
+            MimoDzTheme {
+                ProfileScreen(
+                    profile = peer,
+                    currentUser = me,
+                    isOwnProfile = false,
+                    isAdmin = false,
+                    isFollowing = true,
+                    userPosts = emptyList(),
+                    bookmarkedPosts = emptyList(),
+                    likedPostIds = emptySet(),
+                    bookmarkedPostIds = emptySet(),
+                    onCopyIdFeedback = {},
+                    onToggleFollow = {},
+                    onUpdateBioAndName = { _, _, _ -> },
+                    onOpenAdminDashboard = {},
+                    onOpenAboutPrivacy = {},
+                    onSignOut = {},
+                    onAuthorClick = {},
+                    onLikeClick = {},
+                    onCommentClick = {},
+                    onBookmarkClick = {},
+                    onReportClick = {},
+                    onDeleteClick = {},
+                    onLoadBookmarks = {},
+                    followsYou = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("profile_follow_status_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("متابعة متبادلة").assertIsDisplayed()
+        composeRule.onNodeWithTag("block_user_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("report_user_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `rooms screen shows teacher subject and level group card for teachers only`() {
+        val teacher = UserProfile(
+            uid = "t1",
+            firstName = "أحمد",
+            lastName = "بن عمر",
+            role = UserRole.TEACHER.name,
+            subject = "رياضيات",
+            level = "3AS",
+            cycle = "ثانوي"
+        )
+
+        composeRule.setContent {
+            MimoDzTheme {
+                RoomsScreen(
+                    currentUser = teacher,
+                    roomsState = UiState.Success(emptyList()),
+                    onOpenRoom = {},
+                    onOpenGeneralChat = {},
+                    onCreateRoom = { _, _, _ -> },
+                    onOpenTeacherGroup = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("rooms_open_teacher_group").assertIsDisplayed()
+        composeRule.onNodeWithText("مجموعة أساتذة المادة والمستوى").assertIsDisplayed()
+    }
+}

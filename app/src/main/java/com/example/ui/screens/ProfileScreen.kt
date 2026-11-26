@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,11 +84,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.automirrored.filled.Send
 import com.example.model.AlgerianData
+import com.example.model.MutualFollowStatus
 import com.example.model.Post
 import com.example.model.UserProfile
+import com.example.model.computeMutualFollowStatus
 import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
 import com.example.ui.theme.InputBackground
@@ -127,7 +132,13 @@ fun ProfileScreen(
     onEditClick: (Post) -> Unit = {},
     onDeleteClick: (String) -> Unit,
     onLoadBookmarks: () -> Unit,
-    onMessagePeerClick: () -> Unit = {}
+    onMessagePeerClick: () -> Unit = {},
+    followsYou: Boolean = false,
+    isBlockedByMe: Boolean = false,
+    isBlockedByPeer: Boolean = false,
+    onToggleBlock: () -> Unit = {},
+    onReportUser: () -> Unit = {},
+    onReportPostImage: (Post) -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -297,6 +308,50 @@ fun ProfileScreen(
                                 color = MutedSlate
                             )
 
+                            if (!isOwnProfile) {
+                                val mutualStatus = computeMutualFollowStatus(isFollowing, followsYou)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                ) {
+                                    if (mutualStatus != MutualFollowStatus.NONE) {
+                                        val (badgeBg, badgeFg) = when (mutualStatus) {
+                                            MutualFollowStatus.MUTUAL -> EmeraldGreenContainer to EmeraldGreen
+                                            MutualFollowStatus.FOLLOWING_ONLY -> RoyalBlueContainer to RoyalBlue
+                                            MutualFollowStatus.FOLLOWS_YOU -> VerifiedGoldContainer to Color(0xFF92400E)
+                                            MutualFollowStatus.NONE -> InputBackground to MutedSlate
+                                        }
+                                        Surface(
+                                            color = badgeBg,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.testTag("profile_follow_status_badge")
+                                        ) {
+                                            Text(
+                                                text = mutualStatus.labelAr,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = badgeFg,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    if (isBlockedByMe) {
+                                        Surface(
+                                            color = DangerRedContainer,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.testTag("profile_blocked_badge")
+                                        ) {
+                                            Text(
+                                                text = "محظور",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = DangerRed,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             if (profile.bio.isNotBlank()) {
                                 Text(
                                     text = profile.bio,
@@ -341,7 +396,8 @@ fun ProfileScreen(
                                 ProfileHighlightCircle(
                                     icon = Icons.Filled.School,
                                     label = if (profile.isTeacherRole) {
-                                        profile.subject.ifBlank { profile.cycle }
+                                        if (profile.level.isNotBlank()) "${profile.subject} • ${profile.level}"
+                                        else profile.subject.ifBlank { profile.cycle }
                                     } else {
                                         AlgerianData.cohortLabel(profile.cohortKey)
                                     },
@@ -467,9 +523,10 @@ fun ProfileScreen(
                             ) {
                                 Button(
                                     onClick = onToggleFollow,
+                                    enabled = !isBlockedByMe && !isBlockedByPeer,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
+                                        .height(48.dp)
                                         .testTag("follow_toggle_button"),
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -490,7 +547,7 @@ fun ProfileScreen(
                                     onClick = onMessagePeerClick,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
+                                        .height(48.dp)
                                         .testTag("message_peer_button"),
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -516,10 +573,59 @@ fun ProfileScreen(
                                         }
                                         context.startActivity(Intent.createChooser(intent, "مشاركة الحساب"))
                                     },
-                                    modifier = Modifier.height(46.dp),
+                                    modifier = Modifier.height(48.dp),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Filled.Share, contentDescription = "مشاركة الحساب")
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onToggleBlock,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("block_user_button"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Block,
+                                        contentDescription = null,
+                                        tint = DangerRed,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isBlockedByMe) "إلغاء الحظر" else "حظر المستخدم",
+                                        color = DangerRed,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = onReportUser,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("report_user_button"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Flag,
+                                        contentDescription = null,
+                                        tint = MutedSlate,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "إبلاغ عن الحساب",
+                                        color = SlateText,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -652,7 +758,10 @@ fun ProfileScreen(
                         onBookmarkClick = { onBookmarkClick(post.id) },
                         onReportClick = { onReportClick(post) },
                         onEditClick = { onEditClick(post) },
-                        onDeleteClick = { onDeleteClick(post.id) }
+                        onDeleteClick = { onDeleteClick(post.id) },
+                        onReportImageClick = if (post.imageBase64.isNotBlank()) {
+                            { onReportPostImage(post) }
+                        } else null
                     )
                 }
             }
@@ -717,6 +826,10 @@ fun ProfileScreen(
             FullscreenImageViewerDialog(
                 imageBase64 = post.imageBase64,
                 title = post.title.ifBlank { post.authorName },
+                onReportImage = {
+                    previewImagePost = null
+                    onReportPostImage(post)
+                },
                 onDismiss = { previewImagePost = null }
             )
         }

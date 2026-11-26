@@ -654,7 +654,7 @@ test("Admin full control: users list/verify/suspend/delete, posts/rooms delete, 
   await assertSucceeds(adminDb.collection("users").doc(OTHER_UID).delete());
 });
 
-test("Instagram-style Direct Messages, reactions, image replies, and participant isolation", async () => {
+test("Instagram-style Direct Messages, reactions, image replies, and participant isolation (with mutual follow)", async () => {
   await seedUsers();
   const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
   const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
@@ -662,7 +662,40 @@ test("Instagram-style Direct Messages, reactions, image replies, and participant
   const convId = `${STUDENT_UID}_${OTHER_UID}`;
   const created = pastDate();
 
-  // Create DM conversation between Ali and Karim
+  // One-way follow ONLY: Ali follows Karim, Karim does NOT follow Ali -> DM creation MUST FAIL
+  await assertSucceeds(
+    aliDb.collection("follows").doc(`${STUDENT_UID}_${OTHER_UID}`).set({
+      followerId: STUDENT_UID,
+      targetId: OTHER_UID,
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    aliDb.collection("conversations").doc(convId).set({
+      participantIds: [STUDENT_UID, OTHER_UID],
+      participantNames: {
+        [STUDENT_UID]: "علي بن يوسف",
+        [OTHER_UID]: "كريم مراد",
+      },
+      participantVerified: { [STUDENT_UID]: false, [OTHER_UID]: false },
+      participantRoles: { [STUDENT_UID]: "STUDENT", [OTHER_UID]: "STUDENT" },
+      lastMessageText: "أهلاً كريم!",
+      lastSenderId: STUDENT_UID,
+      unreadBy: [OTHER_UID],
+      lastMessageAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Karim follows Ali back -> Mutual follow achieved! Now DM creation SUCCEEDS
+  await assertSucceeds(
+    karimDb.collection("follows").doc(`${OTHER_UID}_${STUDENT_UID}`).set({
+      followerId: OTHER_UID,
+      targetId: STUDENT_UID,
+      createdAt: created,
+    })
+  );
+
   await assertSucceeds(
     aliDb.collection("conversations").doc(convId).set({
       participantIds: [STUDENT_UID, OTHER_UID],
@@ -711,6 +744,36 @@ test("Instagram-style Direct Messages, reactions, image replies, and participant
     })
   );
 
+  // Karim unfollows Ali -> NEW messages and lastMessageText updates MUST FAIL, while reading old history & marking read SUCCEEDS!
+  await assertSucceeds(karimDb.collection("follows").doc(`${OTHER_UID}_${STUDENT_UID}`).delete());
+  await assertFails(
+    aliDb.collection("conversations").doc(convId).collection("messages").doc("dm_after_unfollow").set({
+      conversationId: convId,
+      senderId: STUDENT_UID,
+      senderName: "علي بن يوسف",
+      senderVerifiedTeacher: false,
+      content: "رسالة بعد إلغاء المتابعة",
+      createdAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    aliDb.collection("conversations").doc(convId).update({
+      lastMessageText: "تحديث بعد الإلغاء",
+      lastSenderId: STUDENT_UID,
+      unreadBy: [OTHER_UID],
+      lastMessageAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+  // Old messages stay readable & Karim can clear unreadBy
+  await assertSucceeds(karimDb.collection("conversations").doc(convId).collection("messages").get());
+  await assertSucceeds(
+    karimDb.collection("conversations").doc(convId).update({
+      unreadBy: [],
+      updatedAt: pastDate(400),
+    })
+  );
+
   // Outsider (Teacher not in conversation) CANNOT read or write DM conversation or messages
   await assertFails(teacherDb.collection("conversations").doc(convId).get());
   await assertFails(teacherDb.collection("conversations").doc(convId).collection("messages").get());
@@ -744,5 +807,273 @@ test("Instagram-style Direct Messages, reactions, image replies, and participant
   );
 });
 
+test("Blocking, reporting IMAGE/USER, progressive restrictions, appeals, and Admin moderation security", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext("real_admin", {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const created = pastDate();
 
+  // Seed mutual follow first
+  await assertSucceeds(
+    aliDb.collection("follows").doc(`${STUDENT_UID}_${OTHER_UID}`).set({
+      followerId: STUDENT_UID,
+      targetId: OTHER_UID,
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    karimDb.collection("follows").doc(`${OTHER_UID}_${STUDENT_UID}`).set({
+      followerId: OTHER_UID,
+      targetId: STUDENT_UID,
+      createdAt: created,
+    })
+  );
+
+  // Ali blocks Karim -> creating DM conversation fails & new follow by Karim fails
+  await assertSucceeds(
+    aliDb.collection("blocked_users").doc(`${STUDENT_UID}_${OTHER_UID}`).set({
+      blockerId: STUDENT_UID,
+      blockedId: OTHER_UID,
+      blockedName: "كريم مراد",
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    karimDb.collection("conversations").doc(`${STUDENT_UID}_${OTHER_UID}`).set({
+      participantIds: [STUDENT_UID, OTHER_UID],
+      participantNames: { [STUDENT_UID]: "علي", [OTHER_UID]: "كريم" },
+      lastMessageText: "محاولة بعد الحظر",
+      lastSenderId: OTHER_UID,
+      unreadBy: [STUDENT_UID],
+      lastMessageAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Report IMAGE and USER succeeds
+  await assertSucceeds(
+    aliDb.collection("reports").doc("rep_img_1").set({
+      reporterId: STUDENT_UID,
+      reporterName: "علي بن يوسف",
+      targetType: "IMAGE",
+      targetId: "dm_img_1",
+      parentId: "conv_1",
+      targetAuthorId: OTHER_UID,
+      targetAuthorName: "كريم مراد",
+      targetContentPreview: "صورة غير مناسبة",
+      reason: "محتوى غير لائق",
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("reports").doc("rep_usr_1").set({
+      reporterId: STUDENT_UID,
+      reporterName: "علي بن يوسف",
+      targetType: "USER",
+      targetId: OTHER_UID,
+      parentId: "",
+      targetAuthorId: OTHER_UID,
+      targetAuthorName: "كريم مراد",
+      targetContentPreview: "مستخدم مسيء",
+      reason: "تحرش أو مضايقة",
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Progressive penalties & appeal rules on user_warnings
+  const futureRestrictedMs = Date.now() + 15 * 60 * 1000;
+  await assertSucceeds(
+    aliDb.collection("user_warnings").doc(STUDENT_UID).set({
+      uid: STUDENT_UID,
+      userName: "علي بن يوسف",
+      warningsCount: 1,
+      restrictedUntilMs: 0,
+      suspended: false,
+      lastViolationReason: "مخالفة أولى تجريبية",
+      lastViolationAtMs: Date.now(),
+      appealText: "",
+      appealStatus: "NONE",
+      appealSubmittedAtMs: 0,
+      updatedAt: created,
+    })
+  );
+
+  // Escalate to temporary restriction
+  await assertSucceeds(
+    aliDb.collection("user_warnings").doc(STUDENT_UID).update({
+      userName: "علي بن يوسف",
+      warningsCount: 2,
+      restrictedUntilMs: futureRestrictedMs,
+      suspended: false,
+      lastViolationReason: "تكرار المخالفة",
+      lastViolationAtMs: Date.now(),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Temporarily restricted user is blocked on backend from sending cohort chat message
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").doc("blocked_during_restrict").set({
+      cohortId: "3AS_SCI",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "محاولة إرسال أثناء التقييد",
+      createdAt: pastDate(200),
+    })
+  );
+
+  // User CANNOT self-clear restriction
+  await assertFails(
+    aliDb.collection("user_warnings").doc(STUDENT_UID).update({
+      restrictedUntilMs: 0,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // User CAN submit an appeal
+  await assertSucceeds(
+    aliDb.collection("user_warnings").doc(STUDENT_UID).update({
+      appealText: "أعتذر وأتعهد باحترام القواعد التعليمية.",
+      appealStatus: "PENDING",
+      appealSubmittedAtMs: Date.now(),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Moderation Queue, Logs, and Config: user can log/queue own items, CANNOT read others' logs or modify moderation_config
+  await assertSucceeds(
+    aliDb.collection("moderation_logs").doc("log_1").set({
+      userId: STUDENT_UID,
+      userName: "علي بن يوسف",
+      contentType: "TEXT",
+      sourceLocation: "COHORT",
+      decision: "REJECTED",
+      category: "PROFANITY",
+      reason: "شتيمة مرفوضة",
+      contentPreview: "نص مخالف",
+      severityScore: 6,
+      actionTaken: "WARNING",
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("moderation_queue").doc("q_1").set({
+      senderId: STUDENT_UID,
+      senderName: "علي بن يوسف",
+      senderVerifiedTeacher: false,
+      senderWilaya: "16 الجزائر",
+      targetType: "COHORT",
+      targetParentId: "3AS_SCI",
+      contentType: "IMAGE",
+      content: "",
+      imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+      reason: "صورة غير مؤكدة",
+      category: "UNCERTAIN",
+      severityScore: 3,
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Non-admin CANNOT read Karim's or global queue/logs, CANNOT approve queue, CANNOT write moderation_config
+  await assertFails(karimDb.collection("moderation_logs").doc("log_1").get());
+  await assertFails(karimDb.collection("moderation_queue").doc("q_1").get());
+  await assertFails(karimDb.collection("moderation_queue").get());
+  await assertFails(
+    karimDb.collection("app_config").doc("moderation_config").set({
+      bannedWords: ["اختبار"],
+      autoRestrictStrikes: 2,
+      autoSuspendStrikes: 4,
+      restrictionMinutes: 15,
+      updatedAt: created,
+    })
+  );
+
+  // Admin CAN manage moderation_config, list/update moderation_queue, approve appeal & lift restriction
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("moderation_config").set({
+      bannedWords: ["كلمة_ممنوعة_جديدة"],
+      autoRestrictStrikes: 2,
+      autoSuspendStrikes: 4,
+      restrictionMinutes: 15,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(adminDb.collection("moderation_queue").get());
+  await assertSucceeds(
+    adminDb.collection("moderation_queue").doc("q_1").update({
+      status: "REJECTED",
+      imageBase64: "",
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("user_warnings").doc(STUDENT_UID).update({
+      restrictedUntilMs: 0,
+      suspended: false,
+      appealStatus: "APPROVED",
+      updatedAt: pastDate(50),
+    })
+  );
+});
+
+test("Teacher Subject & Level Groups (TG_*) restrict students and allow teachers", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const created = pastDate();
+
+  // Student CANNOT write to or read from TG_MATH_3AS teacher group
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("stu_try").set({
+      cohortId: "TG_MATH_3AS",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "تلميذ يحاول الدخول لمجموعة الأساتذة",
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").get()
+  );
+
+  // Teacher CAN post and read in TG_MATH_3AS
+  await assertSucceeds(
+    teacherDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("t_msg_1").set({
+      cohortId: "TG_MATH_3AS",
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorVerifiedTeacher: true,
+      authorWilaya: "16 الجزائر",
+      content: "اقتراح موضوع بكالوريا رياضيات للثالثة ثانوي",
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").get()
+  );
+  await assertSucceeds(
+    teacherDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("t_msg_1").update({
+      reactions: { [TEACHER_UID]: "👏" },
+    })
+  );
+
+  // Student still CANNOT read existing TG_MATH_3AS document
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("TG_MATH_3AS").collection("messages").doc("t_msg_1").get()
+  );
+});
 

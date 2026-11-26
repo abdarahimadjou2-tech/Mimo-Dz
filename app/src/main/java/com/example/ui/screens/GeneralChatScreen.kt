@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -71,12 +74,16 @@ fun GeneralChatScreen(
     onReactMessage: (CohortMessage, String) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onAuthorClick: (String) -> Unit,
-    onReportMessage: (CohortMessage) -> Unit
+    onReportMessage: (CohortMessage) -> Unit,
+    isRestricted: Boolean = false,
+    restrictionBannerText: String = "",
+    onOpenAppealClick: (() -> Unit)? = null,
+    onReportImage: (CohortMessage) -> Unit = {}
 ) {
     var messageText by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<PendingChatReply?>(null) }
-    var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var previewImageMsg by remember { mutableStateOf<CohortMessage?>(null) }
     val listState = rememberLazyListState()
 
     val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
@@ -114,29 +121,61 @@ fun GeneralChatScreen(
             }
         },
         bottomBar = {
-            MessengerChatComposer(
-                value = messageText,
-                onValueChange = { if (it.length <= 1500) messageText = it },
-                placeholder = "رسالة...",
-                inputTag = "general_chat_input",
-                sendButtonTag = "send_general_chat_button",
-                selectedImageBase64 = attachedImageBase64,
-                onImageSelected = { attachedImageBase64 = it },
-                replyTarget = replyTarget,
-                onClearReply = { replyTarget = null },
-                onSend = {
-                    if (messageText.isNotBlank() || attachedImageBase64.isNotBlank()) {
-                        onSendMessage(messageText, attachedImageBase64, replyTarget) {
-                            messageText = ""
-                            attachedImageBase64 = ""
-                            replyTarget = null
+            if (!isRestricted) {
+                MessengerChatComposer(
+                    value = messageText,
+                    onValueChange = { if (it.length <= 1500) messageText = it },
+                    placeholder = "رسالة...",
+                    inputTag = "general_chat_input",
+                    sendButtonTag = "send_general_chat_button",
+                    selectedImageBase64 = attachedImageBase64,
+                    onImageSelected = { attachedImageBase64 = it },
+                    replyTarget = replyTarget,
+                    onClearReply = { replyTarget = null },
+                    onSend = {
+                        if (messageText.isNotBlank() || attachedImageBase64.isNotBlank()) {
+                            onSendMessage(messageText, attachedImageBase64, replyTarget) {
+                                messageText = ""
+                                attachedImageBase64 = ""
+                                replyTarget = null
+                            }
+                        }
+                    },
+                    onQuickLike = {
+                        onSendMessage("❤️", "", null) {}
+                    }
+                )
+            } else {
+                Surface(
+                    color = WarningAmberContainer,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .testTag("chat_restricted_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = DangerRed)
+                        Text(
+                            text = restrictionBannerText.ifBlank { "تم تقييد إرسال الرسائل مؤقتاً." },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SlateText,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onOpenAppealClick != null) {
+                            OutlinedButton(onClick = onOpenAppealClick) {
+                                Text("تقديم اعتراض", color = RoyalBlue)
+                            }
                         }
                     }
-                },
-                onQuickLike = {
-                    onSendMessage("❤️", "", null) {}
                 }
-            )
+            }
         }
     ) { padding ->
         Column(
@@ -258,7 +297,7 @@ fun GeneralChatScreen(
                                         onAuthorClick = if (!isMine) {
                                             { onAuthorClick(msg.authorId) }
                                         } else null,
-                                        onImagePreview = { b64, title -> previewImagePair = b64 to title },
+                                        onImagePreview = { _, _ -> previewImageMsg = msg },
                                         onReact = { emoji -> onReactMessage(msg, emoji) },
                                         onReplyClick = {
                                             replyTarget = PendingChatReply(
@@ -269,6 +308,9 @@ fun GeneralChatScreen(
                                         },
                                         onDeleteClick = if (isMine) {
                                             { onDeleteMessage(msg.id) }
+                                        } else null,
+                                        onReportImage = if (msg.imageBase64.isNotBlank()) {
+                                            { onReportImage(msg) }
                                         } else null,
                                         onReportClick = { onReportMessage(msg) }
                                     )
@@ -281,11 +323,17 @@ fun GeneralChatScreen(
         }
     }
 
-    previewImagePair?.let { (b64, title) ->
-        FullscreenImageViewerDialog(
-            imageBase64 = b64,
-            title = title,
-            onDismiss = { previewImagePair = null }
-        )
+    previewImageMsg?.let { msg ->
+        if (msg.imageBase64.isNotBlank()) {
+            FullscreenImageViewerDialog(
+                imageBase64 = msg.imageBase64,
+                title = msg.authorName,
+                onReportImage = {
+                    previewImageMsg = null
+                    onReportImage(msg)
+                },
+                onDismiss = { previewImageMsg = null }
+            )
+        }
     }
 }

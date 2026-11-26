@@ -185,7 +185,7 @@
       "properties": {
         "reporterId": { "type": "string" },
         "reporterName": { "type": "string" },
-        "targetType": { "type": "string", "enum": ["POST", "COMMENT", "CHAT_MESSAGE", "ROOM_MESSAGE"] },
+        "targetType": { "type": "string", "enum": ["POST", "COMMENT", "CHAT_MESSAGE", "ROOM_MESSAGE", "DIRECT_MESSAGE", "IMAGE", "USER"] },
         "targetId": { "type": "string" },
         "parentId": { "type": "string" },
         "targetAuthorId": { "type": "string" },
@@ -254,6 +254,93 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["interstitialEnabled", "showOnAppOpen", "interstitialCooldownSeconds", "interstitialEveryActions", "bannerRotateSeconds", "feedAdInterval", "updatedAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "User-to-user block record preventing messaging and following",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string" },
+        "blockedId": { "type": "string" },
+        "blockedName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerId", "blockedId", "createdAt"]
+    },
+    "UserWarningStatus": {
+      "title": "UserWarningStatus",
+      "description": "Graduated penalty state (warnings, temporary restriction, suspension) and user appeal",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "userName": { "type": "string" },
+        "warningsCount": { "type": "integer" },
+        "restrictedUntilMs": { "type": "integer" },
+        "suspended": { "type": "boolean" },
+        "lastViolationReason": { "type": "string" },
+        "lastViolationAtMs": { "type": "integer" },
+        "appealText": { "type": "string" },
+        "appealStatus": { "type": "string", "enum": ["NONE", "PENDING", "APPROVED", "REJECTED"] },
+        "appealSubmittedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "warningsCount", "restrictedUntilMs", "suspended", "appealStatus", "updatedAt"]
+    },
+    "ModerationLogEntry": {
+      "title": "ModerationLogEntry",
+      "description": "Audit log of rejected messages, images, or severe threats",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["TEXT", "IMAGE"] },
+        "sourceLocation": { "type": "string", "enum": ["DM", "COHORT", "ROOM", "POST", "COMMENT"] },
+        "decision": { "type": "string", "enum": ["REJECTED", "SEVERE_THREAT", "SUSPICIOUS"] },
+        "category": { "type": "string" },
+        "reason": { "type": "string" },
+        "contentPreview": { "type": "string" },
+        "severityScore": { "type": "integer" },
+        "actionTaken": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "contentType", "sourceLocation", "decision", "reason", "createdAt"]
+    },
+    "ModerationQueueItem": {
+      "title": "ModerationQueueItem",
+      "description": "Suspicious text or uncertain image held pending admin review before delivery",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderVerifiedTeacher": { "type": "boolean" },
+        "senderWilaya": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetParentId": { "type": "string" },
+        "peerUid": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["TEXT", "IMAGE"] },
+        "content": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "reason": { "type": "string" },
+        "category": { "type": "string" },
+        "severityScore": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "targetType", "targetParentId", "contentType", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "ModerationConfig": {
+      "title": "ModerationConfig",
+      "description": "Admin-managed custom banned words and graduated penalty thresholds",
+      "type": "object",
+      "properties": {
+        "bannedWords": { "type": "array" },
+        "autoRestrictStrikes": { "type": "integer" },
+        "autoSuspendStrikes": { "type": "integer" },
+        "restrictionMinutes": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bannedWords", "autoRestrictStrikes", "autoSuspendStrikes", "restrictionMinutes", "updatedAt"]
     }
   },
   "firestore": {
@@ -280,6 +367,10 @@
     "/follows/{followId}": {
       "schema": { "$ref": "#/entities/Follow" },
       "description": "Follow relationships keyed by followerId_targetId"
+    },
+    "/blocked_users/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "User block relationships keyed by blockerId_blockedId"
     },
     "/users/{userId}/bookmarks/{postId}": {
       "schema": { "$ref": "#/entities/Bookmark" },
@@ -315,7 +406,19 @@
     },
     "/app_config/{configId}": {
       "schema": { "$ref": "#/entities/AdSettings" },
-      "description": "Global ad frequency and interstitial settings"
+      "description": "Global ad frequency and moderation settings"
+    },
+    "/user_warnings/{userId}": {
+      "schema": { "$ref": "#/entities/UserWarningStatus" },
+      "description": "Progressive moderation warnings, restrictions, suspensions, and appeals"
+    },
+    "/moderation_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ModerationLogEntry" },
+      "description": "Audit log of rejected messages/images and severe threats"
+    },
+    "/moderation_queue/{itemId}": {
+      "schema": { "$ref": "#/entities/ModerationQueueItem" },
+      "description": "Pending review queue for suspicious text or uncertain images"
     }
   }
 }

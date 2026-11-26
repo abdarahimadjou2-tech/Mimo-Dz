@@ -13,6 +13,7 @@ import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.model.UserWarningStatus
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -85,6 +86,14 @@ class SessionViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = AdSettings()
+        )
+
+    val myWarningStatus: StateFlow<UserWarningStatus?> = repository.moderation().observeMyWarningStatus()
+        .catch { emit(null) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = null
         )
 
     private val _isAdmin = MutableStateFlow(false)
@@ -186,6 +195,18 @@ class SessionViewModel(
     fun recordAdClick(adId: String) {
         viewModelScope.launch {
             repository.recordAdClick(adId)
+        }
+    }
+
+    fun submitModerationAppeal(appealText: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.moderation().submitAppeal(appealText)
+            if (res.isSuccess) {
+                _actionMessage.value = "تم إرسال اعتراضك إلى الإدارة للمراجعة بنجاح"
+                onDone()
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "تعذر إرسال الاعتراض"
+            }
         }
     }
 

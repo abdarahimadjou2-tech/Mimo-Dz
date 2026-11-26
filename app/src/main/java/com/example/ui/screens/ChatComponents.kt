@@ -217,7 +217,8 @@ fun InstagramChatBubble(
     onImagePreview: ((imageBase64: String, title: String) -> Unit)? = null,
     onReact: ((String) -> Unit)? = null,
     onReplyClick: (() -> Unit)? = null,
-    onDeleteClick: (() -> Unit)? = null
+    onDeleteClick: (() -> Unit)? = null,
+    onReportImage: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var showActionDialog by remember { mutableStateOf(false) }
@@ -601,10 +602,23 @@ fun InstagramChatBubble(
                         }
                     }
 
+                    if (decodedBitmap != null && imageBase64.isNotBlank() && onReportImage != null) {
+                        ChatActionSheetRow(
+                            icon = Icons.Outlined.Flag,
+                            label = "الإبلاغ عن الصورة",
+                            tint = DangerRed,
+                            modifier = Modifier.testTag("chat_action_report_image")
+                        ) {
+                            showActionDialog = false
+                            onReportImage()
+                        }
+                    }
+
                     ChatActionSheetRow(
                         icon = Icons.Outlined.Flag,
                         label = "إبلاغ الإدارة",
-                        tint = MutedSlate
+                        tint = MutedSlate,
+                        modifier = Modifier.testTag("chat_action_report_msg")
                     ) {
                         showActionDialog = false
                         onReportClick()
@@ -620,10 +634,11 @@ private fun ChatActionSheetRow(
     icon: ImageVector,
     label: String,
     tint: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)

@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -64,6 +65,7 @@ import com.example.R
 import com.example.data.AuthRepository
 import com.example.data.FirestoreRepository
 import com.example.model.AdPlacement
+import com.example.model.AppealStatus
 import com.example.model.Post
 import com.example.model.ReportTargetType
 import com.example.model.SponsoredAd
@@ -92,6 +94,7 @@ import com.example.ui.screens.MainScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RoomDetailScreen
+import com.example.ui.screens.TeacherGroupChatScreen
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.MimoDzLogo
@@ -117,6 +120,7 @@ import kotlinx.coroutines.withContext
 const val ROUTE_MAIN = "main"
 const val ROUTE_ROOM_DETAIL = "room_detail/{roomId}"
 const val ROUTE_GENERAL_CHAT = "general_chat"
+const val ROUTE_TEACHER_GROUP = "teacher_group"
 const val ROUTE_CHAT_INBOX = "chat_inbox"
 const val ROUTE_DIRECT_CHAT = "direct_chat/{conversationId}"
 const val ROUTE_PEER_PROFILE = "peer_profile/{userId}"
@@ -216,6 +220,7 @@ private fun AuthenticatedAppRoot(
     val isAdmin by sessionVm.isAdmin.collectAsStateWithLifecycle()
     val onboardingBusy by sessionVm.onboardingBusy.collectAsStateWithLifecycle()
     val sessionMessage by sessionVm.actionMessage.collectAsStateWithLifecycle()
+    val myWarningStatus by sessionVm.myWarningStatus.collectAsStateWithLifecycle()
 
     var showDirectAdminPortal by remember(initialAdminPortal) { mutableStateOf(initialAdminPortal) }
 
@@ -237,6 +242,10 @@ private fun AuthenticatedAppRoot(
         val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
         val adsState by adminVm.adsState.collectAsStateWithLifecycle()
         val adSettings by adminVm.adSettingsState.collectAsStateWithLifecycle()
+        val moderationLogsState by adminVm.moderationLogsState.collectAsStateWithLifecycle()
+        val moderationQueueState by adminVm.moderationQueueState.collectAsStateWithLifecycle()
+        val userWarningsState by adminVm.userWarningsState.collectAsStateWithLifecycle()
+        val moderationConfig by adminVm.moderationConfigState.collectAsStateWithLifecycle()
         val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
         val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
         BackHandler { showDirectAdminPortal = false }
@@ -270,7 +279,16 @@ private fun AuthenticatedAppRoot(
             },
             onToggleAdActive = { id, active -> adminVm.toggleAdActive(id, active) },
             onDeleteAd = { adminVm.deleteAd(it) },
-            onSaveAdSettings = { adminVm.saveAdSettings(it) }
+            onSaveAdSettings = { adminVm.saveAdSettings(it) },
+            moderationLogsState = moderationLogsState,
+            moderationQueueState = moderationQueueState,
+            userWarningsState = userWarningsState,
+            moderationConfig = moderationConfig,
+            onApproveQueueItem = { adminVm.approveModerationQueueItem(it) },
+            onRejectAndDeleteQueueItem = { adminVm.rejectAndDeleteQueueItem(it) },
+            onLiftPenaltyAndApproveAppeal = { uid, reset -> adminVm.liftUserPenaltyAndApproveAppeal(uid, reset) },
+            onRejectAppeal = { adminVm.rejectUserAppeal(it) },
+            onSaveModerationConfig = { adminVm.saveModerationConfig(it) }
         )
         return
     }
@@ -335,6 +353,10 @@ private fun AuthenticatedAppRoot(
                     )
                 }
             } else if (userProfile.suspended) {
+                var appealInput by remember { mutableStateOf("") }
+                var appealSentLocally by remember { mutableStateOf(false) }
+                val currentAppealStatus = myWarningStatus?.appealStatus ?: AppealStatus.NONE.name
+                val lastReason = myWarningStatus?.lastViolationReason.orEmpty()
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -345,21 +367,79 @@ private fun AuthenticatedAppRoot(
                 ) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = CardWhite)
+                        colors = CardDefaults.cardColors(containerColor = CardWhite),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier
+                                .padding(24.dp)
+                                .verticalScroll(rememberScrollState()),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(Icons.Filled.Block, contentDescription = null, tint = DangerRed)
                             Text("تم تعليق هذا الحساب", style = MaterialTheme.typography.titleLarge, color = DangerRed)
                             Text(
-                                "تم تعليق حسابك بسبب مخالفة قواعد المجتمع. تواصل مع الإدارة للمراجعة.",
+                                "تم تعليق حسابك بسبب مخالفات متكررة أو خطيرة لقواعد المجتمع. يمكنك تقديم اعتراض ليراجعه المشرف.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MutedSlate
                             )
-                            Button(onClick = onSignOut) { Text("تسجيل الخروج") }
+                            if (lastReason.isNotBlank()) {
+                                Text(
+                                    "سبب آخر مخالفة: $lastReason",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DangerRed
+                                )
+                            }
+                            if (currentAppealStatus == AppealStatus.PENDING.name || appealSentLocally) {
+                                Text(
+                                    "اعتراضك قيد المراجعة من طرف الإدارة حالياً.",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = RoyalBlue
+                                )
+                            } else {
+                                if (currentAppealStatus == AppealStatus.REJECTED.name) {
+                                    Text(
+                                        "تم رفض الاعتراض السابق. يمكنك إرسال توضيح إضافي.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DangerRed
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = appealInput,
+                                    onValueChange = { if (it.length <= 600) appealInput = it },
+                                    label = { Text("سبب الاعتراض / التوضيح") },
+                                    minLines = 3,
+                                    maxLines = 5,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("appeal_input")
+                                )
+                                Button(
+                                    onClick = {
+                                        if (appealInput.isNotBlank()) {
+                                            sessionVm.submitModerationAppeal(appealInput) {
+                                                appealSentLocally = true
+                                                appealInput = ""
+                                            }
+                                        }
+                                    },
+                                    enabled = appealInput.isNotBlank(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("submit_appeal_button")
+                                ) {
+                                    Text("إرسال اعتراض للإدارة")
+                                }
+                            }
+                            if (!sessionMessage.isNullOrBlank()) {
+                                Text(
+                                    sessionMessage!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RoyalBlue
+                                )
+                            }
+                            TextButton(onClick = onSignOut) { Text("تسجيل الخروج") }
                         }
                     }
                 }
@@ -447,15 +527,22 @@ private fun MainNavHost(
         }
     )
 
-    LaunchedEffect(currentUser.cohortKey, currentUser.wilayaCode) {
+    LaunchedEffect(
+        currentUser.cohortKey,
+        currentUser.wilayaCode,
+        currentUser.subject,
+        currentUser.level
+    ) {
         feedVm.syncProfileFilters(currentUser)
         roomsChatVm.setCohortId(currentUser.cohortKey)
+        roomsChatVm.syncTeacherGroupFromProfile(currentUser)
     }
 
     var selectedBottomTab by remember { mutableStateOf(MainBottomTab.HOME) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
     var pendingReport by remember { mutableStateOf<PendingReportTarget?>(null) }
+    var showAppealDialog by remember { mutableStateOf(false) }
     var bookmarkedPosts by remember { mutableStateOf<List<Post>>(emptyList()) }
 
     val selectedFeedTab by feedVm.selectedTab.collectAsStateWithLifecycle()
@@ -466,11 +553,26 @@ private fun MainNavHost(
     val likedPostIds by feedVm.likedPostIds.collectAsStateWithLifecycle()
     val bookmarkedPostIds by feedVm.bookmarkedPostIds.collectAsStateWithLifecycle()
     val followingIds by feedVm.followingIds.collectAsStateWithLifecycle()
+    val followerIds by feedVm.followerIds.collectAsStateWithLifecycle()
+    val blockedByMeIds by feedVm.blockedByMeIds.collectAsStateWithLifecycle()
+    val blockedMeIds by feedVm.blockedMeIds.collectAsStateWithLifecycle()
     val isPublishing by feedVm.isPublishing.collectAsStateWithLifecycle()
     val selectedPostForComments by feedVm.selectedPostForComments.collectAsStateWithLifecycle()
     val commentsState by feedVm.commentsState.collectAsStateWithLifecycle()
     val ownPosts by feedVm.ownPostsState.collectAsStateWithLifecycle()
     val isDeletingAccount by sessionVm.isDeletingAccount.collectAsStateWithLifecycle()
+    val myWarningStatus by sessionVm.myWarningStatus.collectAsStateWithLifecycle()
+
+    val isMessagingRestricted = myWarningStatus?.isCurrentlyRestricted() == true
+    val restrictionBannerText = remember(myWarningStatus) {
+        val status = myWarningStatus
+        if (status == null || !status.isCurrentlyRestricted()) ""
+        else {
+            val mins = status.remainingRestrictionMinutes()
+            val reasonPart = status.lastViolationReason.takeIf { it.isNotBlank() }?.let { " — السبب: $it" }.orEmpty()
+            "تم تقييد الإرسال مؤقتاً ($mins دقيقة متبقية)$reasonPart"
+        }
+    }
 
     val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
     val conversationsState by roomsChatVm.conversationsState.collectAsStateWithLifecycle()
@@ -672,6 +774,10 @@ private fun MainNavHost(
                     navController.navigate(ROUTE_GENERAL_CHAT)
                     maybeTriggerInterstitial()
                 },
+                onOpenTeacherGroup = {
+                    navController.navigate(ROUTE_TEACHER_GROUP)
+                    maybeTriggerInterstitial()
+                },
                 onOpenChatInbox = {
                     navController.navigate(ROUTE_CHAT_INBOX)
                     maybeTriggerInterstitial()
@@ -698,6 +804,16 @@ private fun MainNavHost(
                         targetAuthorId = post.authorId,
                         targetAuthorName = post.authorName,
                         preview = post.content
+                    )
+                },
+                onReportPostImage = { post ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.IMAGE,
+                        targetId = post.id,
+                        parentId = "post:${post.id}",
+                        targetAuthorId = post.authorId,
+                        targetAuthorName = post.authorName,
+                        preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}"
                     )
                 },
                 onEditPost = { post -> editingPost = post },
@@ -807,6 +923,19 @@ private fun MainNavHost(
                         targetAuthorName = msg.authorName,
                         preview = msg.content.ifBlank { "صورة مرفقة" }
                     )
+                },
+                isRestricted = isMessagingRestricted,
+                restrictionBannerText = restrictionBannerText,
+                onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null,
+                onReportImage = { msg ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.IMAGE,
+                        targetId = msg.id,
+                        parentId = "room:${msg.roomId}",
+                        targetAuthorId = msg.authorId,
+                        targetAuthorName = msg.authorName,
+                        preview = "صورة في الغرفة الخاصة"
+                    )
                 }
             )
         }
@@ -855,8 +984,114 @@ private fun MainNavHost(
                         targetAuthorName = msg.authorName,
                         preview = msg.content.ifBlank { "صورة مرفقة" }
                     )
+                },
+                isRestricted = isMessagingRestricted,
+                restrictionBannerText = restrictionBannerText,
+                onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null,
+                onReportImage = { msg ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.IMAGE,
+                        targetId = msg.id,
+                        parentId = "cohort:${msg.cohortId}",
+                        targetAuthorId = msg.authorId,
+                        targetAuthorName = msg.authorName,
+                        preview = "صورة في دردشة الشعبة"
+                    )
                 }
             )
+        }
+
+        composable(ROUTE_TEACHER_GROUP) {
+            val teacherMsgsState by roomsChatVm.teacherGroupMessagesState.collectAsStateWithLifecycle()
+            if (!currentUser.isTeacherRole) {
+                Scaffold(
+                    containerColor = SurfaceBackground,
+                    topBar = {
+                        TopAppBar(
+                            title = { Text("مجموعة الأساتذة") },
+                            navigationIcon = {
+                                IconButton(onClick = { navController.popBackStack() }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
+                        )
+                    }
+                ) { inner ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(inner)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Card(colors = CardDefaults.cardColors(containerColor = CardWhite)) {
+                            Text(
+                                text = "مجموعة أساتذة المادة والمستوى مخصصة لحسابات الأساتذة فقط.",
+                                modifier = Modifier.padding(20.dp),
+                                color = SlateText
+                            )
+                        }
+                    }
+                }
+            } else {
+                TeacherGroupChatScreen(
+                    currentUser = currentUser,
+                    messagesState = teacherMsgsState,
+                    onBack = { navController.popBackStack() },
+                    onSelectGroup = { subject, levelCode ->
+                        roomsChatVm.setTeacherGroup(subject, levelCode)
+                    },
+                    onSendMessage = { content, imageBase64, reply, onSent ->
+                        roomsChatVm.sendTeacherGroupMessage(
+                            author = currentUser,
+                            content = content,
+                            imageBase64 = imageBase64,
+                            replyToId = reply?.messageId.orEmpty(),
+                            replyToAuthorName = reply?.authorName.orEmpty(),
+                            replyToPreview = reply?.preview.orEmpty(),
+                            onSent = onSent
+                        )
+                    },
+                    onReactMessage = { msg, emoji ->
+                        roomsChatVm.toggleTeacherGroupReaction(msg, emoji)
+                    },
+                    onDeleteMessage = { msgId ->
+                        roomsChatVm.deleteTeacherGroupMessage(msgId)
+                    },
+                    onAuthorClick = { uid ->
+                        if (uid == currentUser.uid) {
+                            selectedBottomTab = MainBottomTab.PROFILE
+                            navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                        } else {
+                            navController.navigate("peer_profile/$uid")
+                        }
+                    },
+                    onReportMessage = { msg ->
+                        pendingReport = PendingReportTarget(
+                            targetType = ReportTargetType.CHAT_MESSAGE,
+                            targetId = msg.id,
+                            parentId = msg.cohortId,
+                            targetAuthorId = msg.authorId,
+                            targetAuthorName = msg.authorName,
+                            preview = msg.content.ifBlank { "صورة مرفقة" }
+                        )
+                    },
+                    onReportImage = { msg ->
+                        pendingReport = PendingReportTarget(
+                            targetType = ReportTargetType.IMAGE,
+                            targetId = msg.id,
+                            parentId = "cohort:${msg.cohortId}",
+                            targetAuthorId = msg.authorId,
+                            targetAuthorName = msg.authorName,
+                            preview = "صورة في مجموعة الأساتذة"
+                        )
+                    },
+                    isRestricted = isMessagingRestricted,
+                    restrictionBannerText = restrictionBannerText,
+                    onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null
+                )
+            }
         }
 
         composable(ROUTE_CHAT_INBOX) {
@@ -865,12 +1100,13 @@ private fun MainNavHost(
                 followedPeers = feedVm.loadFollowedUsersProfiles(followingIds)
             }
             val loadedRooms = (roomsState as? UiState.Success)?.data.orEmpty()
+            val loadedConversations = (conversationsState as? UiState.Success)?.data.orEmpty()
 
             ChatInboxScreen(
                 currentUser = currentUser,
                 conversationsState = conversationsState,
                 rooms = loadedRooms,
-                followedPeers = followedPeers,
+                followedPeers = followedPeers.filter { it.uid !in blockedByMeIds && it.uid !in blockedMeIds },
                 onBack = { navController.popBackStack() },
                 onOpenGeneralChat = { navController.navigate(ROUTE_GENERAL_CHAT) },
                 onOpenRoom = { roomId ->
@@ -882,15 +1118,24 @@ private fun MainNavHost(
                     navController.navigate("direct_chat/$convId")
                 },
                 onStartChatWithUser = { peer ->
-                    roomsChatVm.startDirectChatWithUser(currentUser, peer) { convId ->
-                        navController.navigate("direct_chat/$convId")
+                    val existing = loadedConversations.firstOrNull {
+                        peer.uid in it.participantIds && currentUser.uid in it.participantIds
+                    }
+                    if (existing != null) {
+                        roomsChatVm.openDirectConversation(existing.id)
+                        navController.navigate("direct_chat/${existing.id}")
+                    } else {
+                        roomsChatVm.startDirectChatWithUser(currentUser, peer) { convId ->
+                            navController.navigate("direct_chat/$convId")
+                        }
                     }
                 },
                 onStartChatByShortId = { rawShortId ->
                     roomsChatVm.startDirectChatByShortId(currentUser, rawShortId) { convId ->
                         navController.navigate("direct_chat/$convId")
                     }
-                }
+                },
+                onOpenTeacherGroup = { navController.navigate(ROUTE_TEACHER_GROUP) }
             )
         }
 
@@ -908,6 +1153,25 @@ private fun MainNavHost(
             val convState by roomsChatVm.activeDirectConversationState.collectAsStateWithLifecycle()
             val dmMessagesState by roomsChatVm.directMessagesState.collectAsStateWithLifecycle()
 
+            val conv = (convState as? UiState.Success)?.data
+            val peerUid = conv?.participantIds?.firstOrNull { it != currentUser.uid }
+                ?: convId.split("_").firstOrNull { it.isNotBlank() && it != currentUser.uid }.orEmpty()
+            val peerName = conv?.participantNames?.get(peerUid).orEmpty().ifBlank { "المستخدم" }
+
+            val youFollowPeer = peerUid.isNotBlank() && peerUid in followingIds
+            val peerFollowsYou = peerUid.isNotBlank() && peerUid in followerIds
+            val isMutual = youFollowPeer && peerFollowsYou
+            val blockedByMe = peerUid.isNotBlank() && peerUid in blockedByMeIds
+            val blockedByPeer = peerUid.isNotBlank() && peerUid in blockedMeIds
+            val canSend = (peerUid.isBlank() || isMutual) && !blockedByMe && !blockedByPeer && !isMessagingRestricted && !currentUser.suspended
+            val disabledReason = when {
+                blockedByMe -> "لقد قمت بحظر هذا المستخدم. قم بإلغاء الحظر أولاً لاستئناف المراسلة."
+                blockedByPeer -> "لا يمكنك إرسال رسائل لهذا المستخدم حالياً."
+                isMessagingRestricted -> restrictionBannerText
+                peerUid.isNotBlank() && !isMutual -> "لا يمكنك إرسال رسالة لهذا المستخدم حتى يقوم بمتابعتك أيضاً."
+                else -> ""
+            }
+
             DirectChatScreen(
                 currentUser = currentUser,
                 conversationState = convState,
@@ -916,11 +1180,11 @@ private fun MainNavHost(
                 onPeerProfileClick = { uid ->
                     navController.navigate("peer_profile/$uid")
                 },
-                onSendMessage = { peerUid, content, imageBase64, reply, onSent ->
+                onSendMessage = { pUid, content, imageBase64, reply, onSent ->
                     roomsChatVm.sendDirectMessage(
                         convId = convId,
                         sender = currentUser,
-                        peerUid = peerUid,
+                        peerUid = pUid,
                         content = content,
                         imageBase64 = imageBase64,
                         replyToId = reply?.messageId.orEmpty(),
@@ -944,7 +1208,44 @@ private fun MainNavHost(
                         targetAuthorName = msg.senderName,
                         preview = msg.content.ifBlank { "صورة مرفقة" }
                     )
-                }
+                },
+                canSendMessage = canSend,
+                disabledReasonMessage = disabledReason,
+                isBlockedByMe = blockedByMe,
+                showFollowBackButton = peerUid.isNotBlank() && !youFollowPeer && !blockedByMe && !blockedByPeer,
+                onFollowBackClick = {
+                    if (peerUid.isNotBlank()) {
+                        feedVm.toggleFollow(currentUser, peerUid)
+                    }
+                },
+                onToggleBlockUser = {
+                    if (peerUid.isNotBlank()) {
+                        feedVm.toggleBlockUser(peerUid, peerName)
+                    }
+                },
+                onReportUser = {
+                    if (peerUid.isNotBlank()) {
+                        pendingReport = PendingReportTarget(
+                            targetType = ReportTargetType.USER,
+                            targetId = peerUid,
+                            parentId = "",
+                            targetAuthorId = peerUid,
+                            targetAuthorName = peerName,
+                            preview = "إبلاغ عن حساب المستخدم"
+                        )
+                    }
+                },
+                onReportImage = { msg ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.IMAGE,
+                        targetId = msg.id,
+                        parentId = "dm:${msg.conversationId}",
+                        targetAuthorId = msg.senderId,
+                        targetAuthorName = msg.senderName,
+                        preview = "صورة في محادثة خاصة"
+                    )
+                },
+                onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null
             )
         }
 
@@ -956,6 +1257,7 @@ private fun MainNavHost(
             var targetProfile by remember(targetUid) { mutableStateOf<UserProfile?>(null) }
             val peerPostsFlow = remember(targetUid) { feedVm.observeUserPosts(targetUid) }
             val peerPosts by peerPostsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+            val loadedConversations = (conversationsState as? UiState.Success)?.data.orEmpty()
 
             LaunchedEffect(targetUid) {
                 targetProfile = feedVm.loadUserProfile(targetUid)
@@ -998,8 +1300,16 @@ private fun MainNavHost(
                                 scope.launch { targetProfile = feedVm.loadUserProfile(targetUid) }
                             },
                             onMessagePeerClick = {
-                                roomsChatVm.startDirectChatWithUser(currentUser, loaded) { convId ->
-                                    navController.navigate("direct_chat/$convId")
+                                val existing = loadedConversations.firstOrNull {
+                                    targetUid in it.participantIds && currentUser.uid in it.participantIds
+                                }
+                                if (existing != null) {
+                                    roomsChatVm.openDirectConversation(existing.id)
+                                    navController.navigate("direct_chat/${existing.id}")
+                                } else {
+                                    roomsChatVm.startDirectChatWithUser(currentUser, loaded) { convId ->
+                                        navController.navigate("direct_chat/$convId")
+                                    }
                                 }
                             },
                             onUpdateBioAndName = { _, _, _ -> },
@@ -1021,7 +1331,33 @@ private fun MainNavHost(
                                 )
                             },
                             onDeleteClick = {},
-                            onLoadBookmarks = {}
+                            onLoadBookmarks = {},
+                            followsYou = targetUid in followerIds,
+                            isBlockedByMe = targetUid in blockedByMeIds,
+                            isBlockedByPeer = targetUid in blockedMeIds,
+                            onToggleBlock = {
+                                feedVm.toggleBlockUser(targetUid, loaded.fullName)
+                            },
+                            onReportUser = {
+                                pendingReport = PendingReportTarget(
+                                    targetType = ReportTargetType.USER,
+                                    targetId = targetUid,
+                                    parentId = "",
+                                    targetAuthorId = targetUid,
+                                    targetAuthorName = loaded.fullName,
+                                    preview = "إبلاغ عن الملف الشخصي"
+                                )
+                            },
+                            onReportPostImage = { post ->
+                                pendingReport = PendingReportTarget(
+                                    targetType = ReportTargetType.IMAGE,
+                                    targetId = post.id,
+                                    parentId = "post:${post.id}",
+                                    targetAuthorId = post.authorId,
+                                    targetAuthorName = post.authorName,
+                                    preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}"
+                                )
+                            }
                         )
                     }
                 }
@@ -1046,6 +1382,10 @@ private fun MainNavHost(
             val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
             val adsState by adminVm.adsState.collectAsStateWithLifecycle()
             val adminAdSettings by adminVm.adSettingsState.collectAsStateWithLifecycle()
+            val moderationLogsState by adminVm.moderationLogsState.collectAsStateWithLifecycle()
+            val moderationQueueState by adminVm.moderationQueueState.collectAsStateWithLifecycle()
+            val userWarningsState by adminVm.userWarningsState.collectAsStateWithLifecycle()
+            val moderationConfig by adminVm.moderationConfigState.collectAsStateWithLifecycle()
             val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
             val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
             AdminDashboardScreen(
@@ -1079,7 +1419,16 @@ private fun MainNavHost(
                 },
                 onToggleAdActive = { id, active -> adminVm.toggleAdActive(id, active) },
                 onDeleteAd = { adminVm.deleteAd(it) },
-                onSaveAdSettings = { adminVm.saveAdSettings(it) }
+                onSaveAdSettings = { adminVm.saveAdSettings(it) },
+                moderationLogsState = moderationLogsState,
+                moderationQueueState = moderationQueueState,
+                userWarningsState = userWarningsState,
+                moderationConfig = moderationConfig,
+                onApproveQueueItem = { adminVm.approveModerationQueueItem(it) },
+                onRejectAndDeleteQueueItem = { adminVm.rejectAndDeleteQueueItem(it) },
+                onLiftPenaltyAndApproveAppeal = { uid, reset -> adminVm.liftUserPenaltyAndApproveAppeal(uid, reset) },
+                onRejectAppeal = { adminVm.rejectUserAppeal(it) },
+                onSaveModerationConfig = { adminVm.saveModerationConfig(it) }
             )
         }
 
@@ -1177,6 +1526,53 @@ private fun MainNavHost(
             ad = interstitialAd,
             onAdClick = { sessionVm.recordAdClick(it.id) },
             onDismiss = { activeInterstitialAd = null }
+        )
+    }
+
+    if (showAppealDialog) {
+        var modalAppealText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAppealDialog = false },
+            title = { Text("تقديم اعتراض على التقييد") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "إذا كنت ترى أن التقييد أو التحذير كان بالخطأ، يمكنك إرسال توضيح ليراجعه المشرف.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate
+                    )
+                    OutlinedTextField(
+                        value = modalAppealText,
+                        onValueChange = { if (it.length <= 600) modalAppealText = it },
+                        label = { Text("نص الاعتراض") },
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("modal_appeal_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (modalAppealText.isNotBlank()) {
+                            sessionVm.submitModerationAppeal(modalAppealText) {
+                                showAppealDialog = false
+                            }
+                        }
+                    },
+                    enabled = modalAppealText.isNotBlank(),
+                    modifier = Modifier.testTag("modal_submit_appeal_button")
+                ) {
+                    Text("إرسال الاعتراض")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAppealDialog = false }) {
+                    Text("إلغاء")
+                }
+            }
         )
     }
 }

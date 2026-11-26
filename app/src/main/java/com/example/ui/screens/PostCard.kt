@@ -81,6 +81,7 @@ fun PostCard(
     onReportClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onEditClick: () -> Unit = {},
+    onReportImageClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -404,6 +405,12 @@ fun PostCard(
         FullscreenImageViewerDialog(
             imageBase64 = post.imageBase64,
             title = post.title.ifBlank { post.authorName },
+            onReportImage = onReportImageClick?.let { reportAction ->
+                {
+                    showFullImage = false
+                    reportAction()
+                }
+            },
             onDismiss = { showFullImage = false }
         )
     }

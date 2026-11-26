@@ -36,10 +36,35 @@ service cloud.firestore {
              (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function isTeacherOrAdmin() {
+      return isAdmin() ||
+             (isSignedIn() &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER');
+    }
+
     function isNotSuspended() {
       return isSignedIn() &&
              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended == false;
+    }
+
+    function isMutualFollow(uidA, uidB) {
+      return isValidId(uidA) && isValidId(uidB) && uidA != uidB &&
+             exists(/databases/$(database)/documents/follows/$(uidA + '_' + uidB)) &&
+             exists(/databases/$(database)/documents/follows/$(uidB + '_' + uidA));
+    }
+
+    function isBlockedBetween(uidA, uidB) {
+      return exists(/databases/$(database)/documents/blocked_users/$(uidA + '_' + uidB)) ||
+             exists(/databases/$(database)/documents/blocked_users/$(uidB + '_' + uidA));
+    }
+
+    function isMessagingRestricted(uid) {
+      return exists(/databases/$(database)/documents/user_warnings/$(uid)) && (
+        get(/databases/$(database)/documents/user_warnings/$(uid)).data.suspended == true ||
+        get(/databases/$(database)/documents/user_warnings/$(uid)).data.restrictedUntilMs > request.time.toMillis()
+      );
     }
 
     function isValidString(val, minLen, maxLen) {
@@ -217,7 +242,7 @@ service cloud.firestore {
     function isValidReport(data) {
       return isValidId(data.reporterId) &&
              isValidString(data.reporterName, 1, 90) &&
-             data.targetType in ['POST', 'COMMENT', 'CHAT_MESSAGE', 'ROOM_MESSAGE', 'DIRECT_MESSAGE'] &&
+             data.targetType in ['POST', 'COMMENT', 'CHAT_MESSAGE', 'ROOM_MESSAGE', 'DIRECT_MESSAGE', 'IMAGE', 'USER'] &&
              isValidString(data.targetId, 1, 128) &&
              (!('parentId' in data) || isValidString(data.parentId, 0, 128)) &&
              isValidId(data.targetAuthorId) &&
@@ -268,6 +293,72 @@ service cloud.firestore {
              data.interstitialEveryActions is int && data.interstitialEveryActions >= 1 && data.interstitialEveryActions <= 20 &&
              data.bannerRotateSeconds is int && data.bannerRotateSeconds >= 3 && data.bannerRotateSeconds <= 120 &&
              data.feedAdInterval is int && data.feedAdInterval >= 1 && data.feedAdInterval <= 15 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBlockedUser(data) {
+      return isValidId(data.blockerId) &&
+             isValidId(data.blockedId) &&
+             data.blockerId != data.blockedId &&
+             (!('blockedName' in data) || isValidString(data.blockedName, 0, 90)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidUserWarningStatus(data) {
+      return isValidId(data.uid) &&
+             (!('userName' in data) || isValidString(data.userName, 0, 90)) &&
+             data.warningsCount is int && data.warningsCount >= 0 && data.warningsCount <= 1000 &&
+             data.restrictedUntilMs is int && data.restrictedUntilMs >= 0 &&
+             data.suspended is bool &&
+             (!('lastViolationReason' in data) || isValidString(data.lastViolationReason, 0, 350)) &&
+             (!('lastViolationAtMs' in data) || (data.lastViolationAtMs is int && data.lastViolationAtMs >= 0)) &&
+             (!('appealText' in data) || isValidString(data.appealText, 0, 1000)) &&
+             data.appealStatus in ['NONE', 'PENDING', 'APPROVED', 'REJECTED'] &&
+             (!('appealSubmittedAtMs' in data) || (data.appealSubmittedAtMs is int && data.appealSubmittedAtMs >= 0)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidModerationLog(data) {
+      return isValidId(data.userId) &&
+             isValidString(data.userName, 1, 90) &&
+             data.contentType in ['TEXT', 'IMAGE'] &&
+             data.sourceLocation in ['DM', 'COHORT', 'ROOM', 'POST', 'COMMENT'] &&
+             data.decision in ['REJECTED', 'SEVERE_THREAT', 'SUSPICIOUS'] &&
+             (!('category' in data) || isValidString(data.category, 0, 60)) &&
+             isValidString(data.reason, 2, 350) &&
+             (!('contentPreview' in data) || isValidString(data.contentPreview, 0, 220)) &&
+             (!('severityScore' in data) || (data.severityScore is int && data.severityScore >= 0 && data.severityScore <= 10)) &&
+             (!('actionTaken' in data) || isValidString(data.actionTaken, 0, 40)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidModerationQueueItem(data) {
+      return isValidId(data.senderId) &&
+             isValidString(data.senderName, 1, 90) &&
+             (!('senderVerifiedTeacher' in data) || data.senderVerifiedTeacher is bool) &&
+             (!('senderWilaya' in data) || isValidString(data.senderWilaya, 0, 60)) &&
+             data.targetType in ['DM', 'COHORT', 'ROOM', 'POST', 'COMMENT'] &&
+             isValidString(data.targetParentId, 1, 128) &&
+             (!('peerUid' in data) || isValidString(data.peerUid, 0, 128)) &&
+             data.contentType in ['TEXT', 'IMAGE'] &&
+             (!('content' in data) || isValidString(data.content, 0, 4000)) &&
+             (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
+             (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
+             (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
+             (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
+             isValidString(data.reason, 2, 350) &&
+             (!('category' in data) || isValidString(data.category, 0, 60)) &&
+             (!('severityScore' in data) || (data.severityScore is int && data.severityScore >= 0 && data.severityScore <= 10)) &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidModerationConfig(data) {
+      return data.bannedWords is list && data.bannedWords.size() <= 500 &&
+             data.autoRestrictStrikes is int && data.autoRestrictStrikes >= 1 && data.autoRestrictStrikes <= 10 &&
+             data.autoSuspendStrikes is int && data.autoSuspendStrikes >= 2 && data.autoSuspendStrikes <= 20 &&
+             data.restrictionMinutes is int && data.restrictionMinutes >= 1 && data.restrictionMinutes <= 10080 &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -325,7 +416,14 @@ service cloud.firestore {
                             (incoming().followersCount == existing().followersCount - 1 &&
                              !existsAfter(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + userId)))
                           )) ||
-                         // Action 4: Admin moderates user
+                         // Action 4: Self-suspension escalation on severe threat / strike threshold (one-way lock only; cannot unsuspend self)
+                         (request.auth.uid == userId &&
+                          existing().suspended == false &&
+                          incoming().suspended == true &&
+                          incoming().role == existing().role &&
+                          incoming().verifiedTeacher == existing().verifiedTeacher &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['suspended', 'updatedAt'])) ||
+                         // Action 5: Admin moderates user
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['suspended', 'verifiedTeacher', 'updatedAt']))
                        );
@@ -393,13 +491,14 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(postId) &&
-                       incoming().authorId == request.auth.uid &&
                        incoming().likesCount == 0 &&
                        incoming().commentsCount == 0 &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'cohortKey', 'wilayaCode', 'subjectTag', 'content', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'title', 'postType', 'content', 'imageBase64', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
-                       isValidPost(incoming()) &&
-                       isNotSuspended();
+                       isValidPost(incoming()) && (
+                         (incoming().authorId == request.auth.uid && isNotSuspended() && !isMessagingRestricted(request.auth.uid)) ||
+                         isAdmin()
+                       );
 
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
@@ -430,12 +529,13 @@ service cloud.firestore {
         allow get, list: if isSignedIn();
         allow create: if isSignedIn() &&
                          isValidId(commentId) &&
-                         incoming().authorId == request.auth.uid &&
                          incoming().postId == postId &&
                          incoming().keys().hasAll(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
                          incoming().keys().hasOnly(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorSubject', 'content', 'createdAt']) &&
-                         isValidComment(incoming()) &&
-                         isNotSuspended();
+                         isValidComment(incoming()) && (
+                           (incoming().authorId == request.auth.uid && isNotSuspended() && !isMessagingRestricted(request.auth.uid)) ||
+                           isAdmin()
+                         );
         allow delete: if isSignedIn() && isValidId(commentId) && (request.auth.uid == existing().authorId || isAdmin());
       }
     }
@@ -461,10 +561,25 @@ service cloud.firestore {
                        followId == (request.auth.uid + '_' + incoming().targetId) &&
                        incoming().followerId == request.auth.uid &&
                        incoming().targetId != request.auth.uid &&
+                       !isBlockedBetween(request.auth.uid, incoming().targetId) &&
                        incoming().keys().hasAll(['followerId', 'targetId', 'createdAt']) &&
                        incoming().keys().hasOnly(['followerId', 'targetId', 'createdAt']) &&
                        isValidFollow(incoming());
       allow delete: if isSignedIn() && isValidId(followId) && existing().followerId == request.auth.uid;
+    }
+
+    match /blocked_users/{blockId} {
+      allow get: if isSignedIn() && isValidId(blockId);
+      allow list: if isSignedIn() && (resource.data.blockerId == request.auth.uid || resource.data.blockedId == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(blockId) &&
+                       blockId == (request.auth.uid + '_' + incoming().blockedId) &&
+                       incoming().blockerId == request.auth.uid &&
+                       incoming().blockedId != request.auth.uid &&
+                       incoming().keys().hasAll(['blockerId', 'blockedId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['blockerId', 'blockedId', 'blockedName', 'createdAt']) &&
+                       isValidBlockedUser(incoming());
+      allow delete: if isSignedIn() && isValidId(blockId) && existing().blockerId == request.auth.uid;
     }
 
     match /rooms/{roomId} {
@@ -504,14 +619,17 @@ service cloud.firestore {
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isBootstrappedAdmin());
         allow create: if isSignedIn() &&
                          isValidId(msgId) &&
-                         incoming().authorId == request.auth.uid &&
                          incoming().roomId == roomId &&
-                         (request.auth.uid in incoming().memberIds) &&
                          incoming().keys().hasAll(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'memberIds', 'createdAt']) &&
                          incoming().keys().hasOnly(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'memberIds', 'createdAt']) &&
-                         isValidRoomMessage(incoming()) &&
-                         isNotSuspended() &&
-                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds;
+                         isValidRoomMessage(incoming()) && (
+                           (incoming().authorId == request.auth.uid &&
+                            (request.auth.uid in incoming().memberIds) &&
+                            isNotSuspended() &&
+                            !isMessagingRestricted(request.auth.uid) &&
+                            request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds) ||
+                           isAdmin()
+                         );
         allow update: if isSignedIn() &&
                          isValidId(msgId) &&
                          isValidRoomMessage(incoming()) &&
@@ -522,6 +640,7 @@ service cloud.firestore {
                             incoming().diff(existing()).affectedKeys().hasOnly(['memberIds'])) ||
                            (request.auth.uid in existing().memberIds &&
                             isNotSuspended() &&
+                            !isMessagingRestricted(request.auth.uid) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['reactions']))
                          );
         allow delete: if isSignedIn() && isValidId(msgId) && (request.auth.uid == existing().authorId || isAdmin());
@@ -529,26 +648,37 @@ service cloud.firestore {
     }
 
     match /cohort_chats/{cohortId}/messages/{msgId} {
-      allow get: if isSignedIn() && isValidId(cohortId) && isValidId(msgId);
-      allow list: if isSignedIn() && isValidId(cohortId) && resource.data.cohortId == cohortId;
+      allow get: if isSignedIn() &&
+                    isValidId(cohortId) &&
+                    isValidId(msgId) &&
+                    (!cohortId.matches('^TG_.*') || isTeacherOrAdmin());
+      allow list: if isSignedIn() &&
+                     isValidId(cohortId) &&
+                     (!cohortId.matches('^TG_.*') || isTeacherOrAdmin());
       allow create: if isSignedIn() &&
                        isValidId(cohortId) &&
                        isValidId(msgId) &&
-                       incoming().authorId == request.auth.uid &&
+                       (!cohortId.matches('^TG_.*') || isTeacherOrAdmin()) &&
                        incoming().cohortId == cohortId &&
                        incoming().keys().hasAll(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
                        incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
-                       isValidCohortMessage(incoming()) &&
-                       isNotSuspended();
+                       isValidCohortMessage(incoming()) && (
+                         (incoming().authorId == request.auth.uid &&
+                          isNotSuspended() &&
+                          !isMessagingRestricted(request.auth.uid)) ||
+                         isAdmin()
+                       );
       allow update: if isSignedIn() &&
                        isValidId(cohortId) &&
                        isValidId(msgId) &&
+                       (!cohortId.matches('^TG_.*') || isTeacherOrAdmin()) &&
                        isValidCohortMessage(incoming()) &&
                        incoming().cohortId == existing().cohortId &&
                        incoming().authorId == existing().authorId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
-                       isNotSuspended();
+                       isNotSuspended() &&
+                       !isMessagingRestricted(request.auth.uid);
       allow delete: if isSignedIn() && isValidId(msgId) && (request.auth.uid == existing().authorId || isAdmin());
     }
 
@@ -557,22 +687,49 @@ service cloud.firestore {
              request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
     }
 
+    function isConvMutualAndUnblocked(convId) {
+      let parts = get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+      return parts.size() == 2 &&
+             isMutualFollow(parts[0], parts[1]) &&
+             !isBlockedBetween(parts[0], parts[1]);
+    }
+
     match /conversations/{convId} {
       allow get: if isSignedIn() && isValidId(convId) && (request.auth.uid in existing().participantIds || isAdmin());
       allow list: if isSignedIn() && (request.auth.uid in resource.data.participantIds || isBootstrappedAdmin());
       allow create: if isSignedIn() &&
                        isValidId(convId) &&
-                       request.auth.uid in incoming().participantIds &&
                        incoming().keys().hasAll(['participantIds', 'participantNames', 'lastMessageText', 'lastMessageAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['participantIds', 'participantNames', 'participantVerified', 'participantRoles', 'lastMessageText', 'lastSenderId', 'unreadBy', 'lastMessageAt', 'updatedAt']) &&
                        isValidDirectConversation(incoming()) &&
-                       isNotSuspended();
+                       isMutualFollow(incoming().participantIds[0], incoming().participantIds[1]) &&
+                       !isBlockedBetween(incoming().participantIds[0], incoming().participantIds[1]) && (
+                         (request.auth.uid in incoming().participantIds && isNotSuspended() && !isMessagingRestricted(request.auth.uid)) ||
+                         isAdmin()
+                       );
       allow update: if isSignedIn() &&
                        isValidId(convId) &&
-                       request.auth.uid in existing().participantIds &&
                        incoming().participantIds == existing().participantIds &&
-                       isValidDirectConversation(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['participantNames', 'participantVerified', 'participantRoles', 'lastMessageText', 'lastSenderId', 'unreadBy', 'lastMessageAt', 'updatedAt']);
+                       isValidDirectConversation(incoming()) && (
+                         // Case 1: Participant marks conversation read or syncs metadata without sending new message (allowed even if unfollowed/blocked!)
+                         (request.auth.uid in existing().participantIds &&
+                          incoming().lastMessageText == existing().lastMessageText &&
+                          incoming().lastSenderId == existing().lastSenderId &&
+                          incoming().lastMessageAt == existing().lastMessageAt &&
+                          incoming().unreadBy.size() <= existing().unreadBy.size() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantNames', 'participantVerified', 'participantRoles', 'unreadBy', 'updatedAt'])) ||
+                         // Case 2: Sending a new DM updates conversation summary -> REQUIRES mutual follow, no block, and not restricted
+                         (request.auth.uid in existing().participantIds &&
+                          isMutualFollow(existing().participantIds[0], existing().participantIds[1]) &&
+                          !isBlockedBetween(existing().participantIds[0], existing().participantIds[1]) &&
+                          isNotSuspended() &&
+                          !isMessagingRestricted(request.auth.uid) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantNames', 'participantVerified', 'participantRoles', 'lastMessageText', 'lastSenderId', 'unreadBy', 'lastMessageAt', 'updatedAt'])) ||
+                         // Case 3: Admin delivering approved moderation_queue DM
+                         (isAdmin() &&
+                          isMutualFollow(existing().participantIds[0], existing().participantIds[1]) &&
+                          !isBlockedBetween(existing().participantIds[0], existing().participantIds[1]))
+                       );
       allow delete: if isAdmin();
 
       match /messages/{msgId} {
@@ -580,13 +737,17 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(convId) &&
                          isValidId(msgId) &&
-                         isConvParticipant(convId) &&
-                         incoming().senderId == request.auth.uid &&
                          incoming().conversationId == convId &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'senderVerifiedTeacher', 'content', 'createdAt']) &&
                          incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'senderVerifiedTeacher', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
                          isValidDirectMessage(incoming()) &&
-                         isNotSuspended();
+                         isConvMutualAndUnblocked(convId) && (
+                           (isConvParticipant(convId) &&
+                            incoming().senderId == request.auth.uid &&
+                            isNotSuspended() &&
+                            !isMessagingRestricted(request.auth.uid)) ||
+                           isAdmin()
+                         );
         allow update: if isSignedIn() &&
                          isValidId(convId) &&
                          isValidId(msgId) &&
@@ -596,7 +757,8 @@ service cloud.firestore {
                          incoming().senderId == existing().senderId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
-                         isNotSuspended();
+                         isNotSuspended() &&
+                         !isMessagingRestricted(request.auth.uid);
         allow delete: if isSignedIn() && isValidId(convId) && isValidId(msgId) && ((isConvParticipant(convId) && existing().senderId == request.auth.uid) || isAdmin());
       }
     }
@@ -659,13 +821,86 @@ service cloud.firestore {
     }
 
     match /app_config/{configId} {
-      allow get: if isSignedIn() && configId == 'ad_settings';
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() &&
-                               configId == 'ad_settings' &&
-                               incoming().keys().hasAll(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
-                               isValidAdSettings(incoming());
+      allow get: if isSignedIn() && (configId == 'ad_settings' || configId == 'moderation_config');
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isAdmin() && (
+                               (configId == 'ad_settings' &&
+                                incoming().keys().hasAll(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
+                                incoming().keys().hasOnly(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
+                                isValidAdSettings(incoming())) ||
+                               (configId == 'moderation_config' &&
+                                incoming().keys().hasAll(['bannedWords', 'autoRestrictStrikes', 'autoSuspendStrikes', 'restrictionMinutes', 'updatedAt']) &&
+                                incoming().keys().hasOnly(['bannedWords', 'autoRestrictStrikes', 'autoSuspendStrikes', 'restrictionMinutes', 'updatedAt']) &&
+                                isValidModerationConfig(incoming()))
+                             );
+      allow delete: if isAdmin();
+    }
+
+    match /user_warnings/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       incoming().uid == userId &&
+                       incoming().keys().hasAll(['uid', 'warningsCount', 'restrictedUntilMs', 'suspended', 'appealStatus', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'userName', 'warningsCount', 'restrictedUntilMs', 'suspended', 'lastViolationReason', 'lastViolationAtMs', 'appealText', 'appealStatus', 'appealSubmittedAtMs', 'updatedAt']) &&
+                       isValidUserWarningStatus(incoming()) && (
+                         (request.auth.uid == userId && incoming().warningsCount <= 1 && incoming().appealStatus == 'NONE') ||
+                         isAdmin()
+                       );
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       incoming().uid == existing().uid &&
+                       isValidUserWarningStatus(incoming()) && (
+                         // Action 1: Admin manages strikes, suspension, restriction, and appeals
+                         isAdmin() ||
+                         // Action 2: Owner submits appeal on active restriction/suspension (cannot lift own penalty!)
+                         (request.auth.uid == userId &&
+                          incoming().warningsCount == existing().warningsCount &&
+                          incoming().restrictedUntilMs == existing().restrictedUntilMs &&
+                          incoming().suspended == existing().suspended &&
+                          incoming().appealStatus == 'PENDING' &&
+                          incoming().appealText.size() >= 3 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['appealText', 'appealStatus', 'appealSubmittedAtMs', 'updatedAt'])) ||
+                         // Action 3: Owner logs progressive violation strike (monotonic only; cannot reduce/clear penalties)
+                         (request.auth.uid == userId &&
+                          incoming().warningsCount >= existing().warningsCount &&
+                          incoming().warningsCount <= existing().warningsCount + 1 &&
+                          incoming().restrictedUntilMs >= existing().restrictedUntilMs &&
+                          (existing().suspended == false || incoming().suspended == true) &&
+                          incoming().appealStatus == existing().appealStatus &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'warningsCount', 'restrictedUntilMs', 'suspended', 'lastViolationReason', 'lastViolationAtMs', 'updatedAt']))
+                       );
+      allow delete: if isAdmin();
+    }
+
+    match /moderation_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'userName', 'contentType', 'sourceLocation', 'decision', 'reason', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userName', 'contentType', 'sourceLocation', 'decision', 'category', 'reason', 'contentPreview', 'severityScore', 'actionTaken', 'createdAt']) &&
+                       isValidModerationLog(incoming());
+      allow update, delete: if isAdmin();
+    }
+
+    match /moderation_queue/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && (existing().senderId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.senderId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(itemId) &&
+                       incoming().senderId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['senderId', 'senderName', 'targetType', 'targetParentId', 'contentType', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['senderId', 'senderName', 'senderVerifiedTeacher', 'senderWilaya', 'targetType', 'targetParentId', 'peerUid', 'contentType', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reason', 'category', 'severityScore', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidModerationQueueItem(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(itemId) &&
+                       isValidModerationQueueItem(incoming()) &&
+                       incoming().senderId == existing().senderId &&
+                       incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin();
     }
   }

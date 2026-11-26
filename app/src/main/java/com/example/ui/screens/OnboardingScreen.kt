@@ -90,11 +90,17 @@ fun OnboardingScreen(
     var selectedLevel by remember { mutableStateOf(AlgerianData.levels.last()) } // 3AS
     var selectedStream by remember { mutableStateOf(AlgerianData.upperSecondaryStreams.first()) }
     var selectedCycle by remember { mutableStateOf(AlgerianData.teacherCycles[1]) } // ثانوي
+    var selectedTeacherLevel by remember {
+        mutableStateOf(AlgerianData.teacherLevelsForCycle(AlgerianData.teacherCycles[1]).last())
+    }
     var selectedSubject by remember { mutableStateOf(AlgerianData.subjects.first()) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val availableStreams = remember(selectedLevel.code) {
         AlgerianData.streamsForLevel(selectedLevel.code)
+    }
+    val availableTeacherLevels = remember(selectedCycle) {
+        AlgerianData.teacherLevelsForCycle(selectedCycle)
     }
 
     Box(
@@ -244,8 +250,24 @@ fun OnboardingScreen(
                                 label = "الطور التعليمي",
                                 selectedText = selectedCycle,
                                 options = AlgerianData.teacherCycles,
-                                onOptionSelected = { idx -> selectedCycle = AlgerianData.teacherCycles[idx] },
+                                onOptionSelected = { idx ->
+                                    val newCycle = AlgerianData.teacherCycles[idx]
+                                    selectedCycle = newCycle
+                                    selectedTeacherLevel = AlgerianData.teacherLevelsForCycle(newCycle).last()
+                                },
                                 testTag = "cycle_dropdown"
+                            )
+
+                            SelectorDropdown(
+                                label = "المستوى الدراسي الذي تدرّسه",
+                                selectedText = if (selectedTeacherLevel in availableTeacherLevels) {
+                                    selectedTeacherLevel.labelAr
+                                } else {
+                                    availableTeacherLevels.last().labelAr
+                                },
+                                options = availableTeacherLevels.map { it.labelAr },
+                                onOptionSelected = { idx -> selectedTeacherLevel = availableTeacherLevels[idx] },
+                                testTag = "teacher_level_dropdown"
                             )
 
                             SelectorDropdown(
@@ -272,7 +294,7 @@ fun OnboardingScreen(
                                         tint = EmeraldGreen
                                     )
                                     Text(
-                                        text = "ستحصل تلقائياً على شارة أستاذ موثق، ويمكنك إضافة مختلف التلاميذ لغرفك واختيار السنة والشعبة عند نشر كل درس أو ملخص.",
+                                        text = "ستحصل تلقائياً على شارة أستاذ موثق، وتنضم مباشرة إلى مجموعة أساتذة $selectedSubject (${selectedTeacherLevel.code}) للتعاون وتبادل المواضيع مع الأساتذة، بالإضافة إلى غرفك الخاصة.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = Color(0xFF065F46)
                                     )
@@ -296,7 +318,15 @@ fun OnboardingScreen(
                                     return@Button
                                 }
                                 localError = null
-                                val finalLevel = if (role == UserRole.STUDENT) selectedLevel.code else ""
+                                val finalLevel = if (role == UserRole.STUDENT) {
+                                    selectedLevel.code
+                                } else {
+                                    if (selectedTeacherLevel in availableTeacherLevels) {
+                                        selectedTeacherLevel.code
+                                    } else {
+                                        availableTeacherLevels.last().code
+                                    }
+                                }
                                 val finalStream = if (role == UserRole.STUDENT && availableStreams.isNotEmpty()) {
                                     if (selectedStream in availableStreams) selectedStream else availableStreams.first()
                                 } else ""
@@ -305,7 +335,7 @@ fun OnboardingScreen(
                                 val cohortKey = if (role == UserRole.STUDENT) {
                                     AlgerianData.cohortKeyForStudent(finalLevel, finalStream)
                                 } else {
-                                    AlgerianData.cohortKeyForTeacher(finalCycle, finalSubject)
+                                    AlgerianData.cohortKeyForTeacher(finalCycle, finalSubject, finalLevel)
                                 }
                                 onComplete(
                                     firstName,

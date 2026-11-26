@@ -3,6 +3,8 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
+import com.example.data.QueuedForModerationNotice
+import com.example.model.AlgerianData
 import com.example.model.CohortMessage
 import com.example.model.DirectConversation
 import com.example.model.DirectMessage
@@ -66,6 +68,23 @@ class RoomsChatViewModel(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل الدردشة العامة"))
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    private val _activeTeacherGroupId = MutableStateFlow("TG_MATH_3AS")
+    val activeTeacherGroupId: StateFlow<String> = _activeTeacherGroupId.asStateFlow()
+
+    val teacherGroupMessagesState: StateFlow<UiState<List<CohortMessage>>> = _activeTeacherGroupId
+        .flatMapLatest { groupId ->
+            repository.observeCohortMessages(groupId)
+                .map<List<CohortMessage>, UiState<List<CohortMessage>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل مجموعة الأساتذة"))
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -156,6 +175,20 @@ class RoomsChatViewModel(
     fun setCohortId(cohortId: String) {
         if (cohortId.isNotBlank()) {
             _activeCohortId.value = cohortId
+        }
+    }
+
+    fun setTeacherGroup(subject: String, levelCode: String) {
+        _activeTeacherGroupId.value = AlgerianData.teacherGroupId(subject, levelCode)
+    }
+
+    fun syncTeacherGroupFromProfile(profile: UserProfile) {
+        if (profile.isTeacherRole) {
+            val fallbackLevel = if (profile.cycle == "متوسط") "4AM" else "3AS"
+            setTeacherGroup(
+                subject = profile.subject,
+                levelCode = profile.level.ifBlank { fallbackLevel }
+            )
         }
     }
 
@@ -288,7 +321,10 @@ class RoomsChatViewModel(
                 replyToPreview = replyToPreview
             )
             res.onSuccess { onSent() }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة" }
+                .onFailure { err ->
+                    if (err is QueuedForModerationNotice) onSent()
+                    _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                }
         }
     }
 
@@ -327,7 +363,10 @@ class RoomsChatViewModel(
                 replyToPreview = replyToPreview
             )
             res.onSuccess { onSent() }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة" }
+                .onFailure { err ->
+                    if (err is QueuedForModerationNotice) onSent()
+                    _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                }
         }
     }
 
@@ -341,6 +380,48 @@ class RoomsChatViewModel(
     fun deleteCohortMessage(msgId: String) {
         viewModelScope.launch {
             repository.deleteCohortMessage(_activeCohortId.value, msgId)
+                .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
+        }
+    }
+
+    fun sendTeacherGroupMessage(
+        author: UserProfile,
+        content: String,
+        imageBase64: String = "",
+        replyToId: String = "",
+        replyToAuthorName: String = "",
+        replyToPreview: String = "",
+        onSent: () -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.sendCohortMessage(
+                cohortId = _activeTeacherGroupId.value,
+                author = author,
+                content = content,
+                imageBase64 = imageBase64,
+                replyToId = replyToId,
+                replyToAuthorName = replyToAuthorName,
+                replyToPreview = replyToPreview
+            )
+            res.onSuccess { onSent() }
+                .onFailure { err ->
+                    if (err is QueuedForModerationNotice) onSent()
+                    _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                }
+        }
+    }
+
+    fun toggleTeacherGroupReaction(msg: CohortMessage, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleCohortMessageReaction(_activeTeacherGroupId.value, msg.id, msg.reactions, emoji)
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
+        }
+    }
+
+    fun deleteTeacherGroupMessage(msgId: String) {
+        viewModelScope.launch {
+            repository.deleteCohortMessage(_activeTeacherGroupId.value, msgId)
                 .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
         }
@@ -369,7 +450,10 @@ class RoomsChatViewModel(
                 replyToPreview = replyToPreview
             )
             res.onSuccess { onSent() }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة" }
+                .onFailure { err ->
+                    if (err is QueuedForModerationNotice) onSent()
+                    _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                }
         }
     }
 

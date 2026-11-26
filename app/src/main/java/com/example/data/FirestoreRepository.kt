@@ -11,6 +11,7 @@ import com.example.model.CohortMessage
 import com.example.model.Comment
 import com.example.model.DirectConversation
 import com.example.model.DirectMessage
+import com.example.model.ModerationSourceLocation
 import com.example.model.NotificationType
 import com.example.model.Post
 import com.example.model.PrivateRoom
@@ -41,10 +42,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
+class QueuedForModerationNotice(message: String) : Exception(message)
+
 class FirestoreRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    private val moderationRepo = ModerationRepository(db, auth)
+
+    fun moderation(): ModerationRepository = moderationRepo
+
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -401,6 +408,20 @@ class FirestoreRepository(
             require(cleanContent.isNotEmpty()) { "لا يمكن نشر منشور فارغ" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
 
+            when (val gate = moderationRepo.evaluateAndEnforce(
+                sender = author,
+                sourceLocation = ModerationSourceLocation.POST,
+                targetParentId = resolvedCohort,
+                textContent = "$cleanTitle\n$cleanContent",
+                imageBase64 = imageBase64
+            )) {
+                is ModerationGateOutcome.Rejected ->
+                    return Result.failure(IllegalStateException(gate.reasonAr))
+                is ModerationGateOutcome.QueuedForReview ->
+                    return Result.failure(QueuedForModerationNotice(gate.noticeAr))
+                ModerationGateOutcome.Approved -> Unit
+            }
+
             val postRef = db.collection("posts").document()
             docPath = postRef.path
             val payload = mutableMapOf<String, Any>(
@@ -724,6 +745,19 @@ class FirestoreRepository(
             val clean = content.trim().take(1500)
             require(clean.isNotEmpty()) { "يرجى كتابة تعليق" }
 
+            when (val gate = moderationRepo.evaluateAndEnforce(
+                sender = author,
+                sourceLocation = ModerationSourceLocation.COMMENT,
+                targetParentId = post.id,
+                textContent = clean
+            )) {
+                is ModerationGateOutcome.Rejected ->
+                    return Result.failure(IllegalStateException(gate.reasonAr))
+                is ModerationGateOutcome.QueuedForReview ->
+                    return Result.failure(QueuedForModerationNotice(gate.noticeAr))
+                ModerationGateOutcome.Approved -> Unit
+            }
+
             val commentRef = db.collection("posts").document(post.id)
                 .collection("comments").document()
             val batch = db.batch()
@@ -961,6 +995,23 @@ class FirestoreRepository(
             require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
 
+            when (val gate = moderationRepo.evaluateAndEnforce(
+                sender = author,
+                sourceLocation = ModerationSourceLocation.ROOM,
+                targetParentId = room.id,
+                textContent = clean,
+                imageBase64 = imageBase64,
+                replyToId = replyToId,
+                replyToAuthorName = replyToAuthorName,
+                replyToPreview = replyToPreview
+            )) {
+                is ModerationGateOutcome.Rejected ->
+                    return Result.failure(IllegalStateException(gate.reasonAr))
+                is ModerationGateOutcome.QueuedForReview ->
+                    return Result.failure(QueuedForModerationNotice(gate.noticeAr))
+                ModerationGateOutcome.Approved -> Unit
+            }
+
             val ref = db.collection("rooms").document(room.id).collection("messages").document()
             val members = if (uid in room.memberIds) room.memberIds else room.memberIds + uid
             val payload = mutableMapOf<String, Any>(
@@ -1068,6 +1119,23 @@ class FirestoreRepository(
             val clean = content.trim().take(1500)
             require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+
+            when (val gate = moderationRepo.evaluateAndEnforce(
+                sender = author,
+                sourceLocation = ModerationSourceLocation.COHORT,
+                targetParentId = cohortId,
+                textContent = clean,
+                imageBase64 = imageBase64,
+                replyToId = replyToId,
+                replyToAuthorName = replyToAuthorName,
+                replyToPreview = replyToPreview
+            )) {
+                is ModerationGateOutcome.Rejected ->
+                    return Result.failure(IllegalStateException(gate.reasonAr))
+                is ModerationGateOutcome.QueuedForReview ->
+                    return Result.failure(QueuedForModerationNotice(gate.noticeAr))
+                ModerationGateOutcome.Approved -> Unit
+            }
 
             val ref = db.collection("cohort_chats").document(cohortId)
                 .collection("messages").document()
@@ -1207,6 +1275,13 @@ class FirestoreRepository(
                 peerUser.uid to peerUser.role
             )
             if (!existing.exists()) {
+                val mutualCheck = moderationRepo.checkMutualFollowAndUnblocked(peerUser.uid)
+                if (mutualCheck.isFailure) {
+                    return Result.failure(
+                        mutualCheck.exceptionOrNull()
+                            ?: IllegalStateException("لا يمكنك إرسال رسالة لهذا المستخدم حتى يقوم بمتابعتك أيضاً.")
+                    )
+                }
                 docRef.set(
                     mapOf(
                         "participantIds" to participants,
@@ -1294,6 +1369,34 @@ class FirestoreRepository(
             val clean = content.trim().take(2000)
             require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+
+            // 1. التحقق من المتابعة المتبادلة وعدم الحظر
+            val mutualCheck = moderationRepo.checkMutualFollowAndUnblocked(peerUid)
+            if (mutualCheck.isFailure) {
+                return Result.failure(
+                    mutualCheck.exceptionOrNull()
+                        ?: IllegalStateException("لا يمكنك إرسال رسالة لهذا المستخدم حتى يقوم بمتابعتك أيضاً.")
+                )
+            }
+
+            // 2. فحص النص والصورة قبل السماح بالنشر أو العرض للمستلم
+            when (val gate = moderationRepo.evaluateAndEnforce(
+                sender = sender,
+                sourceLocation = ModerationSourceLocation.DM,
+                targetParentId = convId,
+                peerUid = peerUid,
+                textContent = clean,
+                imageBase64 = imageBase64,
+                replyToId = replyToId,
+                replyToAuthorName = replyToAuthorName,
+                replyToPreview = replyToPreview
+            )) {
+                is ModerationGateOutcome.Rejected ->
+                    return Result.failure(IllegalStateException(gate.reasonAr))
+                is ModerationGateOutcome.QueuedForReview ->
+                    return Result.failure(QueuedForModerationNotice(gate.noticeAr))
+                ModerationGateOutcome.Approved -> Unit
+            }
 
             val convRef = db.collection("conversations").document(convId)
             val msgRef = convRef.collection("messages").document()
@@ -1525,6 +1628,45 @@ class FirestoreRepository(
                         batch.delete(
                             db.collection("conversations").document(report.parentId)
                                 .collection("messages").document(report.targetId)
+                        )
+                    }
+                }
+                ReportTargetType.IMAGE.name -> {
+                    when {
+                        report.parentId.startsWith("dm:") && report.targetId.isNotBlank() -> {
+                            val cid = report.parentId.removePrefix("dm:")
+                            batch.delete(
+                                db.collection("conversations").document(cid)
+                                    .collection("messages").document(report.targetId)
+                            )
+                        }
+                        report.parentId.startsWith("room:") && report.targetId.isNotBlank() -> {
+                            val rid = report.parentId.removePrefix("room:")
+                            batch.delete(
+                                db.collection("rooms").document(rid)
+                                    .collection("messages").document(report.targetId)
+                            )
+                        }
+                        report.parentId.startsWith("cohort:") && report.targetId.isNotBlank() -> {
+                            val chId = report.parentId.removePrefix("cohort:")
+                            batch.delete(
+                                db.collection("cohort_chats").document(chId)
+                                    .collection("messages").document(report.targetId)
+                            )
+                        }
+                        report.targetId.isNotBlank() -> {
+                            batch.delete(db.collection("posts").document(report.targetId))
+                        }
+                    }
+                }
+                ReportTargetType.USER.name -> {
+                    if (report.targetAuthorId.isNotBlank()) {
+                        batch.update(
+                            db.collection("users").document(report.targetAuthorId),
+                            mapOf(
+                                "suspended" to true,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
                     }
                 }

@@ -16,7 +16,9 @@ enum class ReportTargetType {
     COMMENT,
     CHAT_MESSAGE,
     ROOM_MESSAGE,
-    DIRECT_MESSAGE
+    DIRECT_MESSAGE,
+    IMAGE,
+    USER
 }
 
 enum class ReportStatus {
@@ -352,5 +354,143 @@ data class AdSettings(
     val feedAdInterval: Long = 3L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+enum class MutualFollowStatus(val labelAr: String) {
+    NONE("غير متابع"),
+    FOLLOWING_ONLY("تتابعه"),
+    FOLLOWS_YOU("يتابعك"),
+    MUTUAL("متابعة متبادلة")
+}
+
+fun computeMutualFollowStatus(isFollowing: Boolean, followsYou: Boolean): MutualFollowStatus {
+    return when {
+        isFollowing && followsYou -> MutualFollowStatus.MUTUAL
+        isFollowing -> MutualFollowStatus.FOLLOWING_ONLY
+        followsYou -> MutualFollowStatus.FOLLOWS_YOU
+        else -> MutualFollowStatus.NONE
+    }
+}
+
+enum class ModerationDecision(val labelAr: String) {
+    SAFE("آمن"),
+    SUSPICIOUS("مشكوك فيه (للمراجعة)"),
+    REJECTED("مرفوض"),
+    SEVERE_THREAT("تهديد خطير")
+}
+
+enum class ModerationContentType {
+    TEXT,
+    IMAGE
+}
+
+enum class ModerationSourceLocation(val labelAr: String) {
+    DM("رسالة خاصة"),
+    COHORT("دردشة الشعبة"),
+    ROOM("غرفة خاصة"),
+    POST("منشور"),
+    COMMENT("تعليق")
+}
+
+enum class AppealStatus(val labelAr: String) {
+    NONE("بدون اعتراض"),
+    PENDING("قيد المراجعة"),
+    APPROVED("مقبول"),
+    REJECTED("مرفوض")
+}
+
+enum class ModerationQueueStatus {
+    PENDING,
+    APPROVED,
+    REJECTED
+}
+
+@Keep
+@IgnoreExtraProperties
+data class BlockedUser(
+    @DocumentId val id: String = "",
+    val blockerId: String = "",
+    val blockedId: String = "",
+    val blockedName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserWarningStatus(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val userName: String = "",
+    val warningsCount: Long = 0L,
+    val restrictedUntilMs: Long = 0L,
+    val suspended: Boolean = false,
+    val lastViolationReason: String = "",
+    val lastViolationAtMs: Long = 0L,
+    val appealText: String = "",
+    val appealStatus: String = AppealStatus.NONE.name,
+    val appealSubmittedAtMs: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isCurrentlyRestricted(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return suspended || (restrictedUntilMs > nowMs)
+    }
+
+    fun remainingRestrictionMinutes(nowMs: Long = System.currentTimeMillis()): Long {
+        if (restrictedUntilMs <= nowMs) return 0L
+        return ((restrictedUntilMs - nowMs) / 60_000L).coerceAtLeast(1L)
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ModerationLogEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val contentType: String = ModerationContentType.TEXT.name,
+    val sourceLocation: String = ModerationSourceLocation.DM.name,
+    val decision: String = ModerationDecision.REJECTED.name,
+    val category: String = "",
+    val reason: String = "",
+    val contentPreview: String = "",
+    val severityScore: Long = 0L,
+    val actionTaken: String = "WARNING",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ModerationQueueItem(
+    @DocumentId val id: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderVerifiedTeacher: Boolean = false,
+    val senderWilaya: String = "",
+    val targetType: String = ModerationSourceLocation.DM.name,
+    val targetParentId: String = "",
+    val peerUid: String = "",
+    val contentType: String = ModerationContentType.TEXT.name,
+    val content: String = "",
+    val imageBase64: String = "",
+    val replyToId: String = "",
+    val replyToAuthorName: String = "",
+    val replyToPreview: String = "",
+    val reason: String = "",
+    val category: String = "",
+    val severityScore: Long = 0L,
+    val status: String = ModerationQueueStatus.PENDING.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ModerationConfig(
+    val bannedWords: List<String> = emptyList(),
+    val autoRestrictStrikes: Long = 2L,
+    val autoSuspendStrikes: Long = 4L,
+    val restrictionMinutes: Long = 15L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 
 

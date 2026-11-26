@@ -165,7 +165,53 @@ object AlgerianData {
         }
     }
 
-    fun cohortKeyForTeacher(cycle: String, subject: String): String {
+    fun teacherLevelsForCycle(cycle: String): List<EducationLevel> {
+        return if (cycle == "متوسط") {
+            levels.filter { !it.isSecondary }
+        } else {
+            levels.filter { it.isSecondary }
+        }
+    }
+
+    fun levelLabelAr(levelCode: String): String {
+        return levels.firstOrNull { it.code == levelCode }?.labelAr ?: levelCode
+    }
+
+    fun subjectAsciiCode(subject: String): String = when {
+        subject.contains("رياضيات") -> "MATH"
+        subject.contains("فيزياء") -> "PHYS"
+        subject.contains("علوم طبيعية") -> "SCI"
+        subject.contains("لغة عربية") -> "AR"
+        subject.contains("فلسفة") -> "PHILO"
+        subject.contains("لغات") -> "LANG"
+        subject.contains("تاريخ") -> "HIST"
+        subject.contains("إسلامية") -> "ISL"
+        subject.contains("تسيير") -> "GEST"
+        subject.contains("هندسة") -> "TECH"
+        subject.contains("معلوماتية") -> "INFO"
+        else -> "GEN"
+    }
+
+    fun teacherGroupId(subject: String, levelCode: String): String {
+        val cleanLevel = levelCode.trim().uppercase()
+        val safeLevel = if (cleanLevel in listOf("1AM", "2AM", "3AM", "4AM", "1AS", "2AS", "3AS")) {
+            cleanLevel
+        } else {
+            "3AS"
+        }
+        return "TG_${subjectAsciiCode(subject)}_$safeLevel"
+    }
+
+    fun teacherGroupLabel(subject: String, levelCode: String): String {
+        val cleanSubj = subject.ifBlank { subjects.first() }
+        val cleanLevel = levelCode.ifBlank { "3AS" }
+        return "أساتذة $cleanSubj • ${levelLabelAr(cleanLevel)}"
+    }
+
+    fun cohortKeyForTeacher(cycle: String, subject: String, levelCode: String = ""): String {
+        val cleanLevel = levelCode.trim()
+        if (cleanLevel in listOf("1AM", "2AM", "3AM", "4AM")) return cleanLevel
+        if (cleanLevel in listOf("1AS", "2AS", "3AS")) return "${cleanLevel}_SCI"
         return if (cycle == "متوسط") "4AM" else "3AS_SCI"
     }
 

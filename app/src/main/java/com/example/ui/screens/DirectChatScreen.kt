@@ -1,27 +1,39 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -43,11 +55,15 @@ import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.DividerGray
+import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.UserAvatar
+import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.theme.formatChatTimeAr
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,12 +77,21 @@ fun DirectChatScreen(
     onSendMessage: (peerUid: String, content: String, imageBase64: String, reply: PendingChatReply?, onSent: () -> Unit) -> Unit,
     onReactMessage: (DirectMessage, String) -> Unit,
     onDeleteMessage: (String) -> Unit,
-    onReportMessage: (DirectMessage) -> Unit
+    onReportMessage: (DirectMessage) -> Unit,
+    canSendMessage: Boolean = true,
+    disabledReasonMessage: String = "",
+    isBlockedByMe: Boolean = false,
+    showFollowBackButton: Boolean = false,
+    onFollowBackClick: () -> Unit = {},
+    onToggleBlockUser: () -> Unit = {},
+    onReportUser: () -> Unit = {},
+    onReportImage: (DirectMessage) -> Unit = {},
+    onOpenAppealClick: (() -> Unit)? = null
 ) {
     var messageText by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<PendingChatReply?>(null) }
-    var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var previewImageMsg by remember { mutableStateOf<DirectMessage?>(null) }
     val listState = rememberLazyListState()
 
     val conv = (conversationState as? UiState.Success)?.data
@@ -107,35 +132,133 @@ fun DirectChatScreen(
                             )
                         }
                     },
+                    actions = {
+                        if (peerUid.isNotBlank()) {
+                            IconButton(
+                                onClick = onToggleBlockUser,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("dm_block_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Block,
+                                    contentDescription = if (isBlockedByMe) "إلغاء الحظر" else "حظر المستخدم",
+                                    tint = if (isBlockedByMe) EmeraldGreen else DangerRed
+                                )
+                            }
+                            IconButton(
+                                onClick = onReportUser,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("dm_report_user_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Flag,
+                                    contentDescription = "إبلاغ عن المستخدم",
+                                    tint = MutedSlate
+                                )
+                            }
+                        }
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
                 )
                 HorizontalDivider(color = DividerGray)
             }
         },
         bottomBar = {
-            MessengerChatComposer(
-                value = messageText,
-                onValueChange = { if (it.length <= 2000) messageText = it },
-                placeholder = "رسالة...",
-                inputTag = "direct_chat_input",
-                sendButtonTag = "send_direct_chat_button",
-                selectedImageBase64 = attachedImageBase64,
-                onImageSelected = { attachedImageBase64 = it },
-                replyTarget = replyTarget,
-                onClearReply = { replyTarget = null },
-                onSend = {
-                    if (messageText.isNotBlank() || attachedImageBase64.isNotBlank()) {
-                        onSendMessage(peerUid, messageText, attachedImageBase64, replyTarget) {
-                            messageText = ""
-                            attachedImageBase64 = ""
-                            replyTarget = null
+            if (canSendMessage) {
+                MessengerChatComposer(
+                    value = messageText,
+                    onValueChange = { if (it.length <= 2000) messageText = it },
+                    placeholder = "رسالة...",
+                    inputTag = "direct_chat_input",
+                    sendButtonTag = "send_direct_chat_button",
+                    selectedImageBase64 = attachedImageBase64,
+                    onImageSelected = { attachedImageBase64 = it },
+                    replyTarget = replyTarget,
+                    onClearReply = { replyTarget = null },
+                    onSend = {
+                        if (messageText.isNotBlank() || attachedImageBase64.isNotBlank()) {
+                            onSendMessage(peerUid, messageText, attachedImageBase64, replyTarget) {
+                                messageText = ""
+                                attachedImageBase64 = ""
+                                replyTarget = null
+                            }
+                        }
+                    },
+                    onQuickLike = {
+                        onSendMessage(peerUid, "❤️", "", null) {}
+                    }
+                )
+            } else {
+                Surface(
+                    color = WarningAmberContainer,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .testTag("dm_locked_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = DangerRed,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = disabledReasonMessage.ifBlank {
+                                    "لا يمكنك إرسال رسالة لهذا المستخدم حتى يقوم بمتابعتك أيضاً."
+                                },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = SlateText,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (showFollowBackButton) {
+                                Button(
+                                    onClick = onFollowBackClick,
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("dm_follow_back_button")
+                                ) {
+                                    Text("متابعة")
+                                }
+                            }
+                            if (isBlockedByMe) {
+                                OutlinedButton(
+                                    onClick = onToggleBlockUser,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("dm_unblock_banner_button")
+                                ) {
+                                    Text("إلغاء الحظر", color = DangerRed)
+                                }
+                            }
+                            if (onOpenAppealClick != null) {
+                                OutlinedButton(
+                                    onClick = onOpenAppealClick,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("dm_appeal_button")
+                                ) {
+                                    Text("تقديم اعتراض", color = RoyalBlue)
+                                }
+                            }
                         }
                     }
-                },
-                onQuickLike = {
-                    onSendMessage(peerUid, "❤️", "", null) {}
                 }
-            )
+            }
         }
     ) { padding ->
         Box(
@@ -219,7 +342,7 @@ fun DirectChatScreen(
                                     onAuthorClick = if (!isMine && peerUid.isNotBlank()) {
                                         { onPeerProfileClick(peerUid) }
                                     } else null,
-                                    onImagePreview = { b64, title -> previewImagePair = b64 to title },
+                                    onImagePreview = { _, _ -> previewImageMsg = msg },
                                     onReact = { emoji -> onReactMessage(msg, emoji) },
                                     onReplyClick = {
                                         replyTarget = PendingChatReply(
@@ -231,6 +354,9 @@ fun DirectChatScreen(
                                     onDeleteClick = if (isMine) {
                                         { onDeleteMessage(msg.id) }
                                     } else null,
+                                    onReportImage = if (msg.imageBase64.isNotBlank()) {
+                                        { onReportImage(msg) }
+                                    } else null,
                                     onReportClick = { onReportMessage(msg) }
                                 )
                             }
@@ -241,11 +367,17 @@ fun DirectChatScreen(
         }
     }
 
-    previewImagePair?.let { (b64, title) ->
-        FullscreenImageViewerDialog(
-            imageBase64 = b64,
-            title = title,
-            onDismiss = { previewImagePair = null }
-        )
+    previewImageMsg?.let { msg ->
+        if (msg.imageBase64.isNotBlank()) {
+            FullscreenImageViewerDialog(
+                imageBase64 = msg.imageBase64,
+                title = msg.senderName,
+                onReportImage = {
+                    previewImageMsg = null
+                    onReportImage(msg)
+                },
+                onDismiss = { previewImageMsg = null }
+            )
+        }
     }
 }

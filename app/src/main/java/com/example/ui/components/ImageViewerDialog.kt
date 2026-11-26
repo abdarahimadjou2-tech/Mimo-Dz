@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +68,7 @@ import kotlinx.coroutines.launch
 fun FullscreenImageViewerDialog(
     imageBase64: String,
     title: String = "معاينة الصورة",
+    onReportImage: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -193,6 +195,27 @@ fun FullscreenImageViewerDialog(
                         .weight(1f)
                         .padding(horizontal = 12.dp)
                 )
+
+                if (onReportImage != null) {
+                    Surface(
+                        color = Color(0xFFB91C1C).copy(alpha = 0.85f),
+                        shape = CircleShape,
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        IconButton(
+                            onClick = onReportImage,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("image_viewer_report_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Flag,
+                                contentDescription = "الإبلاغ عن الصورة",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
 
                 Button(
                     onClick = {

@@ -1,4 +1,4 @@
-name: Build MIMO DZ APK
+name: Build MIMO DZ APK & AAB
 
 on:
   push:
@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  build-apk:
-    name: Build & Package Debug APK
+  build-android:
+    name: Test, Build APK & Bundle AAB
     runs-on: ubuntu-latest
 
     steps:
@@ -42,11 +42,15 @@ jobs:
       - name: Prepare Signing Keystore and Config Files
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           else
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
           fi
           if [ -n "$GOOGLE_SERVICES_JSON" ] && [ ! -f app/google-services.json ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
@@ -58,7 +62,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Print Debug Signing Report (SHA-1)
+      - name: Print Signing Report (SHA-1)
         run: |
           if [ -x ./gradlew ]; then
             ./gradlew signingReport --no-daemon
@@ -66,16 +70,40 @@ jobs:
             gradle signingReport --no-daemon
           fi
 
-      - name: Run Unit Tests
-        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --no-daemon
+      - name: Run Unit & Robolectric Tests
+        run: gradle :app:testDebugUnitTest --no-daemon
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build Debug APK & Debug AAB
+        run: gradle assembleDebug bundleDebug --no-daemon
 
-      - name: Upload Downloadable APK
+      - name: Build Release AAB (If Signing Secrets Configured)
+        if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle bundleRelease --no-daemon
+
+      - name: Upload Downloadable Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: MIMO-DZ-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Downloadable Debug AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: MIMO-DZ-AAB
+          path: app/build/outputs/bundle/debug/app-debug.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Signed Release AAB
+        if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MIMO-DZ-RELEASE-AAB
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: warn
           retention-days: 30

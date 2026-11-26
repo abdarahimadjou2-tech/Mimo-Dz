@@ -110,6 +110,7 @@ fun MainScreen(
     onLookupShortId: (String) -> Unit,
     onOpenCreatePost: () -> Unit,
     onOpenGeneralChat: () -> Unit,
+    onOpenTeacherGroup: () -> Unit = {},
     onOpenChatInbox: () -> Unit = onOpenGeneralChat,
     unreadMessagesCount: Int = 0,
     onOpenAdminDashboard: () -> Unit,
@@ -119,6 +120,7 @@ fun MainScreen(
     onCommentClick: (Post) -> Unit,
     onBookmarkClick: (String) -> Unit,
     onReportPost: (Post) -> Unit,
+    onReportPostImage: (Post) -> Unit = {},
     onEditPost: (Post) -> Unit,
     onDeletePost: (String) -> Unit,
     // Rooms props
@@ -362,7 +364,8 @@ fun MainScreen(
                         latestAnnouncement = announcements.firstOrNull(),
                         nativeAds = nativeAds,
                         feedAdInterval = feedAdInterval,
-                        onAdClick = onAdClick
+                        onAdClick = onAdClick,
+                        onReportPostImage = onReportPostImage
                     )
                 }
 
@@ -372,7 +375,8 @@ fun MainScreen(
                         roomsState = roomsState,
                         onOpenRoom = onOpenRoom,
                         onOpenGeneralChat = onOpenGeneralChat,
-                        onCreateRoom = onCreateRoom
+                        onCreateRoom = onCreateRoom,
+                        onOpenTeacherGroup = onOpenTeacherGroup
                     )
                 }
 
@@ -408,7 +412,8 @@ fun MainScreen(
                         onReportClick = onReportPost,
                         onEditClick = onEditPost,
                         onDeleteClick = onDeletePost,
-                        onLoadBookmarks = onLoadBookmarks
+                        onLoadBookmarks = onLoadBookmarks,
+                        onReportPostImage = onReportPostImage
                     )
                 }
             }

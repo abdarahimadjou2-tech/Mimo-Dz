@@ -107,7 +107,8 @@ fun FeedScreen(
     latestAnnouncement: Announcement? = null,
     nativeAds: List<SponsoredAd> = emptyList(),
     feedAdInterval: Int = 3,
-    onAdClick: (SponsoredAd) -> Unit = {}
+    onAdClick: (SponsoredAd) -> Unit = {},
+    onReportPostImage: (Post) -> Unit = {}
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
@@ -576,7 +577,10 @@ fun FeedScreen(
                                     onBookmarkClick = { onBookmarkClick(post.id) },
                                     onReportClick = { onReportClick(post) },
                                     onEditClick = { onEditClick(post) },
-                                    onDeleteClick = { onDeleteClick(post.id) }
+                                    onDeleteClick = { onDeleteClick(post.id) },
+                                    onReportImageClick = if (post.imageBase64.isNotBlank()) {
+                                        { onReportPostImage(post) }
+                                    } else null
                                 )
                             }
 

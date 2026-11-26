@@ -65,7 +65,8 @@ fun RoomsScreen(
     roomsState: UiState<List<PrivateRoom>>,
     onOpenRoom: (String) -> Unit,
     onOpenGeneralChat: () -> Unit,
-    onCreateRoom: (title: String, subject: String, description: String) -> Unit
+    onCreateRoom: (title: String, subject: String, description: String) -> Unit,
+    onOpenTeacherGroup: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
 
@@ -137,6 +138,64 @@ fun RoomsScreen(
             }
 
             if (currentUser.isTeacherRole) {
+                item {
+                    val teacherFallbackLevel = if (currentUser.cycle == "متوسط") "4AM" else "3AS"
+                    val teacherLevel = currentUser.level.ifBlank { teacherFallbackLevel }
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenTeacherGroup)
+                            .testTag("rooms_open_teacher_group"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = EmeraldGreenContainer)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    color = EmeraldGreen,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MenuBook,
+                                        contentDescription = "مجموعة أساتذة المادة والمستوى",
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .padding(8.dp)
+                                            .size(22.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "مجموعة أساتذة المادة والمستوى",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = EmeraldGreen
+                                    )
+                                    Text(
+                                        text = AlgerianData.teacherGroupLabel(currentUser.subject, teacherLevel),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SlateText
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = null,
+                                tint = EmeraldGreen
+                            )
+                        }
+                    }
+                }
+
                 item {
                     Button(
                         onClick = { showCreateDialog = true },

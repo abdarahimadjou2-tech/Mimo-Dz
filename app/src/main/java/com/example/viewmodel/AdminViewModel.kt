@@ -7,6 +7,9 @@ import com.example.model.AdPlacement
 import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
+import com.example.model.ModerationConfig
+import com.example.model.ModerationLogEntry
+import com.example.model.ModerationQueueItem
 import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.Report
@@ -14,6 +17,7 @@ import com.example.model.SponsoredAd
 import com.example.model.TargetAudience
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.UserWarningStatus
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -62,6 +66,19 @@ class AdminViewModel(
     val adSettingsState: StateFlow<AdSettings> = repository.observeAdSettings()
         .catch { emit(AdSettings()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AdSettings())
+
+    val moderationLogsState: StateFlow<UiState<List<ModerationLogEntry>>> =
+        repository.moderation().observeAllModerationLogs().asUiState("تعذر تحميل سجل الرقابة")
+
+    val moderationQueueState: StateFlow<UiState<List<ModerationQueueItem>>> =
+        repository.moderation().observeModerationQueue().asUiState("تعذر تحميل طابور المراجعة")
+
+    val userWarningsState: StateFlow<UiState<List<UserWarningStatus>>> =
+        repository.moderation().observeAllUserWarnings().asUiState("تعذر تحميل قائمة المخالفين")
+
+    val moderationConfigState: StateFlow<ModerationConfig> = repository.moderation().observeModerationConfig()
+        .catch { emit(ModerationConfig()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ModerationConfig())
 
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting.asStateFlow()
@@ -263,6 +280,64 @@ class AdminViewModel(
                 "تم حفظ إعدادات عرض الإعلانات والإعلان البيني بنجاح"
             } else {
                 res.exceptionOrNull()?.localizedMessage ?: "تعذر حفظ الإعدادات"
+            }
+        }
+    }
+
+    fun approveModerationQueueItem(item: ModerationQueueItem) {
+        viewModelScope.launch {
+            val res = repository.moderation().approveQueueItem(item)
+            _adminMessage.value = if (res.isSuccess) {
+                "تمت الموافقة على المحتوى ونشره بنجاح"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر الموافقة على المحتوى"
+            }
+        }
+    }
+
+    fun rejectAndDeleteQueueItem(itemId: String) {
+        viewModelScope.launch {
+            val res = repository.moderation().rejectAndDeleteQueueItem(itemId)
+            _adminMessage.value = if (res.isSuccess) {
+                "تم رفض المحتوى وحذف الصورة من التخزين"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر رفض المحتوى"
+            }
+        }
+    }
+
+    fun liftUserPenaltyAndApproveAppeal(targetUid: String, resetStrikes: Boolean = false) {
+        viewModelScope.launch {
+            val res = repository.moderation().adminLiftPenaltyAndApproveAppeal(targetUid, resetStrikes)
+            _adminMessage.value = if (res.isSuccess) {
+                "تم رفع العقوبة وتفعيل الحساب وقبول الاعتراض"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر رفع العقوبة"
+            }
+        }
+    }
+
+    fun rejectUserAppeal(targetUid: String) {
+        viewModelScope.launch {
+            val res = repository.moderation().adminRejectAppeal(targetUid)
+            _adminMessage.value = if (res.isSuccess) {
+                "تم رفض الاعتراض والإبقاء على العقوبة"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر رفض الاعتراض"
+            }
+        }
+    }
+
+    fun saveModerationConfig(config: ModerationConfig) {
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.moderation().saveModerationConfig(config)
+            _isSubmitting.value = false
+            _adminMessage.value = if (res.isSuccess) {
+                "تم حفظ قائمة الكلمات المحظورة وإعدادات العقوبات بنجاح"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر حفظ إعدادات الفلترة"
             }
         }
     }

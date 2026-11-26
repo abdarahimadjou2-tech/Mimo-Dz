@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,6 +61,9 @@ import com.example.model.AdPlacement
 import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
+import com.example.model.ModerationConfig
+import com.example.model.ModerationLogEntry
+import com.example.model.ModerationQueueItem
 import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.Report
@@ -68,6 +72,7 @@ import com.example.model.SponsoredAd
 import com.example.model.TargetAudience
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.UserWarningStatus
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
@@ -132,7 +137,16 @@ fun AdminDashboardScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onToggleAdActive: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteAd: (String) -> Unit = {},
-    onSaveAdSettings: (AdSettings) -> Unit = {}
+    onSaveAdSettings: (AdSettings) -> Unit = {},
+    moderationLogsState: UiState<List<ModerationLogEntry>> = UiState.Success(emptyList()),
+    moderationQueueState: UiState<List<ModerationQueueItem>> = UiState.Success(emptyList()),
+    userWarningsState: UiState<List<UserWarningStatus>> = UiState.Success(emptyList()),
+    moderationConfig: ModerationConfig = ModerationConfig(),
+    onApproveQueueItem: (ModerationQueueItem) -> Unit = {},
+    onRejectAndDeleteQueueItem: (String) -> Unit = {},
+    onLiftPenaltyAndApproveAppeal: (uid: String, resetStrikes: Boolean) -> Unit = { _, _ -> },
+    onRejectAppeal: (uid: String) -> Unit = {},
+    onSaveModerationConfig: (ModerationConfig) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -181,7 +195,8 @@ fun AdminDashboardScreen(
                         "البلاغات" to Icons.Filled.Flag,
                         "التحكم الشامل" to Icons.Filled.ManageAccounts,
                         "الإشعارات" to Icons.Filled.NotificationsActive,
-                        "الإعلانات" to Icons.Filled.Campaign
+                        "الإعلانات" to Icons.Filled.Campaign,
+                        "الرقابة" to Icons.Filled.Security
                     )
                     ScrollableTabRow(
                         selectedTabIndex = selectedTab,
@@ -285,7 +300,7 @@ fun AdminDashboardScreen(
                     onDeleteAnnouncement = onDeleteAnnouncement
                 )
 
-                else -> AdminSponsoredAdsTab(
+                3 -> AdminSponsoredAdsTab(
                     adsState = adsState,
                     adSettings = adSettings,
                     isSubmitting = isSubmitting,
@@ -293,6 +308,20 @@ fun AdminDashboardScreen(
                     onToggleAdActive = onToggleAdActive,
                     onDeleteAd = onDeleteAd,
                     onSaveAdSettings = onSaveAdSettings
+                )
+
+                else -> AdminModerationTab(
+                    logsState = moderationLogsState,
+                    queueState = moderationQueueState,
+                    warningsState = userWarningsState,
+                    moderationConfig = moderationConfig,
+                    isSubmitting = isSubmitting,
+                    onApproveQueueItem = onApproveQueueItem,
+                    onRejectAndDeleteQueueItem = onRejectAndDeleteQueueItem,
+                    onLiftPenaltyAndApproveAppeal = onLiftPenaltyAndApproveAppeal,
+                    onRejectAppeal = onRejectAppeal,
+                    onSuspendUser = onSuspendUser,
+                    onSaveModerationConfig = onSaveModerationConfig
                 )
             }
         }
