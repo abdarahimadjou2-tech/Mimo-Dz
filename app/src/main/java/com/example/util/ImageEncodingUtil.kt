@@ -73,6 +73,13 @@ enum class ImageCompressionPreset(
         targetBytes = 46_000,
         startQuality = 64,
         minQuality = 22
+    ),
+    MULTI_LIGHT(
+        labelAr = "خفيف للصور المتعددة",
+        maxDimension = 720,
+        targetBytes = 34_000,
+        startQuality = 68,
+        minQuality = 22
     )
 }
 
@@ -163,7 +170,8 @@ private fun compressBitmapToTarget(
         }
         val bytes = baos.toByteArray()
         b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        if (b64.length <= 205_000) {
+        val maxB64Limit = if (preset == ImageCompressionPreset.MULTI_LIGHT) 125_000 else 205_000
+        if (b64.length <= maxB64Limit) {
             val estimatedOrig = if (originalBytesHint > 0L) originalBytesHint else (current.width * current.height * 3L)
             return CompressedImageResult(
                 base64 = b64,
@@ -275,6 +283,17 @@ suspend fun recompressBase64Image(
         compressBitmapToTarget(bmp, preset, rawBytes.size.toLong())
     } catch (_: Exception) {
         null
+    }
+}
+
+suspend fun compressMultipleImages(
+    context: Context,
+    uris: List<Uri>,
+    preset: ImageCompressionPreset = ImageCompressionPreset.MULTI_LIGHT,
+    maxImages: Int = 4
+): List<CompressedImageResult> = withContext(Dispatchers.IO) {
+    uris.distinct().take(maxImages).mapNotNull { uri ->
+        compressImageWithStats(context, uri, preset)
     }
 }
 

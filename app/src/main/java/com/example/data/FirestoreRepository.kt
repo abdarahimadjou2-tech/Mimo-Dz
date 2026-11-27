@@ -35,6 +35,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -293,7 +294,7 @@ class FirestoreRepository(
 
     // --- FEED POSTS ---
 
-    fun observeCohortPosts(cohortKey: String, limitCount: Long = 20L): Flow<List<Post>> = flow {
+    fun observeCohortPosts(cohortKey: String, limitCount: Long = 30L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
@@ -310,7 +311,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 20L): Flow<List<Post>> = flow {
+    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 30L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
@@ -398,6 +399,7 @@ class FirestoreRepository(
         postType: String,
         content: String,
         imageBase64: String = "",
+        imagesBase64: List<String> = emptyList(),
         targetCohortKey: String = author.cohortKey
     ): Result<Unit> {
         var docPath = "posts"
@@ -409,14 +411,25 @@ class FirestoreRepository(
             val cleanContent = content.trim().take(4000)
             val resolvedCohort = targetCohortKey.trim().ifBlank { author.cohortKey }
             require(cleanContent.isNotEmpty()) { "لا يمكن نشر منشور فارغ" }
-            require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+
+            val normalizedImages = imagesBase64
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .ifEmpty { if (imageBase64.isNotBlank()) listOf(imageBase64.trim()) else emptyList() }
+            require(normalizedImages.size <= 4) { "يمكنك إرفاق 4 صور كحد أقصى في المنشور" }
+            normalizedImages.forEach { img ->
+                val maxLen = if (normalizedImages.size > 1) 180_000 else 220_000
+                require(img.length <= maxLen) { "حجم إحدى الصور كبير جداً، يرجى تفعيل الضغط الخفيف" }
+            }
+            val primaryImage = normalizedImages.firstOrNull().orEmpty()
 
             when (val gate = moderationRepo.evaluateAndEnforce(
                 sender = author,
                 sourceLocation = ModerationSourceLocation.POST,
                 targetParentId = resolvedCohort,
                 textContent = "$cleanTitle\n$cleanContent",
-                imageBase64 = imageBase64
+                imageBase64 = primaryImage,
+                extraImagesBase64 = normalizedImages.drop(1)
             )) {
                 is ModerationGateOutcome.Rejected ->
                     return Result.failure(IllegalStateException(gate.reasonAr))
@@ -447,15 +460,19 @@ class FirestoreRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (imageBase64.isNotBlank()) {
-                payload["imageBase64"] = imageBase64
+            if (primaryImage.isNotBlank()) {
+                payload["imageBase64"] = primaryImage
+            }
+            if (normalizedImages.isNotEmpty()) {
+                payload["imageListBase64"] = normalizedImages
             }
 
             val batch = db.batch()
             batch.set(postRef, payload)
-            if (imageBase64.isNotBlank()) {
+            normalizedImages.forEachIndexed { idx, img ->
+                val uploadDocId = if (idx == 0) "post_${postRef.id}" else "post_${postRef.id}_$idx"
                 batch.set(
-                    db.collection("uploaded_images").document("post_${postRef.id}"),
+                    db.collection("uploaded_images").document(uploadDocId),
                     mapOf(
                         "uploaderId" to uid,
                         "uploaderName" to author.fullName.ifBlank { "مستخدم" }.take(90),
@@ -463,7 +480,7 @@ class FirestoreRepository(
                         "sourceId" to postRef.id,
                         "parentId" to resolvedCohort.take(128),
                         "caption" to cleanTitle.ifBlank { cleanContent }.take(200),
-                        "imageBase64" to imageBase64,
+                        "imageBase64" to img,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -980,12 +997,12 @@ class FirestoreRepository(
         }
     }
 
-    fun observeRoomMessages(roomId: String, limitCount: Long = 60L): Flow<List<RoomMessage>> = flow {
+    fun observeRoomMessages(roomId: String, limitCount: Long = 20L): Flow<List<RoomMessage>> = flow {
         val uid = requireUserId()
         val path = "rooms/$roomId/messages"
         emitAll(
             db.collection("rooms").document(roomId).collection("messages")
-                .whereArrayContains("memberIds", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limitCount)
                 .snapshots()
                 .map { snap ->
@@ -996,6 +1013,33 @@ class FirestoreRepository(
                 }
                 .handleStreamErrors(OperationType.LIST, path, uid)
         )
+    }
+
+    suspend fun loadOlderRoomMessages(
+        roomId: String,
+        beforeCreatedAt: Timestamp,
+        limitCount: Long = 20L
+    ): Result<Pair<List<RoomMessage>, Boolean>> {
+        val path = "rooms/$roomId/messages"
+        return try {
+            requireUserId()
+            val snap = db.collection("rooms").document(roomId).collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeCreatedAt)
+                .limit(limitCount)
+                .get()
+                .await()
+            val msgs = snap.toObjects(
+                RoomMessage::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(msgs to (snap.size().toLong() >= limitCount))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun sendRoomMessage(
@@ -1122,12 +1166,12 @@ class FirestoreRepository(
 
     // --- GENERAL COHORT CHAT ---
 
-    fun observeCohortMessages(cohortId: String, limitCount: Long = 60L): Flow<List<CohortMessage>> = flow {
+    fun observeCohortMessages(cohortId: String, limitCount: Long = 20L): Flow<List<CohortMessage>> = flow {
         val uid = requireUserId()
         val path = "cohort_chats/$cohortId/messages"
         emitAll(
             db.collection("cohort_chats").document(cohortId).collection("messages")
-                .whereEqualTo("cohortId", cohortId)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limitCount)
                 .snapshots()
                 .map { snap ->
@@ -1138,6 +1182,33 @@ class FirestoreRepository(
                 }
                 .handleStreamErrors(OperationType.LIST, path, uid)
         )
+    }
+
+    suspend fun loadOlderCohortMessages(
+        cohortId: String,
+        beforeCreatedAt: Timestamp,
+        limitCount: Long = 20L
+    ): Result<Pair<List<CohortMessage>, Boolean>> {
+        val path = "cohort_chats/$cohortId/messages"
+        return try {
+            requireUserId()
+            val snap = db.collection("cohort_chats").document(cohortId).collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeCreatedAt)
+                .limit(limitCount)
+                .get()
+                .await()
+            val msgs = snap.toObjects(
+                CohortMessage::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(msgs to (snap.size().toLong() >= limitCount))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun sendCohortMessage(
@@ -1389,11 +1460,12 @@ class FirestoreRepository(
         }
     }
 
-    fun observeDirectMessages(convId: String, limitCount: Long = 60L): Flow<List<DirectMessage>> = flow {
+    fun observeDirectMessages(convId: String, limitCount: Long = 20L): Flow<List<DirectMessage>> = flow {
         val uid = requireUserId()
         val path = "conversations/$convId/messages"
         emitAll(
             db.collection("conversations").document(convId).collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limitCount)
                 .snapshots()
                 .map { snap ->
@@ -1404,6 +1476,33 @@ class FirestoreRepository(
                 }
                 .handleStreamErrors(OperationType.LIST, path, uid)
         )
+    }
+
+    suspend fun loadOlderDirectMessages(
+        convId: String,
+        beforeCreatedAt: Timestamp,
+        limitCount: Long = 20L
+    ): Result<Pair<List<DirectMessage>, Boolean>> {
+        val path = "conversations/$convId/messages"
+        return try {
+            requireUserId()
+            val snap = db.collection("conversations").document(convId).collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeCreatedAt)
+                .limit(limitCount)
+                .get()
+                .await()
+            val msgs = snap.toObjects(
+                DirectMessage::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(msgs to (snap.size().toLong() >= limitCount))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun sendDirectMessage(
@@ -2459,5 +2558,9 @@ class FirestoreRepository(
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun seedCommunityIfNeeded(force: Boolean = false): Result<CommunitySeedResult> {
+        return CommunitySeeder(db, auth).seedIfNeeded(force)
     }
 }

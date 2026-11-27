@@ -13,6 +13,7 @@ import com.example.model.ReportTargetType
 import com.example.model.RoomMessage
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -58,9 +60,29 @@ class RoomsChatViewModel(
     private val _activeCohortId = MutableStateFlow("3AS_SCI")
     val activeCohortId: StateFlow<String> = _activeCohortId.asStateFlow()
 
+    private val _olderCohortMessages = MutableStateFlow<List<CohortMessage>>(emptyList())
+    private val _hasMoreOlderCohort = MutableStateFlow(true)
+    val hasMoreOlderCohort: StateFlow<Boolean> = _hasMoreOlderCohort.asStateFlow()
+    private val _isLoadingOlderCohort = MutableStateFlow(false)
+    val isLoadingOlderCohort: StateFlow<Boolean> = _isLoadingOlderCohort.asStateFlow()
+
     val cohortMessagesState: StateFlow<UiState<List<CohortMessage>>> = _activeCohortId
         .flatMapLatest { cohortId ->
-            repository.observeCohortMessages(cohortId)
+            _olderCohortMessages.value = emptyList()
+            _hasMoreOlderCohort.value = true
+            _isLoadingOlderCohort.value = false
+            combine(
+                repository.observeCohortMessages(cohortId, limitCount = 20L),
+                _olderCohortMessages
+            ) { live, older ->
+                val merged = (older + live)
+                    .distinctBy { it.id }
+                    .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                if (older.isEmpty() && live.size < 20) {
+                    _hasMoreOlderCohort.value = false
+                }
+                merged
+            }
                 .map<List<CohortMessage>, UiState<List<CohortMessage>>> { UiState.Success(it) }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -76,9 +98,29 @@ class RoomsChatViewModel(
     private val _activeTeacherGroupId = MutableStateFlow("TG_MATH_SEC")
     val activeTeacherGroupId: StateFlow<String> = _activeTeacherGroupId.asStateFlow()
 
+    private val _olderTeacherGroupMessages = MutableStateFlow<List<CohortMessage>>(emptyList())
+    private val _hasMoreOlderTeacherGroup = MutableStateFlow(true)
+    val hasMoreOlderTeacherGroup: StateFlow<Boolean> = _hasMoreOlderTeacherGroup.asStateFlow()
+    private val _isLoadingOlderTeacherGroup = MutableStateFlow(false)
+    val isLoadingOlderTeacherGroup: StateFlow<Boolean> = _isLoadingOlderTeacherGroup.asStateFlow()
+
     val teacherGroupMessagesState: StateFlow<UiState<List<CohortMessage>>> = _activeTeacherGroupId
         .flatMapLatest { groupId ->
-            repository.observeCohortMessages(groupId)
+            _olderTeacherGroupMessages.value = emptyList()
+            _hasMoreOlderTeacherGroup.value = true
+            _isLoadingOlderTeacherGroup.value = false
+            combine(
+                repository.observeCohortMessages(groupId, limitCount = 20L),
+                _olderTeacherGroupMessages
+            ) { live, older ->
+                val merged = (older + live)
+                    .distinctBy { it.id }
+                    .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                if (older.isEmpty() && live.size < 20) {
+                    _hasMoreOlderTeacherGroup.value = false
+                }
+                merged
+            }
                 .map<List<CohortMessage>, UiState<List<CohortMessage>>> { UiState.Success(it) }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -91,6 +133,12 @@ class RoomsChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     private val _activeRoomId = MutableStateFlow<String?>(null)
+
+    private val _olderRoomMessages = MutableStateFlow<List<RoomMessage>>(emptyList())
+    private val _hasMoreOlderRoom = MutableStateFlow(true)
+    val hasMoreOlderRoom: StateFlow<Boolean> = _hasMoreOlderRoom.asStateFlow()
+    private val _isLoadingOlderRoom = MutableStateFlow(false)
+    val isLoadingOlderRoom: StateFlow<Boolean> = _isLoadingOlderRoom.asStateFlow()
 
     val activeRoomState: StateFlow<UiState<PrivateRoom?>> = _activeRoomId
         .flatMapLatest { roomId ->
@@ -112,10 +160,24 @@ class RoomsChatViewModel(
 
     val roomMessagesState: StateFlow<UiState<List<RoomMessage>>> = _activeRoomId
         .flatMapLatest { roomId ->
+            _olderRoomMessages.value = emptyList()
+            _hasMoreOlderRoom.value = true
+            _isLoadingOlderRoom.value = false
             if (roomId == null) {
                 flow { emit(UiState.Success(emptyList())) }
             } else {
-                repository.observeRoomMessages(roomId)
+                combine(
+                    repository.observeRoomMessages(roomId, limitCount = 20L),
+                    _olderRoomMessages
+                ) { live, older ->
+                    val merged = (older + live)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    if (older.isEmpty() && live.size < 20) {
+                        _hasMoreOlderRoom.value = false
+                    }
+                    merged
+                }
                     .map<List<RoomMessage>, UiState<List<RoomMessage>>> { UiState.Success(it) }
                     .catch { error ->
                         val firestoreError = generateSequence(error) { it.cause }
@@ -129,6 +191,12 @@ class RoomsChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     private val _activeDirectConvId = MutableStateFlow<String?>(null)
+
+    private val _olderDirectMessages = MutableStateFlow<List<DirectMessage>>(emptyList())
+    private val _hasMoreOlderDirect = MutableStateFlow(true)
+    val hasMoreOlderDirect: StateFlow<Boolean> = _hasMoreOlderDirect.asStateFlow()
+    private val _isLoadingOlderDirect = MutableStateFlow(false)
+    val isLoadingOlderDirect: StateFlow<Boolean> = _isLoadingOlderDirect.asStateFlow()
 
     val activeDirectConversationState: StateFlow<UiState<DirectConversation?>> = _activeDirectConvId
         .flatMapLatest { convId ->
@@ -150,10 +218,24 @@ class RoomsChatViewModel(
 
     val directMessagesState: StateFlow<UiState<List<DirectMessage>>> = _activeDirectConvId
         .flatMapLatest { convId ->
+            _olderDirectMessages.value = emptyList()
+            _hasMoreOlderDirect.value = true
+            _isLoadingOlderDirect.value = false
             if (convId == null) {
                 flow { emit(UiState.Success(emptyList())) }
             } else {
-                repository.observeDirectMessages(convId)
+                combine(
+                    repository.observeDirectMessages(convId, limitCount = 20L),
+                    _olderDirectMessages
+                ) { live, older ->
+                    val merged = (older + live)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    if (older.isEmpty() && live.size < 20) {
+                        _hasMoreOlderDirect.value = false
+                    }
+                    merged
+                }
                     .map<List<DirectMessage>, UiState<List<DirectMessage>>> { UiState.Success(it) }
                     .catch { error ->
                         val firestoreError = generateSequence(error) { it.cause }
@@ -200,6 +282,92 @@ class RoomsChatViewModel(
 
     fun openDirectConversation(convId: String) {
         _activeDirectConvId.value = convId
+    }
+
+    fun loadOlderCohortMessages() {
+        if (_isLoadingOlderCohort.value || !_hasMoreOlderCohort.value) return
+        val earliest = (cohortMessagesState.value as? UiState.Success)?.data
+            ?.firstOrNull()?.createdAt ?: return
+        val cohortId = _activeCohortId.value
+        viewModelScope.launch {
+            _isLoadingOlderCohort.value = true
+            val res = repository.loadOlderCohortMessages(cohortId, earliest, 20L)
+            res.onSuccess { (older, hasMore) ->
+                if (_activeCohortId.value == cohortId) {
+                    _olderCohortMessages.value = (older + _olderCohortMessages.value)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    _hasMoreOlderCohort.value = hasMore && older.isNotEmpty()
+                }
+            }.onFailure {
+                _statusMessage.value = it.localizedMessage ?: "تعذر تحميل رسائل أقدم"
+            }
+            _isLoadingOlderCohort.value = false
+        }
+    }
+
+    fun loadOlderTeacherGroupMessages() {
+        if (_isLoadingOlderTeacherGroup.value || !_hasMoreOlderTeacherGroup.value) return
+        val earliest = (teacherGroupMessagesState.value as? UiState.Success)?.data
+            ?.firstOrNull()?.createdAt ?: return
+        val groupId = _activeTeacherGroupId.value
+        viewModelScope.launch {
+            _isLoadingOlderTeacherGroup.value = true
+            val res = repository.loadOlderCohortMessages(groupId, earliest, 20L)
+            res.onSuccess { (older, hasMore) ->
+                if (_activeTeacherGroupId.value == groupId) {
+                    _olderTeacherGroupMessages.value = (older + _olderTeacherGroupMessages.value)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    _hasMoreOlderTeacherGroup.value = hasMore && older.isNotEmpty()
+                }
+            }.onFailure {
+                _statusMessage.value = it.localizedMessage ?: "تعذر تحميل رسائل أقدم"
+            }
+            _isLoadingOlderTeacherGroup.value = false
+        }
+    }
+
+    fun loadOlderRoomMessages(roomId: String) {
+        if (_isLoadingOlderRoom.value || !_hasMoreOlderRoom.value) return
+        val earliest = (roomMessagesState.value as? UiState.Success)?.data
+            ?.firstOrNull()?.createdAt ?: return
+        viewModelScope.launch {
+            _isLoadingOlderRoom.value = true
+            val res = repository.loadOlderRoomMessages(roomId, earliest, 20L)
+            res.onSuccess { (older, hasMore) ->
+                if (_activeRoomId.value == roomId) {
+                    _olderRoomMessages.value = (older + _olderRoomMessages.value)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    _hasMoreOlderRoom.value = hasMore && older.isNotEmpty()
+                }
+            }.onFailure {
+                _statusMessage.value = it.localizedMessage ?: "تعذر تحميل رسائل أقدم"
+            }
+            _isLoadingOlderRoom.value = false
+        }
+    }
+
+    fun loadOlderDirectMessages(convId: String) {
+        if (_isLoadingOlderDirect.value || !_hasMoreOlderDirect.value) return
+        val earliest = (directMessagesState.value as? UiState.Success)?.data
+            ?.firstOrNull()?.createdAt ?: return
+        viewModelScope.launch {
+            _isLoadingOlderDirect.value = true
+            val res = repository.loadOlderDirectMessages(convId, earliest, 20L)
+            res.onSuccess { (older, hasMore) ->
+                if (_activeDirectConvId.value == convId) {
+                    _olderDirectMessages.value = (older + _olderDirectMessages.value)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    _hasMoreOlderDirect.value = hasMore && older.isNotEmpty()
+                }
+            }.onFailure {
+                _statusMessage.value = it.localizedMessage ?: "تعذر تحميل رسائل أقدم"
+            }
+            _isLoadingOlderDirect.value = false
+        }
     }
 
     fun markDirectChatRead(convId: String) {
@@ -333,6 +501,15 @@ class RoomsChatViewModel(
     fun toggleRoomReaction(roomId: String, msg: RoomMessage, emoji: String) {
         viewModelScope.launch {
             repository.toggleRoomMessageReaction(roomId, msg.id, msg.reactions, emoji)
+                .onSuccess {
+                    _olderRoomMessages.value = _olderRoomMessages.value.map { olderMsg ->
+                        if (olderMsg.id == msg.id) {
+                            val updated = olderMsg.reactions.toMutableMap()
+                            if (updated[currentUserId] == emoji) updated.remove(currentUserId) else updated[currentUserId] = emoji
+                            olderMsg.copy(reactions = updated)
+                        } else olderMsg
+                    }
+                }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
         }
     }
@@ -340,7 +517,10 @@ class RoomsChatViewModel(
     fun deleteRoomMessage(roomId: String, msgId: String) {
         viewModelScope.launch {
             repository.deleteRoomMessage(roomId, msgId)
-                .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
+                .onSuccess {
+                    _olderRoomMessages.value = _olderRoomMessages.value.filterNot { it.id == msgId }
+                    _statusMessage.value = "تم حذف الرسالة"
+                }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
         }
     }
@@ -375,6 +555,15 @@ class RoomsChatViewModel(
     fun toggleCohortReaction(msg: CohortMessage, emoji: String) {
         viewModelScope.launch {
             repository.toggleCohortMessageReaction(_activeCohortId.value, msg.id, msg.reactions, emoji)
+                .onSuccess {
+                    _olderCohortMessages.value = _olderCohortMessages.value.map { olderMsg ->
+                        if (olderMsg.id == msg.id) {
+                            val updated = olderMsg.reactions.toMutableMap()
+                            if (updated[currentUserId] == emoji) updated.remove(currentUserId) else updated[currentUserId] = emoji
+                            olderMsg.copy(reactions = updated)
+                        } else olderMsg
+                    }
+                }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
         }
     }
@@ -382,7 +571,10 @@ class RoomsChatViewModel(
     fun deleteCohortMessage(msgId: String) {
         viewModelScope.launch {
             repository.deleteCohortMessage(_activeCohortId.value, msgId)
-                .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
+                .onSuccess {
+                    _olderCohortMessages.value = _olderCohortMessages.value.filterNot { it.id == msgId }
+                    _statusMessage.value = "تم حذف الرسالة"
+                }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
         }
     }
@@ -417,6 +609,15 @@ class RoomsChatViewModel(
     fun toggleTeacherGroupReaction(msg: CohortMessage, emoji: String) {
         viewModelScope.launch {
             repository.toggleCohortMessageReaction(_activeTeacherGroupId.value, msg.id, msg.reactions, emoji)
+                .onSuccess {
+                    _olderTeacherGroupMessages.value = _olderTeacherGroupMessages.value.map { olderMsg ->
+                        if (olderMsg.id == msg.id) {
+                            val updated = olderMsg.reactions.toMutableMap()
+                            if (updated[currentUserId] == emoji) updated.remove(currentUserId) else updated[currentUserId] = emoji
+                            olderMsg.copy(reactions = updated)
+                        } else olderMsg
+                    }
+                }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
         }
     }
@@ -424,7 +625,10 @@ class RoomsChatViewModel(
     fun deleteTeacherGroupMessage(msgId: String) {
         viewModelScope.launch {
             repository.deleteCohortMessage(_activeTeacherGroupId.value, msgId)
-                .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
+                .onSuccess {
+                    _olderTeacherGroupMessages.value = _olderTeacherGroupMessages.value.filterNot { it.id == msgId }
+                    _statusMessage.value = "تم حذف الرسالة"
+                }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
         }
     }
@@ -462,6 +666,15 @@ class RoomsChatViewModel(
     fun toggleDirectReaction(convId: String, msg: DirectMessage, emoji: String) {
         viewModelScope.launch {
             repository.toggleDirectMessageReaction(convId, msg.id, msg.reactions, emoji)
+                .onSuccess {
+                    _olderDirectMessages.value = _olderDirectMessages.value.map { olderMsg ->
+                        if (olderMsg.id == msg.id) {
+                            val updated = olderMsg.reactions.toMutableMap()
+                            if (updated[currentUserId] == emoji) updated.remove(currentUserId) else updated[currentUserId] = emoji
+                            olderMsg.copy(reactions = updated)
+                        } else olderMsg
+                    }
+                }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
         }
     }
@@ -469,7 +682,10 @@ class RoomsChatViewModel(
     fun deleteDirectMessage(convId: String, msgId: String) {
         viewModelScope.launch {
             repository.deleteDirectMessage(convId, msgId)
-                .onSuccess { _statusMessage.value = "تم حذف الرسالة" }
+                .onSuccess {
+                    _olderDirectMessages.value = _olderDirectMessages.value.filterNot { it.id == msgId }
+                    _statusMessage.value = "تم حذف الرسالة"
+                }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
         }
     }

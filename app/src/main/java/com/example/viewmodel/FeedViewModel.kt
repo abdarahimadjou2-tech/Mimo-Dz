@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
 import com.example.data.QueuedForModerationNotice
+import com.example.model.AlgerianData
 import com.example.model.Comment
 import com.example.model.Post
 import com.example.model.ReportTargetType
@@ -26,7 +27,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class FeedTab(val labelAr: String) {
-    COHORT("شعبتي (وطنياً)"),
+    PUBLIC("العامة"),
+    COHORT("شعبتي"),
     WILAYA("ولايتي"),
     FOLLOWING("أتابعهم")
 }
@@ -37,8 +39,11 @@ class FeedViewModel(
     private val currentUserId: String
 ) : ViewModel() {
 
-    private val _selectedTab = MutableStateFlow(FeedTab.COHORT)
+    private val _selectedTab = MutableStateFlow(FeedTab.PUBLIC)
     val selectedTab: StateFlow<FeedTab> = _selectedTab.asStateFlow()
+
+    private val _feedLimit = MutableStateFlow(30L)
+    val feedLimit: StateFlow<Long> = _feedLimit.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -130,12 +135,23 @@ class FeedViewModel(
         _selectedTab,
         _cohortFilter,
         _wilayaFilter,
-        followingIds
-    ) { tab, cohort, wilaya, following ->
-        Quadruple(tab, cohort, wilaya, following)
-    }.flatMapLatest { (tab, cohort, wilaya, following) ->
+        followingIds,
+        _feedLimit
+    ) { tab, cohort, wilaya, following, limit ->
+        Quintuple(tab, cohort, wilaya, following, limit)
+    }.flatMapLatest { (tab, cohort, wilaya, following, limit) ->
         when (tab) {
-            FeedTab.COHORT -> repository.observeCohortPosts(cohort)
+            FeedTab.PUBLIC -> repository.observeCohortPosts(AlgerianData.GENERAL_COHORT_KEY, limit)
+                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المنشورات العامة"))
+                }
+
+            FeedTab.COHORT -> repository.observeCohortPosts(cohort, limit)
                 .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -145,7 +161,7 @@ class FeedViewModel(
                     emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المنشورات"))
                 }
 
-            FeedTab.WILAYA -> repository.observeWilayaPosts(wilaya)
+            FeedTab.WILAYA -> repository.observeWilayaPosts(wilaya, limit)
                 .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -201,7 +217,14 @@ class FeedViewModel(
     }
 
     fun selectTab(tab: FeedTab) {
+        if (_selectedTab.value != tab) {
+            _feedLimit.value = 30L
+        }
         _selectedTab.value = tab
+    }
+
+    fun loadMorePosts() {
+        _feedLimit.value = (_feedLimit.value + 25L).coerceAtMost(250L)
     }
 
     fun updateSearchQuery(query: String) {
@@ -213,6 +236,7 @@ class FeedViewModel(
     }
 
     fun selectTeacherCohortFilter(cohortKey: String) {
+        _feedLimit.value = 30L
         _cohortFilter.value = cohortKey
     }
 
@@ -235,6 +259,7 @@ class FeedViewModel(
         postType: String,
         content: String,
         imageBase64: String = "",
+        imagesBase64: List<String> = emptyList(),
         targetCohortKey: String = author.cohortKey,
         onDone: () -> Unit
     ) {
@@ -247,6 +272,7 @@ class FeedViewModel(
                 postType = postType,
                 content = content,
                 imageBase64 = imageBase64,
+                imagesBase64 = imagesBase64,
                 targetCohortKey = targetCohortKey
             )
             _isPublishing.value = false
@@ -402,4 +428,10 @@ class FeedViewModel(
     }
 }
 
-private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+private data class Quintuple<A, B, C, D, E>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+    val fifth: E
+)

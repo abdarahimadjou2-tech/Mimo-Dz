@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,19 +73,42 @@ fun FullscreenImageViewerDialog(
     onReportImage: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    FullscreenImageViewerDialog(
+        imagesBase64 = listOf(imageBase64),
+        initialIndex = 0,
+        title = title,
+        onReportImage = onReportImage?.let { reportAction -> { _ -> reportAction() } },
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun FullscreenImageViewerDialog(
+    imagesBase64: List<String>,
+    initialIndex: Int = 0,
+    title: String = "معاينة الصورة",
+    onReportImage: ((Int) -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val safeImages = remember(imagesBase64) { imagesBase64.filter { it.isNotBlank() } }
+    if (safeImages.isEmpty()) {
+        onDismiss()
+        return
+    }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val bitmap = rememberAsyncBase64Bitmap(imageBase64)
-
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    val startPage = initialIndex.coerceIn(0, safeImages.lastIndex)
+    val pagerState = rememberPagerState(initialPage = startPage, pageCount = { safeImages.size })
     var isSaving by remember { mutableStateOf(false) }
 
+    val activeImage = safeImages.getOrNull(pagerState.currentPage).orEmpty()
+
     fun performDownload() {
-        if (isSaving) return
+        if (isSaving || activeImage.isBlank()) return
         isSaving = true
         scope.launch {
-            val result = saveBase64ImageToGallery(context, imageBase64)
+            val result = saveBase64ImageToGallery(context, activeImage)
             isSaving = false
             val msg = result.getOrElse { "تعذر حفظ الصورة: ${it.localizedMessage.orEmpty()}" }
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -114,51 +139,63 @@ fun FullscreenImageViewerDialog(
                 .background(Color(0xFF0A0E17))
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = title,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val newScale = (scale * zoom).coerceIn(1f, 4f)
-                                scale = newScale
-                                if (newScale > 1f) {
-                                    offset += pan
-                                } else {
-                                    offset = Offset.Zero
-                                }
-                            }
-                        }
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    if (scale > 1.2f) {
-                                        scale = 1f
-                                        offset = Offset.Zero
-                                    } else {
-                                        scale = 2.4f
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { pageIndex ->
+                val pageImage = safeImages[pageIndex]
+                val bitmap = rememberAsyncBase64Bitmap(pageImage)
+                var scale by remember(pageIndex) { mutableFloatStateOf(1f) }
+                var offset by remember(pageIndex) { mutableStateOf(Offset.Zero) }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = "$title (${pageIndex + 1})",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(pageIndex) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        val newScale = (scale * zoom).coerceIn(1f, 4f)
+                                        scale = newScale
+                                        if (newScale > 1f) {
+                                            offset += pan
+                                        } else {
+                                            offset = Offset.Zero
+                                        }
                                     }
                                 }
-                            )
-                        }
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        }
-                )
-            } else {
-                CircularProgressIndicator(
-                    color = RoyalBlue,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                                .pointerInput(pageIndex) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            if (scale > 1.2f) {
+                                                scale = 1f
+                                                offset = Offset.Zero
+                                            } else {
+                                                scale = 2.4f
+                                            }
+                                        }
+                                    )
+                                }
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                }
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = RoyalBlue,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                }
             }
 
-            // Top overlay bar with Close, Title, and Download button
+            // Top overlay bar with Close, Title, Page Count, Report, and Download button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -185,16 +222,35 @@ fun FullscreenImageViewerDialog(
                     }
                 }
 
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 12.dp)
-                )
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (safeImages.size > 1) {
+                        Surface(
+                            color = RoyalBlue.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${safeImages.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
 
                 if (onReportImage != null) {
                     Surface(
@@ -203,7 +259,7 @@ fun FullscreenImageViewerDialog(
                         modifier = Modifier.padding(end = 8.dp)
                     ) {
                         IconButton(
-                            onClick = onReportImage,
+                            onClick = { onReportImage(pagerState.currentPage) },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("image_viewer_report_button")
@@ -233,7 +289,7 @@ fun FullscreenImageViewerDialog(
                             }
                         }
                     },
-                    enabled = !isSaving && bitmap != null,
+                    enabled = !isSaving && activeImage.isNotBlank(),
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = EmeraldGreen,
@@ -262,7 +318,7 @@ fun FullscreenImageViewerDialog(
                 }
             }
 
-            // Bottom subtle zoom hint
+            // Bottom subtle zoom + swipe hint
             Surface(
                 color = Color.Black.copy(alpha = 0.52f),
                 shape = RoundedCornerShape(20.dp),
@@ -271,7 +327,11 @@ fun FullscreenImageViewerDialog(
                     .padding(bottom = 18.dp)
             ) {
                 Text(
-                    text = "اضغط مرتين أو اسحب بإصبعين للتكبير • تنزيل لحفظ الصورة",
+                    text = if (safeImages.size > 1) {
+                        "اسحب للتنقل بين الصور • اضغط مرتين للتكبير • تنزيل لحفظ الصورة"
+                    } else {
+                        "اضغط مرتين أو اسحب بإصبعين للتكبير • تنزيل لحفظ الصورة"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.9f),
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)

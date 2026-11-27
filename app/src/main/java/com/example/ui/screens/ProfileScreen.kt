@@ -759,7 +759,7 @@ fun ProfileScreen(
                         onReportClick = { onReportClick(post) },
                         onEditClick = { onEditClick(post) },
                         onDeleteClick = { onDeleteClick(post.id) },
-                        onReportImageClick = if (post.imageBase64.isNotBlank()) {
+                        onReportImageClick = if (post.allImages().isNotEmpty()) {
                             { onReportPostImage(post) }
                         } else null
                     )

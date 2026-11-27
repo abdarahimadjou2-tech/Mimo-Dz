@@ -103,6 +103,7 @@ class SessionViewModel(
         if (_isSuperAdmin.value) {
             viewModelScope.launch {
                 repository.ensureProductionAdSettingsMigrated()
+                repository.seedCommunityIfNeeded(force = false)
             }
         }
     }

@@ -112,11 +112,22 @@ data class Post(
     val postType: String = "ملخص",
     val content: String = "",
     val imageBase64: String = "",
+    val imageListBase64: List<String> = emptyList(),
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun allImages(): List<String> {
+        val list = imageListBase64.map { it.trim() }.filter { it.isNotBlank() }
+        return if (list.isNotEmpty()) {
+            list
+        } else {
+            val single = imageBase64.trim()
+            if (single.isNotBlank()) listOf(single) else emptyList()
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

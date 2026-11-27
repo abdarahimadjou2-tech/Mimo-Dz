@@ -107,6 +107,7 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
 import com.example.util.AppNotificationHelper
 import com.example.viewmodel.AdminViewModel
+import com.example.viewmodel.FeedTab
 import com.example.viewmodel.FeedViewModel
 import com.example.viewmodel.RoomsChatViewModel
 import com.example.viewmodel.SessionViewModel
@@ -875,6 +876,7 @@ private fun MainNavHost(
                 },
                 onEditPost = { post -> editingPost = post },
                 onDeletePost = { postId -> feedVm.deletePost(postId) },
+                onLoadMorePosts = { feedVm.loadMorePosts() },
                 roomsState = roomsState,
                 onOpenRoom = { roomId ->
                     roomsChatVm.openRoom(roomId)
@@ -935,6 +937,8 @@ private fun MainNavHost(
             }
             val roomState by roomsChatVm.activeRoomState.collectAsStateWithLifecycle()
             val roomMsgsState by roomsChatVm.roomMessagesState.collectAsStateWithLifecycle()
+            val hasMoreOlderRoom by roomsChatVm.hasMoreOlderRoom.collectAsStateWithLifecycle()
+            val isLoadingOlderRoom by roomsChatVm.isLoadingOlderRoom.collectAsStateWithLifecycle()
 
             RoomDetailScreen(
                 currentUser = currentUser,
@@ -999,13 +1003,18 @@ private fun MainNavHost(
                         preview = "صورة في الغرفة الخاصة",
                         imageBase64 = msg.imageBase64
                     )
-                }
+                },
+                hasMoreOlder = hasMoreOlderRoom,
+                isLoadingOlder = isLoadingOlderRoom,
+                onLoadOlder = { roomsChatVm.loadOlderRoomMessages(roomId) }
             )
         }
 
         composable(ROUTE_GENERAL_CHAT) {
             val activeCohortId by roomsChatVm.activeCohortId.collectAsStateWithLifecycle()
             val cohortMessagesState by roomsChatVm.cohortMessagesState.collectAsStateWithLifecycle()
+            val hasMoreOlderCohort by roomsChatVm.hasMoreOlderCohort.collectAsStateWithLifecycle()
+            val isLoadingOlderCohort by roomsChatVm.isLoadingOlderCohort.collectAsStateWithLifecycle()
 
             GeneralChatScreen(
                 currentUser = currentUser,
@@ -1062,12 +1071,17 @@ private fun MainNavHost(
                         preview = "صورة في دردشة الشعبة",
                         imageBase64 = msg.imageBase64
                     )
-                }
+                },
+                hasMoreOlder = hasMoreOlderCohort,
+                isLoadingOlder = isLoadingOlderCohort,
+                onLoadOlder = { roomsChatVm.loadOlderCohortMessages() }
             )
         }
 
         composable(ROUTE_TEACHER_GROUP) {
             val teacherMsgsState by roomsChatVm.teacherGroupMessagesState.collectAsStateWithLifecycle()
+            val hasMoreOlderTeacher by roomsChatVm.hasMoreOlderTeacherGroup.collectAsStateWithLifecycle()
+            val isLoadingOlderTeacher by roomsChatVm.isLoadingOlderTeacherGroup.collectAsStateWithLifecycle()
             if (!currentUser.isTeacherRole) {
                 Scaffold(
                     containerColor = SurfaceBackground,
@@ -1156,7 +1170,10 @@ private fun MainNavHost(
                     },
                     isRestricted = isMessagingRestricted,
                     restrictionBannerText = restrictionBannerText,
-                    onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null
+                    onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null,
+                    hasMoreOlder = hasMoreOlderTeacher,
+                    isLoadingOlder = isLoadingOlderTeacher,
+                    onLoadOlder = { roomsChatVm.loadOlderTeacherGroupMessages() }
                 )
             }
         }
@@ -1219,6 +1236,8 @@ private fun MainNavHost(
             }
             val convState by roomsChatVm.activeDirectConversationState.collectAsStateWithLifecycle()
             val dmMessagesState by roomsChatVm.directMessagesState.collectAsStateWithLifecycle()
+            val hasMoreOlderDirect by roomsChatVm.hasMoreOlderDirect.collectAsStateWithLifecycle()
+            val isLoadingOlderDirect by roomsChatVm.isLoadingOlderDirect.collectAsStateWithLifecycle()
 
             val conv = (convState as? UiState.Success)?.data
             val peerUid = conv?.participantIds?.firstOrNull { it != currentUser.uid }
@@ -1314,7 +1333,10 @@ private fun MainNavHost(
                         imageBase64 = msg.imageBase64
                     )
                 },
-                onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null
+                onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null,
+                hasMoreOlder = hasMoreOlderDirect,
+                isLoadingOlder = isLoadingOlderDirect,
+                onLoadOlder = { roomsChatVm.loadOlderDirectMessages(convId) }
             )
         }
 
@@ -1511,7 +1533,8 @@ private fun MainNavHost(
                 onDeleteUploadedImage = { adminVm.deleteUploadedImage(it) },
                 supervisorsState = supervisorsState,
                 supervisorLogsState = supervisorLogsState,
-                onToggleSupervisor = { targetUser, enable -> adminVm.setSupervisorStatus(targetUser, enable) }
+                onToggleSupervisor = { targetUser, enable -> adminVm.setSupervisorStatus(targetUser, enable) },
+                onSeedCommunity = { adminVm.seedCommunityContent() }
             )
         }
 
@@ -1540,9 +1563,18 @@ private fun MainNavHost(
         CreatePostSheet(
             currentUser = currentUser,
             isPublishing = isPublishing,
+            defaultGeneralAudience = selectedFeedTab == FeedTab.PUBLIC,
             onDismiss = { showCreatePostSheet = false },
-            onPublish = { subjectTag, title, postType, content, img, targetCohortKey ->
-                feedVm.createPost(currentUser, subjectTag, title, postType, content, img, targetCohortKey) {
+            onPublish = { subjectTag, title, postType, content, imgs, targetCohortKey ->
+                feedVm.createPost(
+                    author = currentUser,
+                    subjectTag = subjectTag,
+                    title = title,
+                    postType = postType,
+                    content = content,
+                    imagesBase64 = imgs,
+                    targetCohortKey = targetCohortKey
+                ) {
                     showCreatePostSheet = false
                 }
             }
@@ -1765,6 +1797,13 @@ private fun EditPostDialog(
                             expanded = cohortExpanded,
                             onDismissRequest = { cohortExpanded = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("المنشورات العامة • للجميع") },
+                                onClick = {
+                                    selectedCohortKey = AlgerianData.GENERAL_COHORT_KEY
+                                    cohortExpanded = false
+                                }
+                            )
                             AlgerianData.allChatCohorts.forEach { cohort ->
                                 DropdownMenuItem(
                                     text = { Text(cohort.labelAr) },

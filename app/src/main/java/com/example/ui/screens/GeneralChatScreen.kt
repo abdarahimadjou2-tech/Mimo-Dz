@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,10 +58,12 @@ import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DividerGray
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.WarningAmberBorder
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.theme.formatChatTimeAr
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,7 +81,10 @@ fun GeneralChatScreen(
     isRestricted: Boolean = false,
     restrictionBannerText: String = "",
     onOpenAppealClick: (() -> Unit)? = null,
-    onReportImage: (CohortMessage) -> Unit = {}
+    onReportImage: (CohortMessage) -> Unit = {},
+    hasMoreOlder: Boolean = false,
+    isLoadingOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {}
 ) {
     var messageText by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
@@ -87,10 +93,22 @@ fun GeneralChatScreen(
     val listState = rememberLazyListState()
 
     val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
-    LaunchedEffect(loadedMessages.size) {
-        if (loadedMessages.isNotEmpty()) {
-            listState.animateScrollToItem(loadedMessages.lastIndex)
+    val showLoadOlderHeader = hasMoreOlder && loadedMessages.size >= 20
+    val latestMsgId = loadedMessages.lastOrNull()?.id
+    LaunchedEffect(latestMsgId) {
+        if (loadedMessages.isNotEmpty() && latestMsgId != null) {
+            listState.animateScrollToItem(loadedMessages.lastIndex + if (showLoadOlderHeader) 1 else 0)
         }
+    }
+    LaunchedEffect(listState, showLoadOlderHeader, isLoadingOlder) {
+        if (!showLoadOlderHeader || isLoadingOlder) return@LaunchedEffect
+        snapshotFlow { listState.isScrollInProgress && listState.firstVisibleItemIndex == 0 }
+            .distinctUntilChanged()
+            .collect { atTopWhileScrolling ->
+                if (atTopWhileScrolling && !isLoadingOlder) {
+                    onLoadOlder()
+                }
+            }
     }
 
     Scaffold(
@@ -276,6 +294,38 @@ fun GeneralChatScreen(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                if (showLoadOlderHeader) {
+                                    item(key = "load_older_header") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isLoadingOlder) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(22.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = RoyalBlue
+                                                )
+                                            } else {
+                                                Surface(
+                                                    onClick = onLoadOlder,
+                                                    color = RoyalBlueContainer,
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    modifier = Modifier.testTag("load_older_messages_button")
+                                                ) {
+                                                    Text(
+                                                        text = "↑ تحميل رسائل أقدم",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        color = RoyalBlue,
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 itemsIndexed(messagesState.data, key = { _, item -> item.id }) { idx, msg ->
                                     val isMine = msg.authorId == currentUser.uid
                                     val nextMsg = messagesState.data.getOrNull(idx + 1)

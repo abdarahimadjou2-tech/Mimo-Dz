@@ -451,4 +451,25 @@ class AdminViewModel(
             }
         }
     }
+
+    fun seedCommunityContent() {
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.seedCommunityIfNeeded(force = true)
+            _isSubmitting.value = false
+            res.fold(
+                onSuccess = { summary ->
+                    _adminMessage.value = if (summary.alreadySeeded) {
+                        "المحتوى التفاعلي والمحادثات مفعّلة بالكامل في كل المستويات والشعب والولايات."
+                    } else {
+                        "تمت تعبئة ${summary.createdPosts} منشوراً و ${summary.createdComments} تعليقاً و ${summary.createdMessages} رسالة بالدارجة بنجاح!"
+                    }
+                },
+                onFailure = { err ->
+                    _adminMessage.value = err.localizedMessage ?: "تعذر تعبئة المحتوى التفاعلي"
+                }
+            )
+        }
+    }
 }

@@ -314,6 +314,7 @@ class ModerationRepository(
         peerUid: String = "",
         textContent: String = "",
         imageBase64: String = "",
+        extraImagesBase64: List<String> = emptyList(),
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = ""
@@ -388,10 +389,14 @@ class ModerationRepository(
             return ModerationGateOutcome.Rejected("${textResult.reasonAr}$politeSuffix")
         }
 
-        // 4. فحص الصورة مجاناً قبل عرضها للمستلم (إذا وُجدت صورة)
-        if (imageBase64.isNotBlank()) {
+        // 4. فحص جميع الصور المرفقة مجاناً قبل عرضها للمستلم
+        val allImagesToCheck = (listOf(imageBase64) + extraImagesBase64)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        for (candidateImg in allImagesToCheck) {
             val imageResult = withContext(Dispatchers.IO) {
-                ImageModerationEngine.analyzeBase64(imageBase64)
+                ImageModerationEngine.analyzeBase64(candidateImg)
             }
             when (imageResult.decision) {
                 ImageSafetyDecision.UNSAFE -> {
@@ -429,7 +434,7 @@ class ModerationRepository(
                         peerUid = peerUid,
                         contentType = ModerationContentType.IMAGE,
                         content = textContent.trim(),
-                        imageBase64 = imageBase64,
+                        imageBase64 = candidateImg,
                         replyToId = replyToId,
                         replyToAuthorName = replyToAuthorName,
                         replyToPreview = replyToPreview,
@@ -450,7 +455,7 @@ class ModerationRepository(
                         actionTaken = "QUEUED"
                     )
                     return ModerationGateOutcome.QueuedForReview(
-                        "تم إرسال الصورة للمراجعة الإدارية لأنها غير مؤكدة، ولن تظهر للمستلم قبل الموافقة."
+                        "تم إرسال إحدى الصور للمراجعة الإدارية لأنها غير مؤكدة، ولن تظهر للمستلم قبل الموافقة."
                     )
                 }
 

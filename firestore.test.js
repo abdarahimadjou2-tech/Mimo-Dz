@@ -1384,5 +1384,227 @@ test("Supervisors delegation, moderation powers, AdMob Native settings, and supe
   await assertFails(teacherDb.collection("reports").get());
 });
 
+test("Bootstrapped admin can seed dz_comm users, dz_post posts, comments, and Darja cohort/teacher chats while regular users cannot spoof them", async () => {
+  const adminDb = testEnv.authenticatedContext("real_admin", {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const created = pastDate(60000);
+
+  // Regular user cannot spoof dz_comm_* profile or dz_post_* with pre-populated likes
+  await assertFails(
+    aliDb.collection("users").doc("dz_comm_01").set({
+      uid: "dz_comm_01",
+      shortId: "DZ-CM01",
+      firstName: "أمين",
+      lastName: "بن علي",
+      role: "STUDENT",
+      verifiedTeacher: false,
+      wilayaCode: 16,
+      wilayaName: "16 الجزائر",
+      level: "3AS",
+      stream: "علوم تجريبية",
+      cohortKey: "3AS_SCI",
+      bio: "تلميذ باك",
+      followersCount: 15,
+      followingCount: 4,
+      postsCount: 2,
+      suspended: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliDb.collection("posts").doc("dz_post_01").set({
+      authorId: "dz_comm_01",
+      authorName: "أمين بن علي",
+      authorShortId: "DZ-CM01",
+      authorVerifiedTeacher: false,
+      cohortKey: "3AS_SCI",
+      wilayaCode: 16,
+      subjectTag: "رياضيات",
+      title: "منشور تجريبي",
+      postType: "ملخص",
+      content: "محتوى تجريبي",
+      likesCount: 24,
+      commentsCount: 2,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bootstrapped admin CAN seed dz_comm_* profile, short_id, dz_post_*, comment, and cohort/teacher chat message
+  const seedBatch = adminDb.batch();
+  seedBatch.set(adminDb.collection("users").doc("dz_comm_01"), {
+    uid: "dz_comm_01",
+    shortId: "DZ-CM01",
+    firstName: "أمين",
+    lastName: "بن علي",
+    role: "STUDENT",
+    verifiedTeacher: false,
+    wilayaCode: 16,
+    wilayaName: "16 الجزائر",
+    level: "3AS",
+    stream: "علوم تجريبية",
+    cohortKey: "3AS_SCI",
+    bio: "تلميذ باك علوم تجريبية",
+    followersCount: 18,
+    followingCount: 6,
+    postsCount: 2,
+    suspended: false,
+    createdAt: created,
+    updatedAt: created,
+  });
+  seedBatch.set(adminDb.collection("short_ids").doc("DZ-CM01"), {
+    uid: "dz_comm_01",
+    shortId: "DZ-CM01",
+    fullName: "أمين بن علي",
+    role: "STUDENT",
+    level: "3AS",
+    wilayaName: "16 الجزائر",
+    createdAt: created,
+  });
+  seedBatch.set(adminDb.collection("posts").doc("dz_post_01"), {
+    authorId: "dz_comm_01",
+    authorName: "أمين بن علي",
+    authorShortId: "DZ-CM01",
+    authorVerifiedTeacher: false,
+    authorSubject: "",
+    authorWilaya: "16 الجزائر",
+    authorLevel: "3AS",
+    authorStream: "علوم تجريبية",
+    cohortKey: "3AS_SCI",
+    wilayaCode: 16,
+    subjectTag: "رياضيات",
+    title: "ملخص الدوال الأسية واللوغاريتمية",
+    postType: "ملخص",
+    content: "خاوتي هذا ملخص شباب للنهايات الشهيرة في الدالة الأسية، ربي يوفقنا في الباك!",
+    likesCount: 24,
+    commentsCount: 1,
+    createdAt: created,
+    updatedAt: created,
+  });
+  seedBatch.set(
+    adminDb.collection("posts").doc("dz_post_01").collection("comments").doc("dz_c_01_1"),
+    {
+      postId: "dz_post_01",
+      authorId: "dz_comm_02",
+      authorName: "سيرين بوزيد",
+      authorVerifiedTeacher: false,
+      authorSubject: "",
+      content: "يعطيك الصحة خويا أمين، ملخص هايل بزاف!",
+      createdAt: pastDate(30000),
+    }
+  );
+  seedBatch.set(
+    adminDb.collection("cohort_chats").doc("TG_MATH_SEC").collection("messages").doc("dz_tg_1"),
+    {
+      cohortId: "TG_MATH_SEC",
+      authorId: "dz_comm_15",
+      authorName: "أ. كمال حداد",
+      authorVerifiedTeacher: true,
+      authorWilaya: "16 الجزائر",
+      content: "السلام عليكم زملائي الأساتذة، واش راكم مع التدرج السنوي للثانوي؟",
+      reactions: { dz_comm_16: "👍" },
+      createdAt: created,
+    }
+  );
+  await assertSucceeds(seedBatch.commit());
+});
+
+test("Multi-image GENERAL posts (up to 4) and backward pagination across cohort, room, and direct chats", async () => {
+  await seedUsers();
+  const created = pastDate(20000);
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const img = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ";
+
+  // Student CAN create a GENERAL public post with 4 compressed images
+  await assertSucceeds(
+    aliDb.collection("posts").doc("post_multi_ok").set({
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorShortId: "DZ-1111",
+      authorVerifiedTeacher: false,
+      cohortKey: "GENERAL",
+      wilayaCode: 16,
+      subjectTag: "عام",
+      title: "ملخص شامل للجميع",
+      postType: "ملخص",
+      content: "منشور عام يحتوي أربع صور للمراجعة",
+      imageBase64: img,
+      imageListBase64: [img, img, img, img],
+      likesCount: 0,
+      commentsCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Student CANNOT attach 5 images to a post
+  await assertFails(
+    aliDb.collection("posts").doc("post_multi_too_many").set({
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorShortId: "DZ-1111",
+      authorVerifiedTeacher: false,
+      cohortKey: "GENERAL",
+      wilayaCode: 16,
+      subjectTag: "عام",
+      content: "منشور بخمس صور مرفوض",
+      imageBase64: img,
+      imageListBase64: [img, img, img, img, img],
+      likesCount: 0,
+      commentsCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Room member CAN paginate room messages by createdAt DESC without whereArrayContains; non-member FAILS
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("room_pag").set({
+      title: "غرفة رياضيات",
+      subject: "رياضيات",
+      description: "مراجعة",
+      teacherId: TEACHER_UID,
+      teacherName: "أمينة أستاذة",
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("rooms").doc("room_pag").collection("messages").doc("rm_1").set({
+      roomId: "room_pag",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "رسالة قديمة",
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      createdAt: pastDate(10000),
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("rooms").doc("room_pag").collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(20)
+      .get()
+  );
+  await assertSucceeds(
+    aliDb.collection("cohort_chats").doc("3AS_SCI").collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(20)
+      .get()
+  );
+  await assertFails(
+    karimDb.collection("rooms").doc("room_pag").collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(20)
+      .get()
+  );
+});
 
 

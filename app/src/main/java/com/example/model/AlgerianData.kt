@@ -266,7 +266,10 @@ object AlgerianData {
         CohortOption("1AM", "1AM - الأولى متوسط")
     )
 
+    const val GENERAL_COHORT_KEY = "GENERAL"
+
     fun cohortLabel(cohortKey: String): String {
+        if (cohortKey == GENERAL_COHORT_KEY) return "المنشورات العامة • للجميع"
         return allChatCohorts.firstOrNull { it.id == cohortKey }?.labelAr ?: cohortKey
     }
 }

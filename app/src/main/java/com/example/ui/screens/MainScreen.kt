@@ -125,6 +125,7 @@ fun MainScreen(
     onReportPostImage: (Post) -> Unit = {},
     onEditPost: (Post) -> Unit,
     onDeletePost: (String) -> Unit,
+    onLoadMorePosts: () -> Unit = {},
     // Rooms props
     roomsState: UiState<List<PrivateRoom>>,
     onOpenRoom: (String) -> Unit,
@@ -375,6 +376,7 @@ fun MainScreen(
                         feedAdInterval = feedAdInterval,
                         onAdClick = onAdClick,
                         onReportPostImage = onReportPostImage,
+                        onLoadMorePosts = onLoadMorePosts,
                         admobNativeEnabled = admobNativeEnabled,
                         admobNativeUnitId = admobNativeUnitId
                     )

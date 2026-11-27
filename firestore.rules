@@ -149,6 +149,14 @@ service cloud.firestore {
              (!('postType' in data) || isValidString(data.postType, 0, 30)) &&
              isValidString(data.content, 1, 4000) &&
              (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
+             (!('imageListBase64' in data) || (
+               data.imageListBase64 is list &&
+               data.imageListBase64.size() <= 4 &&
+               (data.imageListBase64.size() < 1 || isValidString(data.imageListBase64[0], 1, 180000)) &&
+               (data.imageListBase64.size() < 2 || isValidString(data.imageListBase64[1], 1, 180000)) &&
+               (data.imageListBase64.size() < 3 || isValidString(data.imageListBase64[2], 1, 180000)) &&
+               (data.imageListBase64.size() < 4 || isValidString(data.imageListBase64[3], 1, 180000))
+             )) &&
              data.likesCount is int && data.likesCount >= 0 &&
              data.commentsCount is int && data.commentsCount >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -462,16 +470,18 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       incoming().uid == request.auth.uid &&
+                       incoming().uid == userId &&
                        incoming().keys().hasAll(['uid', 'shortId', 'firstName', 'lastName', 'role', 'verifiedTeacher', 'wilayaCode', 'wilayaName', 'cohortKey', 'followersCount', 'followingCount', 'postsCount', 'suspended', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['uid', 'shortId', 'firstName', 'lastName', 'role', 'verifiedTeacher', 'wilayaCode', 'wilayaName', 'level', 'stream', 'cycle', 'subject', 'cohortKey', 'bio', 'followersCount', 'followingCount', 'postsCount', 'suspended', 'createdAt', 'updatedAt']) &&
                        incoming().verifiedTeacher == (incoming().role == 'TEACHER') &&
                        incoming().suspended == false &&
-                       incoming().followersCount == 0 &&
-                       incoming().followingCount == 0 &&
-                       incoming().postsCount == 0 &&
-                       isValidUserProfile(incoming());
+                       isValidUserProfile(incoming()) && (
+                         (request.auth.uid == userId &&
+                          incoming().followersCount == 0 &&
+                          incoming().followingCount == 0 &&
+                          incoming().postsCount == 0) ||
+                         (isBootstrappedAdmin() && userId.matches('^dz_comm_.*'))
+                       );
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -562,11 +572,13 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isSignedIn() &&
                        isValidId(shortId) &&
-                       incoming().uid == request.auth.uid &&
                        incoming().shortId == shortId &&
                        incoming().keys().hasAll(['uid', 'shortId', 'fullName', 'role', 'createdAt']) &&
                        incoming().keys().hasOnly(['uid', 'shortId', 'fullName', 'role', 'level', 'wilayaName', 'createdAt']) &&
-                       isValidShortIdEntry(incoming());
+                       isValidShortIdEntry(incoming()) && (
+                         incoming().uid == request.auth.uid ||
+                         (isBootstrappedAdmin() && incoming().uid.matches('^dz_comm_.*'))
+                       );
       allow update: if isAdmin();
       allow delete: if isSignedIn() && isValidId(shortId) && (existing().uid == request.auth.uid || isAdmin());
     }
@@ -582,13 +594,16 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(postId) &&
-                       incoming().likesCount == 0 &&
-                       incoming().commentsCount == 0 &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'cohortKey', 'wilayaCode', 'subjectTag', 'content', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'title', 'postType', 'content', 'imageBase64', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'title', 'postType', 'content', 'imageBase64', 'imageListBase64', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
                        isValidPost(incoming()) && (
-                         (incoming().authorId == request.auth.uid && isNotSuspended() && !isMessagingRestricted(request.auth.uid)) ||
-                         isAdmin()
+                         (incoming().authorId == request.auth.uid &&
+                          incoming().likesCount == 0 &&
+                          incoming().commentsCount == 0 &&
+                          isNotSuspended() &&
+                          !isMessagingRestricted(request.auth.uid)) ||
+                         (isBootstrappedAdmin() && postId.matches('^dz_post_.*')) ||
+                         (isAdmin() && incoming().likesCount == 0 && incoming().commentsCount == 0)
                        );
 
       allow update: if isSignedIn() &&
@@ -710,7 +725,7 @@ service cloud.firestore {
 
       match /messages/{msgId} {
         allow get: if isSignedIn() && isValidId(msgId) && (request.auth.uid in existing().memberIds || isAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isBootstrappedAdmin());
+        allow list: if isSignedIn() && isValidId(roomId) && (request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds || isAdmin());
         allow create: if isSignedIn() &&
                          isValidId(msgId) &&
                          incoming().roomId == roomId &&

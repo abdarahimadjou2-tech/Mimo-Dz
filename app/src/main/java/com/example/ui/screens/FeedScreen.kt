@@ -111,11 +111,15 @@ fun FeedScreen(
     feedAdInterval: Int = 3,
     onAdClick: (SponsoredAd) -> Unit = {},
     onReportPostImage: (Post) -> Unit = {},
+    onLoadMorePosts: () -> Unit = {},
     admobNativeEnabled: Boolean = false,
     admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
+    var uiVisibleLimit by remember(selectedTab, activeCohortFilter, selectedSubjectFilter, searchQuery) {
+        mutableIntStateOf(12)
+    }
 
     LaunchedEffect(nativeAds) {
         if (nativeAds.size > 1) {
@@ -176,7 +180,8 @@ fun FeedScreen(
                     text = {
                         Text(
                             text = tab.labelAr,
-                            style = MaterialTheme.typography.labelLarge.copy(
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (tab == selectedTab) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = if (tab == selectedTab) RoyalBlue else MutedSlate
@@ -382,9 +387,14 @@ fun FeedScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "اكتب سؤالاً أو شارك ملخصاً...",
+                                    text = if (selectedTab == FeedTab.PUBLIC) {
+                                        "بماذا تفكر يا ${currentUser.firstName.ifBlank { "زميلنا" }}؟ شارك مع الجميع..."
+                                    } else {
+                                        "اكتب سؤالاً أو شارك ملخصاً..."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MutedSlate
+                                    color = MutedSlate,
+                                    maxLines = 1
                                 )
                                 Icon(
                                     imageVector = Icons.Filled.EditNote,
@@ -396,7 +406,7 @@ fun FeedScreen(
                         }
                         Icon(
                             imageVector = Icons.Filled.PhotoLibrary,
-                            contentDescription = "إرفاق صورة",
+                            contentDescription = "إرفاق صور",
                             tint = EmeraldGreen,
                             modifier = Modifier
                                 .size(28.dp)
@@ -568,12 +578,13 @@ fun FeedScreen(
                             }
                         }
                     } else {
+                        val visiblePosts = filtered.take(uiVisibleLimit)
                         val safeInterval = feedAdInterval.coerceIn(1, 15)
-                        val firstAdIndex = if (filtered.size >= 2) 1 else 0
+                        val firstAdIndex = if (visiblePosts.size >= 2) 1 else 0
                         var slotCounter = 0
                         val hasAnyNativeAds = nativeAds.isNotEmpty() || admobNativeEnabled
 
-                        filtered.forEachIndexed { index, post ->
+                        visiblePosts.forEachIndexed { index, post ->
                             item(key = post.id) {
                                 PostCard(
                                     post = post,
@@ -587,7 +598,7 @@ fun FeedScreen(
                                     onReportClick = { onReportClick(post) },
                                     onEditClick = { onEditClick(post) },
                                     onDeleteClick = { onDeleteClick(post.id) },
-                                    onReportImageClick = if (post.imageBase64.isNotBlank()) {
+                                    onReportImageClick = if (post.allImages().isNotEmpty()) {
                                         { onReportPostImage(post) }
                                     } else null
                                 )
@@ -611,6 +622,33 @@ fun FeedScreen(
                                                 onAdClick = onAdClick
                                             )
                                         }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (filtered.size > uiVisibleLimit || (filtered.size >= 25 && selectedTab != FeedTab.FOLLOWING)) {
+                            item(key = "feed_load_more_item") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            uiVisibleLimit += 12
+                                            if (uiVisibleLimit + 6 >= filtered.size) {
+                                                onLoadMorePosts()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(22.dp),
+                                        modifier = Modifier.testTag("feed_load_more_button")
+                                    ) {
+                                        Text(
+                                            text = "عرض المزيد من المنشورات",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                        )
                                     }
                                 }
                             }

@@ -1,14 +1,18 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Flag
@@ -44,14 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.material.icons.filled.ZoomIn
+import com.example.model.AlgerianData
 import com.example.model.Post
 import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
@@ -59,6 +64,7 @@ import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
+import com.example.ui.theme.InputBackground
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
@@ -86,9 +92,11 @@ fun PostCard(
 ) {
     val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
-    var showFullImage by remember { mutableStateOf(false) }
+    var selectedImageIndex by remember { mutableStateOf<Int?>(null) }
 
-    val decodedBitmap = rememberAsyncBase64Bitmap(post.imageBase64)
+    val postImages = remember(post.id, post.imageBase64, post.imageListBase64) {
+        post.allImages()
+    }
     val subtitleText = remember(post.id, post.createdAt, post.authorLevel, post.authorStream, post.authorWilaya) {
         buildString {
             if (post.authorLevel.isNotBlank()) {
@@ -248,11 +256,11 @@ fun PostCard(
                     }
                     if (post.cohortKey.isNotBlank()) {
                         Surface(
-                            color = com.example.ui.theme.InputBackground,
+                            color = InputBackground,
                             shape = RoundedCornerShape(16.dp)
                         ) {
                             Text(
-                                text = com.example.model.AlgerianData.cohortLabel(post.cohortKey),
+                                text = AlgerianData.cohortLabel(post.cohortKey),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                                 color = MutedSlate,
                                 maxLines = 1,
@@ -287,58 +295,50 @@ fun PostCard(
                 )
             )
 
-            // Optional interactive image preview + fullscreen download
-            if (decodedBitmap != null) {
-                Box(
+            // Facebook-style 1 / 2 / 3 / 4 photo collage
+            if (postImages.isNotEmpty()) {
+                PostPhotoCollage(
+                    postId = post.id,
+                    imagesBase64 = postImages,
+                    onImageClick = { idx -> selectedImageIndex = idx }
+                )
+            }
+
+            // Facebook-style reaction & comment count summary bar
+            if (post.likesCount > 0L || post.commentsCount > 0L) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showFullImage = true }
-                        .testTag("post_image_preview_${post.id}")
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        bitmap = decodedBitmap,
-                        contentDescription = "صورة مرفقة بالمنشور",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp)
-                    )
-                    Surface(
-                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.56f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ZoomIn,
-                                contentDescription = "معاينة وتنزيل",
-                                tint = androidx.compose.ui.graphics.Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "معاينة / تنزيل",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = androidx.compose.ui.graphics.Color.White
-                            )
-                        }
+                    if (post.likesCount > 0L) {
+                        Text(
+                            text = "👍❤️ ${post.likesCount}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MutedSlate
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+                    if (post.commentsCount > 0L) {
+                        Text(
+                            text = "${post.commentsCount} تعليق",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MutedSlate,
+                            modifier = Modifier.clickable(onClick = onCommentClick)
+                        )
                     }
                 }
             }
 
             HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                 color = DividerGray
             )
 
-            // Facebook-style 3-button bottom bar
+            // Facebook-style action bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -348,7 +348,7 @@ fun PostCard(
             ) {
                 PostActionButton(
                     icon = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                    label = if (post.likesCount > 0) "إعجاب (${post.likesCount})" else "إعجاب",
+                    label = if (post.likesCount > 0) "أعجبني (${post.likesCount})" else "أعجبني",
                     tint = if (isLiked) RoyalBlue else MutedSlate,
                     onClick = onLikeClick,
                     modifier = Modifier
@@ -401,18 +401,219 @@ fun PostCard(
         }
     }
 
-    if (showFullImage && post.imageBase64.isNotBlank()) {
-        FullscreenImageViewerDialog(
-            imageBase64 = post.imageBase64,
-            title = post.title.ifBlank { post.authorName },
-            onReportImage = onReportImageClick?.let { reportAction ->
-                {
-                    showFullImage = false
-                    reportAction()
+    selectedImageIndex?.let { initialIdx ->
+        if (postImages.isNotEmpty()) {
+            FullscreenImageViewerDialog(
+                imagesBase64 = postImages,
+                initialIndex = initialIdx,
+                title = post.title.ifBlank { post.authorName },
+                onReportImage = onReportImageClick?.let { reportAction ->
+                    { _ ->
+                        selectedImageIndex = null
+                        reportAction()
+                    }
+                },
+                onDismiss = { selectedImageIndex = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PostPhotoCollage(
+    postId: String,
+    imagesBase64: List<String>,
+    onImageClick: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        when (imagesBase64.size) {
+            1 -> {
+                val bmp = rememberAsyncBase64Bitmap(imagesBase64[0])
+                if (bmp != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onImageClick(0) }
+                            .testTag("post_image_preview_$postId")
+                    ) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "صورة مرفقة بالمنشور",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                        )
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.56f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ZoomIn,
+                                    contentDescription = "معاينة وتنزيل",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "معاينة / تنزيل",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
                 }
-            },
-            onDismiss = { showFullImage = false }
-        )
+            }
+
+            2 -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    imagesBase64.forEachIndexed { idx, img ->
+                        CollageTile(
+                            base64 = img,
+                            contentDescription = "صورة ${idx + 1}",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(200.dp),
+                            onClick = { onImageClick(idx) }
+                        )
+                    }
+                }
+            }
+
+            3 -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(228.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CollageTile(
+                        base64 = imagesBase64[0],
+                        contentDescription = "صورة 1",
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .fillMaxSize(),
+                        onClick = { onImageClick(0) }
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CollageTile(
+                            base64 = imagesBase64[1],
+                            contentDescription = "صورة 2",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            onClick = { onImageClick(1) }
+                        )
+                        CollageTile(
+                            base64 = imagesBase64[2],
+                            contentDescription = "صورة 3",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            onClick = { onImageClick(2) }
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                val four = imagesBase64.take(4)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CollageTile(
+                            base64 = four[0],
+                            contentDescription = "صورة 1",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(132.dp),
+                            onClick = { onImageClick(0) }
+                        )
+                        CollageTile(
+                            base64 = four[1],
+                            contentDescription = "صورة 2",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(132.dp),
+                            onClick = { onImageClick(1) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CollageTile(
+                            base64 = four[2],
+                            contentDescription = "صورة 3",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(132.dp),
+                            onClick = { onImageClick(2) }
+                        )
+                        CollageTile(
+                            base64 = four[3],
+                            contentDescription = "صورة 4",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(132.dp),
+                            onClick = { onImageClick(3) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollageTile(
+    base64: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val bmp = rememberAsyncBase64Bitmap(base64)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(InputBackground)
+            .clickable(onClick = onClick)
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
@@ -420,7 +621,7 @@ fun PostCard(
 private fun PostActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    tint: androidx.compose.ui.graphics.Color,
+    tint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {

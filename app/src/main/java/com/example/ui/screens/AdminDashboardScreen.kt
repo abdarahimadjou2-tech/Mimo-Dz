@@ -185,7 +185,8 @@ fun AdminDashboardScreen(
     onDeleteUploadedImage: (UploadedImageRecord) -> Unit = {},
     supervisorsState: UiState<List<AdminRoleRecord>> = UiState.Success(emptyList()),
     supervisorLogsState: UiState<List<SupervisorActivityLog>> = UiState.Success(emptyList()),
-    onToggleSupervisor: (UserProfile, Boolean) -> Unit = { _, _ -> }
+    onToggleSupervisor: (UserProfile, Boolean) -> Unit = { _, _ -> },
+    onSeedCommunity: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -357,12 +358,15 @@ fun AdminDashboardScreen(
             when (adminTabs[safeSelectedTab].kind) {
                 AdminTabKind.REPORTS -> AdminReportsTab(
                     reportsState = reportsState,
+                    isSuperAdmin = isSuperAdmin,
+                    isSubmitting = isSubmitting,
                     usersCount = (usersState as? UiState.Success)?.data?.size ?: 0,
                     postsCount = (postsState as? UiState.Success)?.data?.size ?: 0,
                     adsCount = (adsState as? UiState.Success)?.data?.count { it.active } ?: 0,
                     onResolveAndDelete = onResolveAndDelete,
                     onDismissReport = onDismissReport,
-                    onSuspendUser = { uid -> onSuspendUser(uid, true) }
+                    onSuspendUser = { uid -> onSuspendUser(uid, true) },
+                    onSeedCommunity = onSeedCommunity
                 )
 
                 AdminTabKind.CONTROL -> AdminControlUsersPostsRoomsTab(
@@ -440,12 +444,15 @@ fun AdminDashboardScreen(
 @Composable
 private fun AdminReportsTab(
     reportsState: UiState<List<Report>>,
+    isSuperAdmin: Boolean,
+    isSubmitting: Boolean,
     usersCount: Int,
     postsCount: Int,
     adsCount: Int,
     onResolveAndDelete: (Report) -> Unit,
     onDismissReport: (String) -> Unit,
-    onSuspendUser: (String) -> Unit
+    onSuspendUser: (String) -> Unit,
+    onSeedCommunity: () -> Unit
 ) {
     when (reportsState) {
         is UiState.Loading -> {
@@ -498,6 +505,55 @@ private fun AdminReportsTab(
                             color = VerifiedGold,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+
+                if (isSuperAdmin) {
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = RoyalBlue
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "المحتوى والمحادثات الجزائرية التفاعلية",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SlateText
+                                    )
+                                    Text(
+                                        text = "تغطي 18 شعبة ومستوى + 22 مجموعة أساتذة + 58 ولاية بالدارجة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MutedSlate
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onSeedCommunity,
+                                    enabled = !isSubmitting,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.testTag("admin_seed_community_button")
+                                ) {
+                                    Text(
+                                        text = if (isSubmitting) "جاري..." else "تحديث المحتوى",
+                                        color = RoyalBlue,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

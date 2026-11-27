@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,8 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,8 +75,9 @@ import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
+import com.example.util.CompressedImageResult
 import com.example.util.ImageCompressionPreset
-import com.example.util.compressImageWithStats
+import com.example.util.compressMultipleImages
 import com.example.util.recompressBase64Image
 import kotlinx.coroutines.launch
 
@@ -82,13 +86,14 @@ import kotlinx.coroutines.launch
 fun CreatePostSheet(
     currentUser: UserProfile,
     isPublishing: Boolean,
+    defaultGeneralAudience: Boolean = true,
     onDismiss: () -> Unit,
     onPublish: (
         subjectTag: String,
         title: String,
         postType: String,
         content: String,
-        imageBase64: String,
+        imagesBase64: List<String>,
         targetCohortKey: String
     ) -> Unit
 ) {
@@ -106,6 +111,7 @@ fun CreatePostSheet(
             currentUser.subject.ifBlank { AlgerianData.subjects.first() }
         )
     }
+    var postToGeneral by remember { mutableStateOf(defaultGeneralAudience) }
     var selectedLevel by remember {
         mutableStateOf(
             if (currentUser.cycle == "متوسط") AlgerianData.levels[3] // 4AM
@@ -118,27 +124,39 @@ fun CreatePostSheet(
     val availableStreams = remember(selectedLevel.code) {
         AlgerianData.streamsForLevel(selectedLevel.code)
     }
-    var imageBase64 by remember { mutableStateOf("") }
-    var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var compressionPreset by remember { mutableStateOf(ImageCompressionPreset.BALANCED) }
-    var compressionSummary by remember { mutableStateOf("") }
-    var isCompressingImage by remember { mutableStateOf(false) }
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            isCompressingImage = true
-            scope.launch {
-                val res = compressImageWithStats(context, uri, compressionPreset)
-                isCompressingImage = false
-                if (res != null) {
-                    imageBase64 = res.base64
-                    imageBitmap = res.bitmap
-                    compressionSummary = res.formattedSummaryAr()
-                } else {
-                    Toast.makeText(context, "تعذر قراءة الصورة، جرب صورة أخرى", Toast.LENGTH_SHORT).show()
-                }
+    var attachedImages by remember { mutableStateOf<List<CompressedImageResult>>(emptyList()) }
+    var compressionPreset by remember { mutableStateOf(ImageCompressionPreset.MULTI_LIGHT) }
+    var isCompressingImages by remember { mutableStateOf(false) }
+
+    val multiPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+    ) { uris: List<Uri> ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val remainingSlots = (4 - attachedImages.size).coerceAtLeast(0)
+        if (remainingSlots == 0) {
+            Toast.makeText(context, "الحد الأقصى هو 4 صور لكل منشور", Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        val effectivePreset = if (uris.size + attachedImages.size > 1 && compressionPreset == ImageCompressionPreset.BALANCED) {
+            ImageCompressionPreset.MULTI_LIGHT
+        } else {
+            compressionPreset
+        }
+        compressionPreset = effectivePreset
+        isCompressingImages = true
+        scope.launch {
+            val newlyCompressed = compressMultipleImages(
+                context = context,
+                uris = uris,
+                preset = effectivePreset,
+                maxImages = remainingSlots
+            )
+            isCompressingImages = false
+            if (newlyCompressed.isNotEmpty()) {
+                attachedImages = (attachedImages + newlyCompressed).take(4)
+            } else {
+                Toast.makeText(context, "تعذر ضغط الصور المختارة، جرب صوراً أخرى", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -162,18 +180,100 @@ fun CreatePostSheet(
             ) {
                 Column {
                     Text(
-                        text = "مشاركة درس أو ملخص",
+                        text = "إنشاء منشور جديد",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = SlateText
                     )
                     Text(
-                        text = "أضف عنواناً واضحاً ومحتوى منظماً ليستفيد زملاؤك",
+                        text = "شارك ملخصاً، سؤالاً، أو عدة صور خفيفة مع مجتمع MIMO DZ",
                         style = MaterialTheme.typography.labelSmall,
                         color = MutedSlate
                     )
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = "إغلاق")
+                }
+            }
+
+            Text(
+                text = "نطاق النشر:",
+                style = MaterialTheme.typography.labelLarge,
+                color = SlateText
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = postToGeneral,
+                    onClick = { postToGeneral = true },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = "العامة (للجميع)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RoyalBlueContainer,
+                        selectedLabelColor = RoyalBlue,
+                        selectedLeadingIconColor = RoyalBlue
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("post_audience_general")
+                )
+                FilterChip(
+                    selected = !postToGeneral,
+                    onClick = { postToGeneral = false },
+                    leadingIcon = {
+                        Icon(Icons.Filled.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (currentUser.isTeacherRole) "فئة محددة" else "شعبتي فقط",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = EmeraldGreenContainer,
+                        selectedLabelColor = EmeraldGreen,
+                        selectedLeadingIconColor = EmeraldGreen
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("post_audience_cohort")
+                )
+            }
+
+            if (currentUser.isTeacherRole && !postToGeneral) {
+                SelectorDropdown(
+                    label = "السنة الدراسية",
+                    selectedText = selectedLevel.labelAr,
+                    options = AlgerianData.levels.map { it.labelAr },
+                    onOptionSelected = { idx ->
+                        val newLevel = AlgerianData.levels[idx]
+                        selectedLevel = newLevel
+                        val streams = AlgerianData.streamsForLevel(newLevel.code)
+                        selectedStream = streams.firstOrNull().orEmpty()
+                    },
+                    testTag = "create_post_level_dropdown"
+                )
+                AnimatedVisibility(visible = availableStreams.isNotEmpty()) {
+                    SelectorDropdown(
+                        label = "الشعبة",
+                        selectedText = if (selectedStream in availableStreams) {
+                            selectedStream
+                        } else {
+                            availableStreams.firstOrNull().orEmpty()
+                        },
+                        options = availableStreams,
+                        onOptionSelected = { idx -> selectedStream = availableStreams[idx] },
+                        testTag = "create_post_stream_dropdown"
+                    )
                 }
             }
 
@@ -239,43 +339,10 @@ fun CreatePostSheet(
                 }
             }
 
-            if (currentUser.isTeacherRole) {
-                Text(
-                    text = "الفئة المستهدفة (السنة والشعبة):",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = SlateText
-                )
-                SelectorDropdown(
-                    label = "السنة الدراسية",
-                    selectedText = selectedLevel.labelAr,
-                    options = AlgerianData.levels.map { it.labelAr },
-                    onOptionSelected = { idx ->
-                        val newLevel = AlgerianData.levels[idx]
-                        selectedLevel = newLevel
-                        val streams = AlgerianData.streamsForLevel(newLevel.code)
-                        selectedStream = streams.firstOrNull().orEmpty()
-                    },
-                    testTag = "create_post_level_dropdown"
-                )
-                AnimatedVisibility(visible = availableStreams.isNotEmpty()) {
-                    SelectorDropdown(
-                        label = "الشعبة",
-                        selectedText = if (selectedStream in availableStreams) {
-                            selectedStream
-                        } else {
-                            availableStreams.firstOrNull().orEmpty()
-                        },
-                        options = availableStreams,
-                        onOptionSelected = { idx -> selectedStream = availableStreams[idx] },
-                        testTag = "create_post_stream_dropdown"
-                    )
-                }
-            }
-
             OutlinedTextField(
                 value = title,
                 onValueChange = { if (it.length <= 140) title = it },
-                label = { Text("عنوان الدرس أو الملخص") },
+                label = { Text("عنوان الدرس أو المنشور") },
                 placeholder = { Text("مثال: ملخص الدوال الأسية مع تمارين محلولة") },
                 leadingIcon = {
                     Icon(Icons.Filled.Title, contentDescription = null, tint = RoyalBlue)
@@ -302,55 +369,77 @@ fun CreatePostSheet(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 140.dp)
+                    .heightIn(min = 130.dp)
                     .testTag("create_post_content_input"),
                 maxLines = 10
             )
 
-            if (imageBitmap != null) {
+            if (attachedImages.isNotEmpty()) {
+                val totalKb = (attachedImages.sumOf { it.compressedBytes } / 1024).coerceAtLeast(1)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Image(
-                            bitmap = imageBitmap!!.asImageBitmap(),
-                            contentDescription = "معاينة الصورة",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(180.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${attachedImages.size} / 4 صور مرفقة • الحجم الكلي ${totalKb} KB",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = EmeraldGreen
                         )
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(8.dp)
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    imageBase64 = ""
-                                    imageBitmap = null
-                                    compressionSummary = ""
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Filled.Close, contentDescription = "إزالة الصورة", tint = Color.White)
-                            }
-                        }
-                        if (compressionSummary.isNotBlank()) {
-                            Surface(
-                                color = EmeraldGreen.copy(alpha = 0.92f),
-                                shape = RoundedCornerShape(10.dp),
+                    }
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp)
+                    ) {
+                        itemsIndexed(attachedImages) { idx, item ->
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(8.dp)
+                                    .size(width = 128.dp, height = 112.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                             ) {
-                                Text(
-                                    text = compressionSummary,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                Image(
+                                    bitmap = item.bitmap.asImageBitmap(),
+                                    contentDescription = "صورة مرفقة ${idx + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            attachedImages = attachedImages.filterIndexed { i, _ -> i != idx }
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = "إزالة الصورة",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = EmeraldGreen.copy(alpha = 0.9f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(4.dp)
+                                ) {
+                                    Text(
+                                        text = "${(item.compressedBytes / 1024).coerceAtLeast(1)} KB",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -360,33 +449,24 @@ fun CreatePostSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
-                            selected = compressionPreset == ImageCompressionPreset.BALANCED,
-                            onClick = {
-                                if (compressionPreset != ImageCompressionPreset.BALANCED) {
-                                    compressionPreset = ImageCompressionPreset.BALANCED
-                                }
-                            },
-                            label = { Text("ضغط ذكي", style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.testTag("post_compress_preset_balanced")
+                            selected = compressionPreset == ImageCompressionPreset.MULTI_LIGHT,
+                            onClick = { compressionPreset = ImageCompressionPreset.MULTI_LIGHT },
+                            label = { Text("خفيف متعدد", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("post_compress_preset_multi_light")
                         )
                         FilterChip(
                             selected = compressionPreset == ImageCompressionPreset.HIGH_SAVING,
                             onClick = {
-                                if (compressionPreset != ImageCompressionPreset.HIGH_SAVING) {
+                                if (compressionPreset != ImageCompressionPreset.HIGH_SAVING && !isCompressingImages) {
                                     compressionPreset = ImageCompressionPreset.HIGH_SAVING
-                                    if (imageBase64.isNotBlank() && !isCompressingImage) {
-                                        isCompressingImage = true
-                                        scope.launch {
-                                            val recompressed = recompressBase64Image(
-                                                imageBase64,
-                                                ImageCompressionPreset.HIGH_SAVING
-                                            )
-                                            isCompressingImage = false
-                                            if (recompressed != null) {
-                                                imageBase64 = recompressed.base64
-                                                imageBitmap = recompressed.bitmap
-                                                compressionSummary = recompressed.formattedSummaryAr()
-                                            }
+                                    isCompressingImages = true
+                                    scope.launch {
+                                        val recompressed = attachedImages.mapNotNull { prev ->
+                                            recompressBase64Image(prev.base64, ImageCompressionPreset.HIGH_SAVING)
+                                        }
+                                        isCompressingImages = false
+                                        if (recompressed.isNotEmpty()) {
+                                            attachedImages = recompressed
                                         }
                                     }
                                 }
@@ -405,18 +485,22 @@ fun CreatePostSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        if (!isCompressingImage) {
-                            photoPickerLauncher.launch(
+                        if (!isCompressingImages && attachedImages.size < 4) {
+                            multiPhotoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
+                        } else if (attachedImages.size >= 4) {
+                            Toast.makeText(context, "وصلت للحد الأقصى (4 صور)", Toast.LENGTH_SHORT).show()
                         }
                     },
+                    enabled = !isCompressingImages,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(48.dp)
+                        .testTag("attach_multi_photos_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    if (isCompressingImage) {
+                    if (isCompressingImages) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
@@ -427,25 +511,37 @@ fun CreatePostSheet(
                     } else {
                         Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = EmeraldGreen)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("إرفاق صورة", color = SlateText)
+                        Text(
+                            text = if (attachedImages.isEmpty()) "صور (حتى 4)" else "+ صور (${attachedImages.size}/4)",
+                            color = SlateText
+                        )
                     }
                 }
 
                 Button(
                     onClick = {
                         if (content.isNotBlank()) {
-                            val targetCohortKey = if (currentUser.isTeacherRole) {
-                                val resolvedStream = if (availableStreams.isNotEmpty()) {
-                                    if (selectedStream in availableStreams) selectedStream else availableStreams.first()
-                                } else ""
-                                AlgerianData.cohortKeyForStudent(selectedLevel.code, resolvedStream)
-                            } else {
-                                currentUser.cohortKey
+                            val targetCohortKey = when {
+                                postToGeneral -> AlgerianData.GENERAL_COHORT_KEY
+                                currentUser.isTeacherRole -> {
+                                    val resolvedStream = if (availableStreams.isNotEmpty()) {
+                                        if (selectedStream in availableStreams) selectedStream else availableStreams.first()
+                                    } else ""
+                                    AlgerianData.cohortKeyForStudent(selectedLevel.code, resolvedStream)
+                                }
+                                else -> currentUser.cohortKey
                             }
-                            onPublish(selectedSubject, title, selectedType, content, imageBase64, targetCohortKey)
+                            onPublish(
+                                selectedSubject,
+                                title,
+                                selectedType,
+                                content,
+                                attachedImages.map { it.base64 },
+                                targetCohortKey
+                            )
                         }
                     },
-                    enabled = content.isNotBlank() && !isPublishing,
+                    enabled = content.isNotBlank() && !isPublishing && !isCompressingImages,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
