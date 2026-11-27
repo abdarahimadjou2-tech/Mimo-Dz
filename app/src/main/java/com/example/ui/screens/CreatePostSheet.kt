@@ -72,7 +72,9 @@ import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
-import com.example.util.encodeCompressedImage
+import com.example.util.ImageCompressionPreset
+import com.example.util.compressImageWithStats
+import com.example.util.recompressBase64Image
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,16 +120,22 @@ fun CreatePostSheet(
     }
     var imageBase64 by remember { mutableStateOf("") }
     var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var compressionPreset by remember { mutableStateOf(ImageCompressionPreset.BALANCED) }
+    var compressionSummary by remember { mutableStateOf("") }
+    var isCompressingImage by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
+            isCompressingImage = true
             scope.launch {
-                val encoded = encodeCompressedImage(context, uri)
-                if (encoded != null) {
-                    imageBase64 = encoded.first
-                    imageBitmap = encoded.second
+                val res = compressImageWithStats(context, uri, compressionPreset)
+                isCompressingImage = false
+                if (res != null) {
+                    imageBase64 = res.base64
+                    imageBitmap = res.bitmap
+                    compressionSummary = res.formattedSummaryAr()
                 } else {
                     Toast.makeText(context, "تعذر قراءة الصورة، جرب صورة أخرى", Toast.LENGTH_SHORT).show()
                 }
@@ -300,32 +308,92 @@ fun CreatePostSheet(
             )
 
             if (imageBitmap != null) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Image(
-                        bitmap = imageBitmap!!.asImageBitmap(),
-                        contentDescription = "معاينة الصورة",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                imageBase64 = ""
-                                imageBitmap = null
-                            },
-                            modifier = Modifier.size(32.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Image(
+                            bitmap = imageBitmap!!.asImageBitmap(),
+                            contentDescription = "معاينة الصورة",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
                         ) {
-                            Icon(Icons.Filled.Close, contentDescription = "إزالة الصورة", tint = Color.White)
+                            IconButton(
+                                onClick = {
+                                    imageBase64 = ""
+                                    imageBitmap = null
+                                    compressionSummary = ""
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "إزالة الصورة", tint = Color.White)
+                            }
                         }
+                        if (compressionSummary.isNotBlank()) {
+                            Surface(
+                                color = EmeraldGreen.copy(alpha = 0.92f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(8.dp)
+                            ) {
+                                Text(
+                                    text = compressionSummary,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = compressionPreset == ImageCompressionPreset.BALANCED,
+                            onClick = {
+                                if (compressionPreset != ImageCompressionPreset.BALANCED) {
+                                    compressionPreset = ImageCompressionPreset.BALANCED
+                                }
+                            },
+                            label = { Text("ضغط ذكي", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("post_compress_preset_balanced")
+                        )
+                        FilterChip(
+                            selected = compressionPreset == ImageCompressionPreset.HIGH_SAVING,
+                            onClick = {
+                                if (compressionPreset != ImageCompressionPreset.HIGH_SAVING) {
+                                    compressionPreset = ImageCompressionPreset.HIGH_SAVING
+                                    if (imageBase64.isNotBlank() && !isCompressingImage) {
+                                        isCompressingImage = true
+                                        scope.launch {
+                                            val recompressed = recompressBase64Image(
+                                                imageBase64,
+                                                ImageCompressionPreset.HIGH_SAVING
+                                            )
+                                            isCompressingImage = false
+                                            if (recompressed != null) {
+                                                imageBase64 = recompressed.base64
+                                                imageBitmap = recompressed.bitmap
+                                                compressionSummary = recompressed.formattedSummaryAr()
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            label = { Text("ضغط فائق", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("post_compress_preset_high")
+                        )
                     }
                 }
             }
@@ -337,18 +405,30 @@ fun CreatePostSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        if (!isCompressingImage) {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
                     },
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = EmeraldGreen)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("إرفاق صورة", color = SlateText)
+                    if (isCompressingImage) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = EmeraldGreen
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("جاري الضغط...", color = SlateText)
+                    } else {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = EmeraldGreen)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("إرفاق صورة", color = SlateText)
+                    }
                 }
 
                 Button(

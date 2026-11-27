@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
+import com.example.model.AdminRoleRecord
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.AppNotification
@@ -21,6 +22,7 @@ import com.example.model.ReportTargetType
 import com.example.model.RoomMessage
 import com.example.model.ShortIdEntry
 import com.example.model.SponsoredAd
+import com.example.model.SupervisorActivityLog
 import com.example.model.TargetAudience
 import com.example.model.UploadedImageRecord
 import com.example.model.UserProfile
@@ -2234,16 +2236,55 @@ class FirestoreRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(
+                        val hasNative = snap.contains("admobNativeUnitId") &&
+                            snap.contains("admobNativeEnabled")
+                        val parsed = snap.toObject(
                             AdSettings::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ) ?: AdSettings()
+                        AdSettings.upgradeLegacySettings(parsed, hasNativeField = hasNative)
                     } else {
                         AdSettings()
                     }
                 }
                 .handleStreamErrors(OperationType.GET, path, uid)
         )
+    }
+
+    suspend fun ensureProductionAdSettingsMigrated(): Result<Unit> {
+        val path = "app_config/ad_settings"
+        return try {
+            requireUserId()
+            val docRef = db.collection("app_config").document("ad_settings")
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                saveAdSettings(AdSettings())
+            } else {
+                val hasNative = snap.contains("admobNativeUnitId") &&
+                    snap.contains("admobNativeEnabled")
+                val parsed = snap.toObject(
+                    AdSettings::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: AdSettings()
+                val needsUpgrade = !hasNative ||
+                    snap.getString("admobBannerUnitId").isNullOrBlank() ||
+                    snap.getString("admobInterstitialUnitId").isNullOrBlank() ||
+                    snap.getString("admobNativeUnitId").isNullOrBlank() ||
+                    !AdSettings.isValidAdMobUnitId(parsed.admobBannerUnitId) ||
+                    !AdSettings.isValidAdMobUnitId(parsed.admobInterstitialUnitId) ||
+                    !AdSettings.isValidAdMobUnitId(parsed.admobNativeUnitId)
+                if (needsUpgrade) {
+                    saveAdSettings(AdSettings.upgradeLegacySettings(parsed, hasNativeField = hasNative))
+                } else {
+                    Result.success(Unit)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun saveAdSettings(settings: AdSettings): Result<Unit> {
@@ -2261,8 +2302,10 @@ class FirestoreRepository(
                     "admobEnabled" to settings.admobEnabled,
                     "admobBannerEnabled" to settings.admobBannerEnabled,
                     "admobInterstitialEnabled" to settings.admobInterstitialEnabled,
+                    "admobNativeEnabled" to settings.admobNativeEnabled,
                     "admobBannerUnitId" to settings.admobBannerUnitId.trim().take(80),
                     "admobInterstitialUnitId" to settings.admobInterstitialUnitId.trim().take(80),
+                    "admobNativeUnitId" to settings.admobNativeUnitId.trim().take(80),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -2271,6 +2314,149 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- SUPERVISORS & ACTIVITY LOGS ---
+
+    fun observeMyAdminRole(uid: String): Flow<AdminRoleRecord?> = flow {
+        val currentUid = requireUserId()
+        val path = "admins/$uid"
+        emitAll(
+            db.collection("admins").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(
+                            AdminRoleRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .handleStreamErrors(OperationType.GET, path, currentUid)
+        )
+    }
+
+    fun observeSupervisors(): Flow<List<AdminRoleRecord>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("admins")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AdminRoleRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "admins", uid)
+        )
+    }
+
+    fun observeSupervisorActivityLogs(limitCount: Long = 150L): Flow<List<SupervisorActivityLog>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("supervisor_logs")
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        SupervisorActivityLog::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "supervisor_logs", uid)
+        )
+    }
+
+    suspend fun setUserSupervisorStatus(
+        targetUser: UserProfile,
+        enable: Boolean,
+        addedByName: String
+    ): Result<Unit> {
+        val path = "admins/${targetUser.uid}"
+        return try {
+            val uid = requireUserId()
+            require(targetUser.uid.isNotBlank() && targetUser.uid != uid) {
+                "لا يمكن تعديل صلاحيات هذا الحساب"
+            }
+            val adminRef = db.collection("admins").document(targetUser.uid)
+            val logRef = db.collection("supervisor_logs").document()
+            val batch = db.batch()
+            if (enable) {
+                batch.set(
+                    adminRef,
+                    mapOf(
+                        "uid" to targetUser.uid,
+                        "fullName" to targetUser.fullName.ifBlank { "مستخدم" }.take(90),
+                        "shortId" to targetUser.shortId.take(16),
+                        "role" to targetUser.role.ifBlank { UserRole.STUDENT.name },
+                        "addedBy" to uid,
+                        "addedByName" to addedByName.ifBlank { "الإدارة" }.take(90),
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.delete(adminRef)
+            }
+            batch.set(
+                logRef,
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to addedByName.ifBlank { "الإدارة" }.take(90),
+                    "actorRole" to "SUPER_ADMIN",
+                    "actionType" to if (enable) "تعيين مشرف" else "سحب صلاحية الإشراف",
+                    "targetType" to "USER",
+                    "targetId" to targetUser.uid,
+                    "targetName" to "${targetUser.fullName} (#${targetUser.shortId})".take(120),
+                    "details" to if (enable) "تم منح صلاحيات الإشراف والمراقبة" else "تمت إزالة صلاحيات الإشراف",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logSupervisorActivity(
+        actorName: String,
+        isSuperAdmin: Boolean,
+        actionType: String,
+        targetType: String,
+        targetId: String = "",
+        targetName: String = "",
+        details: String = ""
+    ): Result<Unit> {
+        var path = "supervisor_logs"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("supervisor_logs").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to actorName.ifBlank { if (isSuperAdmin) "الإدارة" else "مشرف" }.take(90),
+                    "actorRole" to if (isSuperAdmin) "SUPER_ADMIN" else "SUPERVISOR",
+                    "actionType" to actionType.ifBlank { "إجراء إشرافي" }.take(60),
+                    "targetType" to targetType.ifBlank { "CONTENT" }.take(40),
+                    "targetId" to targetId.take(128),
+                    "targetName" to targetName.take(120),
+                    "details" to details.take(400),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }

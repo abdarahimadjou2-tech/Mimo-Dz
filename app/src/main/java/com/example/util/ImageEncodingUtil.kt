@@ -4,11 +4,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.LruCache
 import androidx.compose.runtime.Composable
@@ -20,6 +23,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -49,12 +53,159 @@ private fun calculateInSampleSize(width: Int, height: Int, reqSize: Int): Int {
     return inSampleSize.coerceAtLeast(1)
 }
 
-suspend fun encodeCompressedImage(
+enum class ImageCompressionPreset(
+    val labelAr: String,
+    val maxDimension: Int,
+    val targetBytes: Int,
+    val startQuality: Int,
+    val minQuality: Int
+) {
+    BALANCED(
+        labelAr = "ضغط ذكي متوازن",
+        maxDimension = 960,
+        targetBytes = 85_000,
+        startQuality = 78,
+        minQuality = 30
+    ),
+    HIGH_SAVING(
+        labelAr = "ضغط فائق لتوفير البيانات",
+        maxDimension = 640,
+        targetBytes = 46_000,
+        startQuality = 64,
+        minQuality = 22
+    )
+}
+
+data class CompressedImageResult(
+    val base64: String,
+    val bitmap: Bitmap,
+    val originalBytes: Long,
+    val compressedBytes: Int,
+    val width: Int,
+    val height: Int
+) {
+    val savedPercent: Int
+        get() = if (originalBytes > compressedBytes && originalBytes > 0L) {
+            (((originalBytes - compressedBytes) * 100L) / originalBytes).toInt().coerceIn(1, 99)
+        } else 0
+
+    fun formattedSummaryAr(): String {
+        val kb = (compressedBytes / 1024).coerceAtLeast(1)
+        return if (savedPercent > 0) {
+            "تم الضغط: ${kb} KB (توفير ${savedPercent}% • ${width}×${height})"
+        } else {
+            "مضغوطة: ${kb} KB • ${width}×${height}"
+        }
+    }
+}
+
+private fun resolveOriginalFileBytes(context: Context, uri: Uri): Long {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (idx >= 0 && cursor.moveToFirst() && !cursor.isNull(idx)) {
+                cursor.getLong(idx)
+            } else 0L
+        } ?: 0L
+    }.getOrDefault(0L).let { queried ->
+        if (queried > 0L) queried
+        else runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length.coerceAtLeast(0L) } ?: 0L
+        }.getOrDefault(0L)
+    }
+}
+
+private fun resolveExifRotationDegrees(context: Context, uri: Uri): Int {
+    return runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val exif = ExifInterface(stream)
+            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+        } ?: 0
+    }.getOrDefault(0)
+}
+
+private fun compressBitmapToTarget(
+    source: Bitmap,
+    preset: ImageCompressionPreset,
+    originalBytesHint: Long = 0L
+): CompressedImageResult? {
+    val scale = minOf(
+        preset.maxDimension.toFloat() / source.width,
+        preset.maxDimension.toFloat() / source.height,
+        1f
+    )
+    val targetW = (source.width * scale).toInt().coerceAtLeast(1)
+    val targetH = (source.height * scale).toInt().coerceAtLeast(1)
+    var current = if (targetW == source.width && targetH == source.height) {
+        source
+    } else {
+        Bitmap.createScaledBitmap(source, targetW, targetH, true).also {
+            if (it !== source) source.recycle()
+        }
+    }
+
+    val baos = ByteArrayOutputStream()
+    var b64 = ""
+    for (attempt in 0..4) {
+        var quality = preset.startQuality
+        baos.reset()
+        current.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+        while (baos.size() > preset.targetBytes && quality > preset.minQuality) {
+            baos.reset()
+            quality = (quality - 10).coerceAtLeast(preset.minQuality)
+            current.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            if (quality == preset.minQuality) break
+        }
+        val bytes = baos.toByteArray()
+        b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        if (b64.length <= 205_000) {
+            val estimatedOrig = if (originalBytesHint > 0L) originalBytesHint else (current.width * current.height * 3L)
+            return CompressedImageResult(
+                base64 = b64,
+                bitmap = current,
+                originalBytes = estimatedOrig,
+                compressedBytes = bytes.size,
+                width = current.width,
+                height = current.height
+            )
+        }
+        val nextW = (current.width * 0.72f).toInt().coerceAtLeast(140)
+        val nextH = (current.height * 0.72f).toInt().coerceAtLeast(140)
+        val smaller = Bitmap.createScaledBitmap(current, nextW, nextH, true)
+        if (smaller !== current) {
+            current.recycle()
+            current = smaller
+        }
+    }
+
+    val finalBytes = baos.toByteArray()
+    return if (b64.length <= 215_000) {
+        val estimatedOrig = if (originalBytesHint > 0L) originalBytesHint else (current.width * current.height * 3L)
+        CompressedImageResult(
+            base64 = b64,
+            bitmap = current,
+            originalBytes = estimatedOrig,
+            compressedBytes = finalBytes.size,
+            width = current.width,
+            height = current.height
+        )
+    } else null
+}
+
+suspend fun compressImageWithStats(
     context: Context,
     uri: Uri,
-    maxDimension: Int = 720
-): Pair<String, Bitmap>? = withContext(Dispatchers.IO) {
+    preset: ImageCompressionPreset = ImageCompressionPreset.BALANCED
+): CompressedImageResult? = withContext(Dispatchers.IO) {
     try {
+        val originalBytes = resolveOriginalFileBytes(context, uri)
+        val rotationDegrees = resolveExifRotationDegrees(context, uri)
+
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val openedBounds = context.contentResolver.openInputStream(uri) ?: return@withContext null
         openedBounds.use { stream ->
@@ -67,7 +218,7 @@ suspend fun encodeCompressedImage(
         val sampleSize = calculateInSampleSize(
             boundsOptions.outWidth,
             boundsOptions.outHeight,
-            maxDimension
+            preset.maxDimension
         )
 
         var sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -94,49 +245,47 @@ suspend fun encodeCompressedImage(
         }
         if (sampled == null) return@withContext null
 
-        val scale = minOf(
-            maxDimension.toFloat() / sampled.width,
-            maxDimension.toFloat() / sampled.height,
-            1f
-        )
-        val targetW = (sampled.width * scale).toInt().coerceAtLeast(1)
-        val targetH = (sampled.height * scale).toInt().coerceAtLeast(1)
-        var current = if (targetW == sampled.width && targetH == sampled.height) {
-            sampled
-        } else {
-            Bitmap.createScaledBitmap(sampled, targetW, targetH, true).also {
+        val upright = if (rotationDegrees != 0) {
+            val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+            Bitmap.createBitmap(sampled, 0, 0, sampled.width, sampled.height, matrix, true).also {
                 if (it !== sampled) sampled.recycle()
             }
+        } else {
+            sampled
         }
 
-        val baos = ByteArrayOutputStream()
-        var b64 = ""
-        for (attempt in 0..3) {
-            var quality = 74
-            baos.reset()
-            current.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-            while (baos.size() > 95_000 && quality > 30) {
-                baos.reset()
-                quality -= 12
-                current.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-            }
-            b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            if (b64.length <= 205_000) {
-                return@withContext b64 to current
-            }
-            val nextW = (current.width * 0.75f).toInt().coerceAtLeast(160)
-            val nextH = (current.height * 0.75f).toInt().coerceAtLeast(160)
-            val smaller = Bitmap.createScaledBitmap(current, nextW, nextH, true)
-            if (smaller !== current) {
-                current.recycle()
-                current = smaller
-            }
-        }
-
-        if (b64.length <= 215_000) b64 to current else null
+        compressBitmapToTarget(upright, preset, originalBytes)
     } catch (_: Exception) {
         null
     }
+}
+
+suspend fun recompressBase64Image(
+    base64: String,
+    preset: ImageCompressionPreset
+): CompressedImageResult? = withContext(Dispatchers.IO) {
+    if (base64.isBlank()) return@withContext null
+    try {
+        val rawBytes = Base64.decode(base64, Base64.DEFAULT)
+        val bmp = ByteArrayInputStream(rawBytes).use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+            })
+        } ?: return@withContext null
+        compressBitmapToTarget(bmp, preset, rawBytes.size.toLong())
+    } catch (_: Exception) {
+        null
+    }
+}
+
+suspend fun encodeCompressedImage(
+    context: Context,
+    uri: Uri,
+    maxDimension: Int = 720
+): Pair<String, Bitmap>? {
+    val preset = if (maxDimension <= 680) ImageCompressionPreset.HIGH_SAVING else ImageCompressionPreset.BALANCED
+    val res = compressImageWithStats(context, uri, preset) ?: return null
+    return res.base64 to res.bitmap
 }
 
 fun decodeBase64Bitmap(base64: String): Bitmap? {

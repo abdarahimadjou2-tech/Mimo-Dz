@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,12 +61,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
+import com.example.model.AdminRoleRecord
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.ModerationConfig
@@ -79,6 +82,7 @@ import com.example.model.Report
 import com.example.model.ReportStatus
 import com.example.model.ReportTargetType
 import com.example.model.SponsoredAd
+import com.example.model.SupervisorActivityLog
 import com.example.model.TargetAudience
 import com.example.model.UiState
 import com.example.model.UploadedImageRecord
@@ -100,10 +104,27 @@ import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.formatTimestampAr
 import com.example.util.rememberAsyncBase64Bitmap
 
+private enum class AdminTabKind {
+    REPORTS,
+    CONTROL,
+    SUPERVISORS,
+    ANNOUNCEMENTS,
+    ADS,
+    MODERATION,
+    IMAGES
+}
+
+private data class AdminTabItem(
+    val kind: AdminTabKind,
+    val label: String,
+    val icon: ImageVector
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminDashboardScreen(
     isAdmin: Boolean,
+    isSuperAdmin: Boolean = false,
     currentUid: String,
     adminDisplayName: String = "إدارة MIMO DZ",
     reportsState: UiState<List<Report>>,
@@ -161,10 +182,66 @@ fun AdminDashboardScreen(
     onRejectAppeal: (uid: String) -> Unit = {},
     onSaveModerationConfig: (ModerationConfig) -> Unit = {},
     uploadedImagesState: UiState<List<UploadedImageRecord>> = UiState.Success(emptyList()),
-    onDeleteUploadedImage: (UploadedImageRecord) -> Unit = {}
+    onDeleteUploadedImage: (UploadedImageRecord) -> Unit = {},
+    supervisorsState: UiState<List<AdminRoleRecord>> = UiState.Success(emptyList()),
+    supervisorLogsState: UiState<List<SupervisorActivityLog>> = UiState.Success(emptyList()),
+    onToggleSupervisor: (UserProfile, Boolean) -> Unit = { _, _ -> }
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
+
+    val activeSupervisors = remember(supervisorsState) {
+        (supervisorsState as? UiState.Success)?.data.orEmpty().filter { it.active }
+    }
+    val supervisorUids = remember(activeSupervisors) {
+        activeSupervisors.map { it.uid }.toSet()
+    }
+
+    val pendingReportsCount = (reportsState as? UiState.Success)?.data?.count {
+        it.status == ReportStatus.PENDING.name
+    } ?: 0
+    val pendingImageReportsCount = (reportsState as? UiState.Success)?.data?.count {
+        it.status == ReportStatus.PENDING.name &&
+            (it.targetType == ReportTargetType.IMAGE.name || it.imageBase64.isNotBlank())
+    } ?: 0
+    val pendingQueueImagesCount = (moderationQueueState as? UiState.Success)?.data?.count {
+        it.status == ModerationQueueStatus.PENDING.name &&
+            (it.contentType == ModerationContentType.IMAGE.name || it.imageBase64.isNotBlank())
+    } ?: 0
+    val pendingImagesCount = pendingImageReportsCount + pendingQueueImagesCount
+
+    val adminTabs = remember(isSuperAdmin, pendingReportsCount, pendingImagesCount, activeSupervisors.size) {
+        buildList {
+            add(
+                AdminTabItem(
+                    AdminTabKind.REPORTS,
+                    if (pendingReportsCount > 0) "البلاغات ($pendingReportsCount)" else "البلاغات",
+                    Icons.Filled.Flag
+                )
+            )
+            add(AdminTabItem(AdminTabKind.CONTROL, "التحكم الشامل", Icons.Filled.ManageAccounts))
+            if (isSuperAdmin) {
+                add(
+                    AdminTabItem(
+                        AdminTabKind.SUPERVISORS,
+                        if (activeSupervisors.isNotEmpty()) "المشرفون (${activeSupervisors.size})" else "المشرفون",
+                        Icons.Filled.SupervisorAccount
+                    )
+                )
+                add(AdminTabItem(AdminTabKind.ANNOUNCEMENTS, "الإشعارات", Icons.Filled.NotificationsActive))
+                add(AdminTabItem(AdminTabKind.ADS, "الإعلانات", Icons.Filled.Campaign))
+            }
+            add(AdminTabItem(AdminTabKind.MODERATION, "الرقابة", Icons.Filled.Security))
+            add(
+                AdminTabItem(
+                    AdminTabKind.IMAGES,
+                    if (pendingImagesCount > 0) "الصور ($pendingImagesCount)" else "الصور",
+                    Icons.Filled.PhotoLibrary
+                )
+            )
+        }
+    }
+    val safeSelectedTab = selectedTab.coerceIn(0, (adminTabs.size - 1).coerceAtLeast(0))
 
     LaunchedEffect(adminMessage) {
         if (!adminMessage.isNullOrBlank()) {
@@ -191,7 +268,7 @@ fun AdminDashboardScreen(
                                 tint = EmeraldGreen
                             )
                             Text(
-                                text = "مركز تحكم الإدارة",
+                                text = if (isSuperAdmin) "مركز تحكم الإدارة" else "لوحة إشراف MIMO DZ",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = SlateText
                             )
@@ -206,44 +283,23 @@ fun AdminDashboardScreen(
                 )
 
                 if (isAdmin) {
-                    val pendingReportsCount = (reportsState as? UiState.Success)?.data?.count {
-                        it.status == ReportStatus.PENDING.name
-                    } ?: 0
-                    val pendingImageReportsCount = (reportsState as? UiState.Success)?.data?.count {
-                        it.status == ReportStatus.PENDING.name &&
-                            (it.targetType == ReportTargetType.IMAGE.name || it.imageBase64.isNotBlank())
-                    } ?: 0
-                    val pendingQueueImagesCount = (moderationQueueState as? UiState.Success)?.data?.count {
-                        it.status == ModerationQueueStatus.PENDING.name &&
-                            (it.contentType == ModerationContentType.IMAGE.name || it.imageBase64.isNotBlank())
-                    } ?: 0
-                    val pendingImagesCount = pendingImageReportsCount + pendingQueueImagesCount
-
-                    val adminTabs = listOf(
-                        (if (pendingReportsCount > 0) "البلاغات ($pendingReportsCount)" else "البلاغات") to Icons.Filled.Flag,
-                        "التحكم الشامل" to Icons.Filled.ManageAccounts,
-                        "الإشعارات" to Icons.Filled.NotificationsActive,
-                        "الإعلانات" to Icons.Filled.Campaign,
-                        "الرقابة" to Icons.Filled.Security,
-                        (if (pendingImagesCount > 0) "الصور ($pendingImagesCount)" else "الصور") to Icons.Filled.PhotoLibrary
-                    )
                     ScrollableTabRow(
-                        selectedTabIndex = selectedTab,
+                        selectedTabIndex = safeSelectedTab,
                         containerColor = CardWhite,
                         contentColor = RoyalBlue,
                         edgePadding = 8.dp
                     ) {
-                        adminTabs.forEachIndexed { index, (label, icon) ->
+                        adminTabs.forEachIndexed { index, item ->
                             Tab(
-                                selected = selectedTab == index,
+                                selected = safeSelectedTab == index,
                                 onClick = { selectedTab = index },
                                 modifier = Modifier.testTag("admin_tab_$index"),
-                                icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                icon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 text = {
                                     Text(
-                                        text = label,
+                                        text = item.label,
                                         style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium
+                                            fontWeight = if (safeSelectedTab == index) FontWeight.Bold else FontWeight.Medium
                                         )
                                     )
                                 }
@@ -298,8 +354,8 @@ fun AdminDashboardScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            when (selectedTab) {
-                0 -> AdminReportsTab(
+            when (adminTabs[safeSelectedTab].kind) {
+                AdminTabKind.REPORTS -> AdminReportsTab(
                     reportsState = reportsState,
                     usersCount = (usersState as? UiState.Success)?.data?.size ?: 0,
                     postsCount = (postsState as? UiState.Success)?.data?.size ?: 0,
@@ -309,8 +365,10 @@ fun AdminDashboardScreen(
                     onSuspendUser = { uid -> onSuspendUser(uid, true) }
                 )
 
-                1 -> AdminControlUsersPostsRoomsTab(
+                AdminTabKind.CONTROL -> AdminControlUsersPostsRoomsTab(
                     currentUid = currentUid,
+                    isSuperAdmin = isSuperAdmin,
+                    supervisorUids = supervisorUids,
                     usersState = usersState,
                     postsState = postsState,
                     roomsState = roomsState,
@@ -318,10 +376,20 @@ fun AdminDashboardScreen(
                     onVerifyTeacher = onVerifyTeacher,
                     onDeleteUser = onDeleteUser,
                     onDeletePost = onDeletePost,
-                    onDeleteRoom = onDeleteRoom
+                    onDeleteRoom = onDeleteRoom,
+                    onToggleSupervisor = onToggleSupervisor
                 )
 
-                2 -> AdminAnnouncementsTab(
+                AdminTabKind.SUPERVISORS -> AdminSupervisorsTab(
+                    currentUid = currentUid,
+                    supervisorsState = supervisorsState,
+                    allUsersState = usersState,
+                    logsState = supervisorLogsState,
+                    isSubmitting = isSubmitting,
+                    onToggleSupervisor = onToggleSupervisor
+                )
+
+                AdminTabKind.ANNOUNCEMENTS -> AdminAnnouncementsTab(
                     senderName = adminDisplayName,
                     announcementsState = announcementsState,
                     isSubmitting = isSubmitting,
@@ -329,7 +397,7 @@ fun AdminDashboardScreen(
                     onDeleteAnnouncement = onDeleteAnnouncement
                 )
 
-                3 -> AdminSponsoredAdsTab(
+                AdminTabKind.ADS -> AdminSponsoredAdsTab(
                     adsState = adsState,
                     adSettings = adSettings,
                     isSubmitting = isSubmitting,
@@ -339,7 +407,7 @@ fun AdminDashboardScreen(
                     onSaveAdSettings = onSaveAdSettings
                 )
 
-                4 -> AdminModerationTab(
+                AdminTabKind.MODERATION -> AdminModerationTab(
                     logsState = moderationLogsState,
                     queueState = moderationQueueState,
                     warningsState = userWarningsState,
@@ -353,7 +421,7 @@ fun AdminDashboardScreen(
                     onSaveModerationConfig = onSaveModerationConfig
                 )
 
-                else -> AdminImagesTab(
+                AdminTabKind.IMAGES -> AdminImagesTab(
                     uploadedImagesState = uploadedImagesState,
                     reportsState = reportsState,
                     queueState = moderationQueueState,

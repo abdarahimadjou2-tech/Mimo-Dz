@@ -27,13 +27,18 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
@@ -76,15 +81,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
+import com.example.model.AdminRoleRecord
 import com.example.model.AlgerianData
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.SponsoredAd
+import com.example.model.SupervisorActivityLog
 import com.example.model.TargetAudience
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.UserRole
 import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
@@ -100,13 +108,16 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.formatTimestampAr
-import com.example.util.encodeCompressedImage
+import com.example.util.ImageCompressionPreset
+import com.example.util.compressImageWithStats
 import com.example.util.rememberAsyncBase64Bitmap
 import kotlinx.coroutines.launch
 
 @Composable
 fun AdminControlUsersPostsRoomsTab(
     currentUid: String,
+    isSuperAdmin: Boolean = false,
+    supervisorUids: Set<String> = emptySet(),
     usersState: UiState<List<UserProfile>>,
     postsState: UiState<List<Post>>,
     roomsState: UiState<List<PrivateRoom>>,
@@ -114,7 +125,8 @@ fun AdminControlUsersPostsRoomsTab(
     onVerifyTeacher: (String, Boolean) -> Unit,
     onDeleteUser: (UserProfile) -> Unit,
     onDeletePost: (String) -> Unit,
-    onDeleteRoom: (String) -> Unit
+    onDeleteRoom: (String) -> Unit,
+    onToggleSupervisor: (UserProfile, Boolean) -> Unit = { _, _ -> }
 ) {
     var subTab by remember { mutableIntStateOf(0) } // 0: Users, 1: Posts, 2: Rooms
     var search by remember { mutableStateOf("") }
@@ -184,6 +196,8 @@ fun AdminControlUsersPostsRoomsTab(
                                     shape = RoundedCornerShape(12.dp),
                                     colors = CardDefaults.cardColors(containerColor = CardWhite)
                                 ) {
+                                    val isTargetSupervisor = user.uid in supervisorUids
+                                    val canModerateTarget = isSuperAdmin || !isTargetSupervisor
                                     Column(
                                         modifier = Modifier.padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -213,20 +227,38 @@ fun AdminControlUsersPostsRoomsTab(
                                                     color = MutedSlate
                                                 )
                                             }
-                                            Surface(
-                                                color = if (user.suspended) DangerRedContainer else EmeraldGreenContainer,
-                                                shape = RoundedCornerShape(12.dp)
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(
-                                                    text = if (user.suspended) "معلّق" else if (user.isTeacherRole) "أستاذ" else "تلميذ",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = if (user.suspended) DangerRed else EmeraldGreen,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
+                                                if (isTargetSupervisor) {
+                                                    Surface(
+                                                        color = RoyalBlueContainer,
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "مشرف",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = RoyalBlue,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    color = if (user.suspended) DangerRedContainer else EmeraldGreenContainer,
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (user.suspended) "معلّق" else if (user.isTeacherRole) "أستاذ" else "تلميذ",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (user.suspended) DangerRed else EmeraldGreen,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
                                             }
                                         }
 
-                                        if (user.uid != currentUid) {
+                                        if (user.uid != currentUid && canModerateTarget) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -261,6 +293,29 @@ fun AdminControlUsersPostsRoomsTab(
                                                 ) {
                                                     Icon(Icons.Filled.DeleteForever, contentDescription = "حذف الحساب", tint = DangerRed, modifier = Modifier.size(16.dp))
                                                 }
+                                            }
+                                        }
+
+                                        if (isSuperAdmin && user.uid != currentUid) {
+                                            OutlinedButton(
+                                                onClick = { onToggleSupervisor(user, !isTargetSupervisor) },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("admin_toggle_supervisor_${user.uid}"),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isTargetSupervisor) Icons.Filled.PersonRemove else Icons.Filled.AdminPanelSettings,
+                                                    contentDescription = null,
+                                                    tint = if (isTargetSupervisor) DangerRed else RoyalBlue,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (isTargetSupervisor) "سحب صلاحية الإشراف" else "تفعيل كمشرف على المنصة",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (isTargetSupervisor) DangerRed else RoyalBlue
+                                                )
                                             }
                                         }
                                     }
@@ -731,8 +786,10 @@ fun AdminSponsoredAdsTab(
     var admobEnabled by remember(adSettings) { mutableStateOf(adSettings.admobEnabled) }
     var admobBannerEnabled by remember(adSettings) { mutableStateOf(adSettings.admobBannerEnabled) }
     var admobInterstitialEnabled by remember(adSettings) { mutableStateOf(adSettings.admobInterstitialEnabled) }
+    var admobNativeEnabled by remember(adSettings) { mutableStateOf(adSettings.admobNativeEnabled) }
     var admobBannerUnitId by remember(adSettings) { mutableStateOf(adSettings.admobBannerUnitId) }
     var admobInterstitialUnitId by remember(adSettings) { mutableStateOf(adSettings.admobInterstitialUnitId) }
+    var admobNativeUnitId by remember(adSettings) { mutableStateOf(adSettings.admobNativeUnitId) }
 
     LaunchedEffect(adSettings) {
         interstitialEnabled = adSettings.interstitialEnabled
@@ -744,8 +801,10 @@ fun AdminSponsoredAdsTab(
         admobEnabled = adSettings.admobEnabled
         admobBannerEnabled = adSettings.admobBannerEnabled
         admobInterstitialEnabled = adSettings.admobInterstitialEnabled
+        admobNativeEnabled = adSettings.admobNativeEnabled
         admobBannerUnitId = adSettings.admobBannerUnitId
         admobInterstitialUnitId = adSettings.admobInterstitialUnitId
+        admobNativeUnitId = adSettings.admobNativeUnitId
     }
 
     // Create Ad form state
@@ -761,6 +820,7 @@ fun AdminSponsoredAdsTab(
     var selectedCohortKey by remember { mutableStateOf("ALL") }
     var imageBase64 by remember { mutableStateOf("") }
     var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var compressionSummary by remember { mutableStateOf("") }
     var isEncodingImage by remember { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -769,14 +829,15 @@ fun AdminSponsoredAdsTab(
         if (uri != null) {
             isEncodingImage = true
             scope.launch {
-                val encoded = encodeCompressedImage(context, uri, maxDimension = 720)
+                val compressed = compressImageWithStats(context, uri, ImageCompressionPreset.BALANCED)
                 isEncodingImage = false
-                if (encoded != null) {
-                    imageBase64 = encoded.first
-                    imageBitmap = encoded.second
-                    Toast.makeText(context, "تم تحديد صورة الإعلان بنجاح", Toast.LENGTH_SHORT).show()
+                if (compressed != null) {
+                    imageBase64 = compressed.base64
+                    imageBitmap = compressed.bitmap
+                    compressionSummary = compressed.formattedSummaryAr()
+                    Toast.makeText(context, compressionSummary, Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(context, "تعذر قراءة الصورة، جرب صورة أخرى", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "تعذر ضغط الصورة، جرب صورة أخرى", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -964,6 +1025,19 @@ fun AdminSponsoredAdsTab(
                             )
                         }
 
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("إعلان AdMob المدمج (Native Advanced)", style = MaterialTheme.typography.labelLarge, color = SlateText)
+                            Switch(
+                                checked = admobNativeEnabled,
+                                onCheckedChange = { admobNativeEnabled = it },
+                                modifier = Modifier.testTag("admin_admob_native_switch")
+                            )
+                        }
+
                         OutlinedTextField(
                             value = admobBannerUnitId,
                             onValueChange = { if (it.length <= 80) admobBannerUnitId = it },
@@ -988,25 +1062,52 @@ fun AdminSponsoredAdsTab(
                                 .testTag("admin_admob_interstitial_id_input")
                         )
 
+                        OutlinedTextField(
+                            value = admobNativeUnitId,
+                            onValueChange = { if (it.length <= 80) admobNativeUnitId = it },
+                            label = { Text("معرّف الوحدة المدمجة (Native Unit ID)") },
+                            placeholder = { Text(AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID) },
+                            singleLine = true,
+                            isError = admobNativeUnitId.isNotBlank() && !AdSettings.isValidAdMobUnitId(admobNativeUnitId),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_admob_native_id_input")
+                        )
+
+                        Text(
+                            text = "معرّفات MIMO DZ الرسمية مفعّلة ومحدّثة تلقائياً (التطبيق: ~4363763634).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedSlate
+                        )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "تعمل المعرّفات التجريبية الرسمية لـ Google الآن؛ استبدلها بمعرّفات حسابك قبل النشر.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MutedSlate,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
+                            OutlinedButton(
                                 onClick = {
                                     admobBannerUnitId = AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID
                                     admobInterstitialUnitId = AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID
+                                    admobNativeUnitId = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID
                                 },
-                                modifier = Modifier.testTag("admin_admob_reset_test_ids")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_admob_reset_real_ids"),
+                                shape = RoundedCornerShape(8.dp)
                             ) {
-                                Text("معرّفات تجريبية")
+                                Text("معرّفات MIMO DZ", style = MaterialTheme.typography.labelSmall, color = RoyalBlue)
+                            }
+                            TextButton(
+                                onClick = {
+                                    admobBannerUnitId = AdSettings.TEST_ADMOB_BANNER_UNIT_ID
+                                    admobInterstitialUnitId = AdSettings.TEST_ADMOB_INTERSTITIAL_UNIT_ID
+                                    admobNativeUnitId = AdSettings.TEST_ADMOB_NATIVE_UNIT_ID
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_admob_reset_test_ids")
+                            ) {
+                                Text("معرّفات تجريبية", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -1024,8 +1125,10 @@ fun AdminSponsoredAdsTab(
                                     admobEnabled = admobEnabled,
                                     admobBannerEnabled = admobBannerEnabled,
                                     admobInterstitialEnabled = admobInterstitialEnabled,
+                                    admobNativeEnabled = admobNativeEnabled,
                                     admobBannerUnitId = admobBannerUnitId.trim(),
-                                    admobInterstitialUnitId = admobInterstitialUnitId.trim()
+                                    admobInterstitialUnitId = admobInterstitialUnitId.trim(),
+                                    admobNativeUnitId = admobNativeUnitId.trim()
                                 )
                             )
                         },
@@ -1144,32 +1247,42 @@ fun AdminSponsoredAdsTab(
                     }
 
                     if (imageBitmap != null) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            Image(
-                                bitmap = imageBitmap!!.asImageBitmap(),
-                                contentDescription = "صورة الإعلان",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(140.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        imageBase64 = ""
-                                        imageBitmap = null
-                                    },
-                                    modifier = Modifier.size(30.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Image(
+                                    bitmap = imageBitmap!!.asImageBitmap(),
+                                    contentDescription = "صورة الإعلان",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(140.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.6f),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "إزالة الصورة", tint = Color.White)
+                                    IconButton(
+                                        onClick = {
+                                            imageBase64 = ""
+                                            imageBitmap = null
+                                            compressionSummary = ""
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "إزالة الصورة", tint = Color.White)
+                                    }
                                 }
+                            }
+                            if (compressionSummary.isNotBlank()) {
+                                Text(
+                                    text = compressionSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldGreen
+                                )
                             }
                         }
                     }
@@ -1270,6 +1383,7 @@ fun AdminSponsoredAdsTab(
                                 targetUrl = if (includeExternalLink) "https://" else ""
                                 imageBase64 = ""
                                 imageBitmap = null
+                                compressionSummary = ""
                             }
                         },
                         enabled = title.isNotBlank() && advertiserName.isNotBlank() &&
@@ -1400,4 +1514,425 @@ fun AdminSponsoredAdsTab(
         }
     }
 }
+
+@Composable
+fun AdminSupervisorsTab(
+    currentUid: String,
+    supervisorsState: UiState<List<AdminRoleRecord>>,
+    allUsersState: UiState<List<UserProfile>>,
+    logsState: UiState<List<SupervisorActivityLog>>,
+    isSubmitting: Boolean,
+    onToggleSupervisor: (UserProfile, Boolean) -> Unit
+) {
+    var userSearch by remember { mutableStateOf("") }
+    var selectedActorFilter by remember { mutableStateOf<String?>(null) }
+
+    val supervisors = remember(supervisorsState) {
+        (supervisorsState as? UiState.Success)?.data.orEmpty().filter { it.active }
+    }
+    val supervisorUids = remember(supervisors) { supervisors.map { it.uid }.toSet() }
+    val allUsers = remember(allUsersState) {
+        (allUsersState as? UiState.Success)?.data.orEmpty()
+    }
+    val allLogs = remember(logsState) {
+        (logsState as? UiState.Success)?.data.orEmpty()
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, RoyalBlue.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = RoyalBlue)
+                        Text(
+                            text = "إدارة المشرفين ومراقبة نشاطهم",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = SlateText
+                        )
+                    }
+                    Text(
+                        text = "يمكن للإدارة تعيين أي مستخدم كمشرف ليتمكن من مراجعة البلاغات، تعليق الحسابات المخالفة، حذف المنشورات والغرف والصور، بينما ترى الإدارة كافة إجراءاتهم هنا.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = RoyalBlueContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = supervisors.size.toString(),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = RoyalBlue
+                                )
+                                Text("مشرف نشط", style = MaterialTheme.typography.labelSmall, color = MutedSlate)
+                            }
+                        }
+                        Surface(
+                            color = EmeraldGreenContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = allLogs.size.toString(),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = EmeraldGreen
+                                )
+                                Text("إجراء مسجّل", style = MaterialTheme.typography.labelSmall, color = MutedSlate)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "المشرفون النشطون (${supervisors.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = SlateText,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        when (supervisorsState) {
+            is UiState.Loading -> item {
+                Box(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) {
+                    CircularProgressIndicator(color = RoyalBlue)
+                }
+            }
+            is UiState.Error -> item {
+                Text(supervisorsState.message, color = DangerRed, modifier = Modifier.padding(8.dp))
+            }
+            is UiState.Success -> {
+                if (supervisors.isEmpty()) {
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite)
+                        ) {
+                            Text(
+                                text = "لا يوجد مشرفون مضافون حالياً. اختر مسجّلاً من القائمة أدناه لتفعيله كمشرف.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedSlate,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(supervisors, key = { it.uid }) { sup ->
+                        val actionsCount = remember(allLogs, sup.uid) {
+                            allLogs.count { it.actorUid == sup.uid }
+                        }
+                        val profileObj = remember(allUsers, sup) {
+                            allUsers.firstOrNull { it.uid == sup.uid } ?: UserProfile(
+                                uid = sup.uid,
+                                shortId = sup.shortId,
+                                firstName = sup.fullName,
+                                role = sup.role.ifBlank { UserRole.STUDENT.name }
+                            )
+                        }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Filled.Security, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(28.dp))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = sup.fullName.ifBlank { "مشرف" },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = SlateText
+                                    )
+                                    Text(
+                                        text = "#${sup.shortId} • $actionsCount إجراء إشرافي • عُيّن بواسطة: ${sup.addedByName.ifBlank { "الإدارة" }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MutedSlate
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onToggleSupervisor(profileObj, false) },
+                                    enabled = !isSubmitting && sup.uid != currentUid,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.testTag("supervisor_revoke_${sup.uid}")
+                                ) {
+                                    Icon(Icons.Filled.PersonRemove, contentDescription = null, tint = DangerRed, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("سحب", style = MaterialTheme.typography.labelSmall, color = DangerRed)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "تعيين مشرف جديد من المسجّلين",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = SlateText
+                    )
+                    OutlinedTextField(
+                        value = userSearch,
+                        onValueChange = { userSearch = it },
+                        placeholder = { Text("ابحث بالاسم أو المعرف #DZ-XXXX...") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("supervisor_user_search_input")
+                    )
+                }
+            }
+        }
+
+        val q = userSearch.trim().removePrefix("#")
+        val candidateUsers = allUsers
+            .filter { it.uid != currentUid && it.uid !in supervisorUids && !it.suspended }
+            .filter {
+                q.isBlank() ||
+                    it.fullName.contains(q, ignoreCase = true) ||
+                    it.shortId.contains(q, ignoreCase = true) ||
+                    it.wilayaName.contains(q, ignoreCase = true)
+            }
+            .take(if (q.isBlank()) 10 else 25)
+
+        if (candidateUsers.isEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
+                    Text(
+                        text = "لا يوجد حسابات مطابقة للبحث حالياً.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            items(candidateUsers, key = { "cand_${it.uid}" }) { user ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = user.fullName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SlateText
+                            )
+                            Text(
+                                text = "#${user.shortId} • ${user.subtitleLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSlate,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { onToggleSupervisor(user, true) },
+                            enabled = !isSubmitting,
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("supervisor_promote_${user.uid}")
+                        ) {
+                            Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("تفعيل كمشرف", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp)
+            ) {
+                Icon(Icons.Filled.History, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(20.dp))
+                Text(
+                    text = "سجل نشاط المشرفين المباشر",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = SlateText
+                )
+            }
+        }
+
+        val actorChoices = allLogs.distinctBy { it.actorUid }
+        if (actorChoices.isNotEmpty()) {
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = selectedActorFilter == null,
+                            onClick = { selectedActorFilter = null },
+                            label = { Text("الكل (${allLogs.size})") }
+                        )
+                    }
+                    items(actorChoices, key = { "actor_${it.actorUid}" }) { entry ->
+                        FilterChip(
+                            selected = selectedActorFilter == entry.actorUid,
+                            onClick = { selectedActorFilter = entry.actorUid },
+                            label = { Text(entry.actorName.ifBlank { entry.actorUid.take(8) }) }
+                        )
+                    }
+                }
+            }
+        }
+
+        when (logsState) {
+            is UiState.Loading -> item {
+                Box(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) {
+                    CircularProgressIndicator(color = RoyalBlue)
+                }
+            }
+            is UiState.Error -> item {
+                Text(logsState.message, color = DangerRed, modifier = Modifier.padding(8.dp))
+            }
+            is UiState.Success -> {
+                val visibleLogs = if (selectedActorFilter == null) {
+                    allLogs
+                } else {
+                    allLogs.filter { it.actorUid == selectedActorFilter }
+                }
+                if (visibleLogs.isEmpty()) {
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite)
+                        ) {
+                            Text(
+                                text = "لا يوجد أي نشاط إشرافي مسجّل بعد.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedSlate,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(visibleLogs, key = { it.id }) { log ->
+                        val isSuperActor = log.actorRole == "SUPER_ADMIN"
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            color = if (isSuperActor) VerifiedGoldContainer else RoyalBlueContainer,
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isSuperActor) "الإدارة" else "مشرف",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isSuperActor) VerifiedGold else RoyalBlue,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = log.actorName.ifBlank { "مشرف" },
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = SlateText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = formatTimestampAr(log.createdAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MutedSlate
+                                    )
+                                }
+                                Text(
+                                    text = "${log.actionType}${if (log.targetName.isNotBlank()) " — ${log.targetName}" else ""}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = EmeraldGreen
+                                )
+                                if (log.details.isNotBlank()) {
+                                    Text(
+                                        text = log.details,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MutedSlate
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

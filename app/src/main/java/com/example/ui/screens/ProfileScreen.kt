@@ -478,7 +478,7 @@ fun ProfileScreen(
                                 ) {
                                     Icon(Icons.Filled.AdminPanelSettings, contentDescription = null)
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("لوحة تحكم الإدارة والرقابة", fontWeight = FontWeight.Bold)
+                                    Text("لوحة الإدارة والإشراف", fontWeight = FontWeight.Bold)
                                 }
                             }
 

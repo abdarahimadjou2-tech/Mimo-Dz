@@ -59,12 +59,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AlgerianData
+import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.Post
 import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.AdMobNativeAdCard
 import com.example.ui.components.SponsoredNativeAdCard
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.EmeraldGreen
@@ -108,7 +110,9 @@ fun FeedScreen(
     nativeAds: List<SponsoredAd> = emptyList(),
     feedAdInterval: Int = 3,
     onAdClick: (SponsoredAd) -> Unit = {},
-    onReportPostImage: (Post) -> Unit = {}
+    onReportPostImage: (Post) -> Unit = {},
+    admobNativeEnabled: Boolean = false,
+    admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
@@ -558,11 +562,16 @@ fun FeedScreen(
                                     onAdClick = onAdClick
                                 )
                             }
+                        } else if (admobNativeEnabled) {
+                            item(key = "admob_native_empty_slot") {
+                                AdMobNativeAdCard(adUnitId = admobNativeUnitId)
+                            }
                         }
                     } else {
                         val safeInterval = feedAdInterval.coerceIn(1, 15)
                         val firstAdIndex = if (filtered.size >= 2) 1 else 0
                         var slotCounter = 0
+                        val hasAnyNativeAds = nativeAds.isNotEmpty() || admobNativeEnabled
 
                         filtered.forEachIndexed { index, post ->
                             item(key = post.id) {
@@ -584,18 +593,25 @@ fun FeedScreen(
                                 )
                             }
 
-                            val shouldPlaceAd = nativeAds.isNotEmpty() && (
+                            val shouldPlaceAd = hasAnyNativeAds && (
                                 index == firstAdIndex ||
                                     (index > firstAdIndex && (index - firstAdIndex) % safeInterval == 0)
                             )
                             if (shouldPlaceAd) {
                                 val currentSlot = slotCounter++
                                 item(key = "native_ad_slot_$currentSlot") {
-                                    val adToShow = nativeAds[(currentSlot + adRotationStep) % nativeAds.size]
-                                    SponsoredNativeAdCard(
-                                        ad = adToShow,
-                                        onAdClick = onAdClick
-                                    )
+                                    when {
+                                        admobNativeEnabled && (nativeAds.isEmpty() || currentSlot % 2 == 0) -> {
+                                            AdMobNativeAdCard(adUnitId = admobNativeUnitId)
+                                        }
+                                        nativeAds.isNotEmpty() -> {
+                                            val adToShow = nativeAds[(currentSlot + adRotationStep) % nativeAds.size]
+                                            SponsoredNativeAdCard(
+                                                ad = adToShow,
+                                                onAdClick = onAdClick
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

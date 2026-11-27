@@ -2,8 +2,11 @@ package com.example
 
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
+import com.example.model.AdminRoleRecord
 import com.example.model.AlgerianData
 import com.example.model.SponsoredAd
+import com.example.model.SupervisorActivityLog
+import com.example.util.ImageCompressionPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,17 +70,71 @@ class ExampleUnitTest {
         assertTrue(settings.admobEnabled)
         assertTrue(settings.admobBannerEnabled)
         assertTrue(settings.admobInterstitialEnabled)
+        assertTrue(settings.admobNativeEnabled)
+        assertEquals("ca-app-pub-7577161318472863/6617170695", AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID)
+        assertEquals("ca-app-pub-7577161318472863/2540701020", AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID)
+        assertEquals("ca-app-pub-7577161318472863/8698915260", AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID)
         assertEquals(AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID, settings.effectiveBannerUnitId())
         assertEquals(AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID, settings.effectiveInterstitialUnitId())
+        assertEquals(AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID, settings.effectiveNativeUnitId())
 
         val invalidIdSettings = AdSettings(
             admobBannerUnitId = "invalid-id",
-            admobInterstitialUnitId = ""
+            admobInterstitialUnitId = "",
+            admobNativeUnitId = "bad"
         )
         assertFalse(AdSettings.isValidAdMobUnitId("invalid-id"))
-        assertTrue(AdSettings.isValidAdMobUnitId("ca-app-pub-1234567890123456/1234567890"))
+        assertTrue(AdSettings.isValidAdMobUnitId("ca-app-pub-7577161318472863/8698915260"))
         assertEquals(AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID, invalidIdSettings.effectiveBannerUnitId())
         assertEquals(AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID, invalidIdSettings.effectiveInterstitialUnitId())
+        assertEquals(AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID, invalidIdSettings.effectiveNativeUnitId())
+    }
+
+    @Test
+    fun compressionPresets_andSupervisorModels_haveExpectedDefaults() {
+        assertTrue(ImageCompressionPreset.BALANCED.maxDimension > ImageCompressionPreset.HIGH_SAVING.maxDimension)
+        assertTrue(ImageCompressionPreset.BALANCED.targetBytes > ImageCompressionPreset.HIGH_SAVING.targetBytes)
+        val sup = AdminRoleRecord(uid = "u1", fullName = "مشرف تجريبي", active = true)
+        assertTrue(sup.active)
+        val log = SupervisorActivityLog(actorUid = "u1", actionType = "تعليق حساب")
+        assertEquals("SUPERVISOR", log.actorRole)
+    }
+
+    @Test
+    fun adSettings_upgradeLegacySettings_replacesOldTestIdsAutomatically() {
+        val legacyDoc = AdSettings(
+            interstitialCooldownSeconds = 45L,
+            bannerRotateSeconds = 12L,
+            admobEnabled = false,
+            admobBannerEnabled = false,
+            admobInterstitialEnabled = false,
+            admobNativeEnabled = false,
+            admobBannerUnitId = AdSettings.TEST_ADMOB_BANNER_UNIT_ID,
+            admobInterstitialUnitId = AdSettings.TEST_ADMOB_INTERSTITIAL_UNIT_ID,
+            admobNativeUnitId = ""
+        )
+        val upgradedLegacy = AdSettings.upgradeLegacySettings(legacyDoc, hasNativeField = false)
+        assertTrue(upgradedLegacy.admobEnabled)
+        assertTrue(upgradedLegacy.admobBannerEnabled)
+        assertTrue(upgradedLegacy.admobInterstitialEnabled)
+        assertTrue(upgradedLegacy.admobNativeEnabled)
+        assertEquals(AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID, upgradedLegacy.admobBannerUnitId)
+        assertEquals(AdSettings.DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID, upgradedLegacy.admobInterstitialUnitId)
+        assertEquals(AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID, upgradedLegacy.admobNativeUnitId)
+        assertEquals(45L, upgradedLegacy.interstitialCooldownSeconds)
+        assertEquals(12L, upgradedLegacy.bannerRotateSeconds)
+
+        val explicitV2TestOverride = AdSettings(
+            admobEnabled = true,
+            admobBannerUnitId = AdSettings.TEST_ADMOB_BANNER_UNIT_ID,
+            admobInterstitialUnitId = AdSettings.TEST_ADMOB_INTERSTITIAL_UNIT_ID,
+            admobNativeUnitId = ""
+        )
+        val normalizedV2 = AdSettings.upgradeLegacySettings(explicitV2TestOverride, hasNativeField = true)
+        assertEquals(AdSettings.TEST_ADMOB_BANNER_UNIT_ID, normalizedV2.admobBannerUnitId)
+        assertEquals(AdSettings.TEST_ADMOB_INTERSTITIAL_UNIT_ID, normalizedV2.admobInterstitialUnitId)
+        assertEquals(AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID, normalizedV2.admobNativeUnitId)
     }
 }
+
 

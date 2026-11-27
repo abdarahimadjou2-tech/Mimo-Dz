@@ -1199,4 +1199,190 @@ test("Uploaded images and image reports reach admin and stay private from non-ad
   await assertSucceeds(adminDb.collection("uploaded_images").doc("post_p1").delete());
 });
 
+test("Supervisors delegation, moderation powers, AdMob Native settings, and supervisor_logs privacy", async () => {
+  await seedUsers();
+  const created = pastDate();
+  const adminDb = testEnv
+    .authenticatedContext("real_admin", {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+
+  // Seed another protected supervisor account & a report & an uploaded image
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("admins").doc(OTHER_UID).set({
+      uid: OTHER_UID,
+      fullName: "كريم مراد",
+      shortId: "DZ-7721",
+      role: "STUDENT",
+      addedBy: "real_admin",
+      addedByName: "الإدارة",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("reports").doc("rep_sup_1").set({
+      reporterId: STUDENT_UID,
+      reporterName: "علي بن يوسف",
+      targetType: "POST",
+      targetId: "post_x",
+      parentId: "",
+      targetAuthorId: STUDENT_UID,
+      targetAuthorName: "علي بن يوسف",
+      targetContentPreview: "بلاغ لاختبار المشرف",
+      reason: "شتم أو إساءة لفظية",
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("uploaded_images").doc("img_sup_1").set({
+      uploaderId: STUDENT_UID,
+      uploaderName: "علي بن يوسف",
+      sourceType: "POST",
+      sourceId: "post_x",
+      imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+      createdAt: created,
+    });
+  });
+
+  // Main Admin updates ad_settings including AdMob Native Advanced fields
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("ad_settings").set({
+      interstitialEnabled: true,
+      showOnAppOpen: true,
+      interstitialCooldownSeconds: 35,
+      interstitialEveryActions: 2,
+      bannerRotateSeconds: 8,
+      feedAdInterval: 3,
+      admobEnabled: true,
+      admobBannerEnabled: true,
+      admobInterstitialEnabled: true,
+      admobNativeEnabled: true,
+      admobBannerUnitId: "ca-app-pub-7577161318472863/6617170695",
+      admobInterstitialUnitId: "ca-app-pub-7577161318472863/2540701020",
+      admobNativeUnitId: "ca-app-pub-7577161318472863/8698915260",
+      updatedAt: created,
+    })
+  );
+
+  // Regular user cannot appoint supervisor or read supervisor logs
+  await assertFails(
+    aliDb.collection("admins").doc(TEACHER_UID).set({
+      uid: TEACHER_UID,
+      fullName: "أمينة أستاذة",
+      shortId: "DZ-1001",
+      role: "TEACHER",
+      addedBy: STUDENT_UID,
+      addedByName: "علي",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(aliDb.collection("supervisor_logs").get());
+
+  // Main Admin promotes TEACHER_UID to Supervisor and writes log
+  const promoteBatch = adminDb.batch();
+  promoteBatch.set(adminDb.collection("admins").doc(TEACHER_UID), {
+    uid: TEACHER_UID,
+    fullName: "أمينة أستاذة",
+    shortId: "DZ-1001",
+    role: "TEACHER",
+    addedBy: "real_admin",
+    addedByName: "الإدارة",
+    active: true,
+    createdAt: created,
+    updatedAt: created,
+  });
+  promoteBatch.set(adminDb.collection("supervisor_logs").doc("log_promote"), {
+    actorUid: "real_admin",
+    actorName: "الإدارة",
+    actorRole: "SUPER_ADMIN",
+    actionType: "تعيين مشرف",
+    targetType: "USER",
+    targetId: TEACHER_UID,
+    targetName: "أمينة أستاذة",
+    details: "تفعيل الصلاحيات",
+    createdAt: created,
+  });
+  await assertSucceeds(promoteBatch.commit());
+
+  // Promoted Supervisor CAN read their own /admins doc, moderate reports/users/images, and log own actions
+  await assertSucceeds(teacherDb.collection("admins").doc(TEACHER_UID).get());
+  await assertSucceeds(teacherDb.collection("reports").get());
+  await assertSucceeds(
+    teacherDb.collection("reports").doc("rep_sup_1").update({
+      status: "DISMISSED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("users").doc(STUDENT_UID).update({
+      suspended: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(teacherDb.collection("uploaded_images").get());
+  await assertSucceeds(
+    teacherDb.collection("supervisor_logs").doc("sup_act_1").set({
+      actorUid: TEACHER_UID,
+      actorName: "أمينة أستاذة",
+      actorRole: "SUPERVISOR",
+      actionType: "تعليق حساب",
+      targetType: "USER",
+      targetId: STUDENT_UID,
+      targetName: "علي بن يوسف",
+      details: "مخالفة متكررة",
+      createdAt: created,
+    })
+  );
+
+  // Supervisor privilege isolation checks:
+  // CANNOT read supervisor_logs, list /admins, modify ad_settings, create ads/announcements, or suspend protected admin accounts
+  await assertFails(teacherDb.collection("supervisor_logs").get());
+  await assertFails(teacherDb.collection("admins").get());
+  await assertFails(
+    teacherDb.collection("app_config").doc("ad_settings").set({
+      interstitialEnabled: false,
+      showOnAppOpen: false,
+      interstitialCooldownSeconds: 30,
+      interstitialEveryActions: 2,
+      bannerRotateSeconds: 8,
+      feedAdInterval: 3,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("announcements").doc("ann_sup").set({
+      title: "محاولة إشعار",
+      message: "غير مصرح للمشرف",
+      priority: "NORMAL",
+      targetAudience: "ALL",
+      targetWilayaCode: 0,
+      targetCohortKey: "ALL",
+      senderId: TEACHER_UID,
+      senderName: "أمينة",
+      active: true,
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("users").doc(OTHER_UID).update({
+      suspended: true,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(teacherDb.collection("users").doc(OTHER_UID).delete());
+
+  // Main Admin reads supervisor logs & revokes Supervisor -> Supervisor immediately loses moderation access
+  await assertSucceeds(adminDb.collection("supervisor_logs").get());
+  await assertSucceeds(adminDb.collection("admins").doc(TEACHER_UID).delete());
+  await assertFails(teacherDb.collection("reports").get());
+});
+
+
 

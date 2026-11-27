@@ -356,8 +356,10 @@ data class AdSettings(
     val admobEnabled: Boolean = true,
     val admobBannerEnabled: Boolean = true,
     val admobInterstitialEnabled: Boolean = true,
+    val admobNativeEnabled: Boolean = true,
     val admobBannerUnitId: String = DEFAULT_ADMOB_BANNER_UNIT_ID,
     val admobInterstitialUnitId: String = DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID,
+    val admobNativeUnitId: String = DEFAULT_ADMOB_NATIVE_UNIT_ID,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun effectiveBannerUnitId(): String =
@@ -368,14 +370,52 @@ data class AdSettings(
         admobInterstitialUnitId.trim().takeIf { isValidAdMobUnitId(it) }
             ?: DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID
 
+    fun effectiveNativeUnitId(): String =
+        admobNativeUnitId.trim().takeIf { isValidAdMobUnitId(it) }
+            ?: DEFAULT_ADMOB_NATIVE_UNIT_ID
+
     companion object {
-        const val DEFAULT_ADMOB_APP_ID = "ca-app-pub-3940256099942544~3347511713"
-        const val DEFAULT_ADMOB_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
-        const val DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+        const val DEFAULT_ADMOB_APP_ID = "ca-app-pub-7577161318472863~4363763634"
+        const val DEFAULT_ADMOB_BANNER_UNIT_ID = "ca-app-pub-7577161318472863/6617170695"
+        const val DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID = "ca-app-pub-7577161318472863/2540701020"
+        const val DEFAULT_ADMOB_NATIVE_UNIT_ID = "ca-app-pub-7577161318472863/8698915260"
+
+        const val TEST_ADMOB_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
+        const val TEST_ADMOB_INTERSTITIAL_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+        const val TEST_ADMOB_NATIVE_UNIT_ID = "ca-app-pub-3940256099942544/2247696110"
+
         private val ADMOB_UNIT_REGEX = Regex("^ca-app-pub-[0-9]{16}/[0-9]{10}$")
 
         fun isValidAdMobUnitId(raw: String): Boolean {
             return ADMOB_UNIT_REGEX.matches(raw.trim())
+        }
+
+        fun upgradeLegacySettings(raw: AdSettings, hasNativeField: Boolean): AdSettings {
+            if (!hasNativeField) {
+                val banner = raw.admobBannerUnitId.trim()
+                    .takeIf { isValidAdMobUnitId(it) && it != TEST_ADMOB_BANNER_UNIT_ID }
+                    ?: DEFAULT_ADMOB_BANNER_UNIT_ID
+                val interstitial = raw.admobInterstitialUnitId.trim()
+                    .takeIf { isValidAdMobUnitId(it) && it != TEST_ADMOB_INTERSTITIAL_UNIT_ID }
+                    ?: DEFAULT_ADMOB_INTERSTITIAL_UNIT_ID
+                val native = raw.admobNativeUnitId.trim()
+                    .takeIf { isValidAdMobUnitId(it) && it != TEST_ADMOB_NATIVE_UNIT_ID }
+                    ?: DEFAULT_ADMOB_NATIVE_UNIT_ID
+                return raw.copy(
+                    admobEnabled = true,
+                    admobBannerEnabled = true,
+                    admobInterstitialEnabled = true,
+                    admobNativeEnabled = true,
+                    admobBannerUnitId = banner,
+                    admobInterstitialUnitId = interstitial,
+                    admobNativeUnitId = native
+                )
+            }
+            return raw.copy(
+                admobBannerUnitId = raw.effectiveBannerUnitId(),
+                admobInterstitialUnitId = raw.effectiveInterstitialUnitId(),
+                admobNativeUnitId = raw.effectiveNativeUnitId()
+            )
         }
     }
 }
@@ -530,6 +570,37 @@ data class UploadedImageRecord(
     val imageBase64: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class AdminRoleRecord(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val fullName: String = "",
+    val shortId: String = "",
+    val role: String = UserRole.STUDENT.name,
+    val addedBy: String = "",
+    val addedByName: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupervisorActivityLog(
+    @DocumentId val id: String = "",
+    val actorUid: String = "",
+    val actorName: String = "",
+    val actorRole: String = "SUPERVISOR", // SUPER_ADMIN or SUPERVISOR
+    val actionType: String = "",
+    val targetType: String = "",
+    val targetId: String = "",
+    val targetName: String = "",
+    val details: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 
 
 

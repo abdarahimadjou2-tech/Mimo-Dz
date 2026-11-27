@@ -147,7 +147,9 @@ fun MainScreen(
     feedAdInterval: Int = 3,
     onAdClick: (SponsoredAd) -> Unit = {},
     admobBannerEnabled: Boolean = false,
-    admobBannerUnitId: String = AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID
+    admobBannerUnitId: String = AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID,
+    admobNativeEnabled: Boolean = false,
+    admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID
 ) {
     var searchVisible by remember { mutableStateOf(false) }
     var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
@@ -372,7 +374,9 @@ fun MainScreen(
                         nativeAds = nativeAds,
                         feedAdInterval = feedAdInterval,
                         onAdClick = onAdClick,
-                        onReportPostImage = onReportPostImage
+                        onReportPostImage = onReportPostImage,
+                        admobNativeEnabled = admobNativeEnabled,
+                        admobNativeUnitId = admobNativeUnitId
                     )
                 }
 

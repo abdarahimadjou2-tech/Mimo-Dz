@@ -221,6 +221,7 @@ private fun AuthenticatedAppRoot(
 
     val profileState by sessionVm.userProfileState.collectAsStateWithLifecycle()
     val isAdmin by sessionVm.isAdmin.collectAsStateWithLifecycle()
+    val isSuperAdmin by sessionVm.isSuperAdmin.collectAsStateWithLifecycle()
     val onboardingBusy by sessionVm.onboardingBusy.collectAsStateWithLifecycle()
     val sessionMessage by sessionVm.actionMessage.collectAsStateWithLifecycle()
     val myWarningStatus by sessionVm.myWarningStatus.collectAsStateWithLifecycle()
@@ -229,15 +230,20 @@ private fun AuthenticatedAppRoot(
 
     if (showDirectAdminPortal && isAdmin) {
         val adminVm: AdminViewModel = viewModel(
-            key = "admin_direct_$currentUserId",
+            key = "admin_direct_${currentUserId}_$isSuperAdmin",
             factory = viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[APPLICATION_KEY])
                     val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                    AdminViewModel(FirestoreRepository(db))
+                    AdminViewModel(FirestoreRepository(db), isSuperAdmin)
                 }
             }
         )
+        val directDisplayName = (profileState as? UiState.Success)?.data?.fullName?.takeIf { it.isNotBlank() }
+            ?: if (isSuperAdmin) "إدارة MIMO DZ" else "مشرف MIMO DZ"
+        LaunchedEffect(directDisplayName) {
+            adminVm.updateActorDisplayName(directDisplayName)
+        }
         val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
         val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
         val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
@@ -250,12 +256,16 @@ private fun AuthenticatedAppRoot(
         val userWarningsState by adminVm.userWarningsState.collectAsStateWithLifecycle()
         val moderationConfig by adminVm.moderationConfigState.collectAsStateWithLifecycle()
         val uploadedImagesState by adminVm.uploadedImagesState.collectAsStateWithLifecycle()
+        val supervisorsState by adminVm.supervisorsState.collectAsStateWithLifecycle()
+        val supervisorLogsState by adminVm.supervisorLogsState.collectAsStateWithLifecycle()
         val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
         val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
         BackHandler { showDirectAdminPortal = false }
         AdminDashboardScreen(
             isAdmin = isAdmin,
+            isSuperAdmin = isSuperAdmin,
             currentUid = currentUserId,
+            adminDisplayName = directDisplayName,
             reportsState = reportsState,
             usersState = usersState,
             postsState = postsState,
@@ -294,7 +304,10 @@ private fun AuthenticatedAppRoot(
             onRejectAppeal = { adminVm.rejectUserAppeal(it) },
             onSaveModerationConfig = { adminVm.saveModerationConfig(it) },
             uploadedImagesState = uploadedImagesState,
-            onDeleteUploadedImage = { adminVm.deleteUploadedImage(it) }
+            onDeleteUploadedImage = { adminVm.deleteUploadedImage(it) },
+            supervisorsState = supervisorsState,
+            supervisorLogsState = supervisorLogsState,
+            onToggleSupervisor = { targetUser, enable -> adminVm.setSupervisorStatus(targetUser, enable) }
         )
         return
     }
@@ -453,6 +466,7 @@ private fun AuthenticatedAppRoot(
                 MainNavHost(
                     currentUser = userProfile,
                     isAdmin = isAdmin,
+                    isSuperAdmin = isSuperAdmin,
                     sessionVm = sessionVm,
                     onSignOut = onSignOut
                 )
@@ -502,6 +516,7 @@ private fun AdminAccessDeniedNotice(
 private fun MainNavHost(
     currentUser: UserProfile,
     isAdmin: Boolean,
+    isSuperAdmin: Boolean = false,
     sessionVm: SessionViewModel,
     onSignOut: () -> Unit
 ) {
@@ -904,7 +919,9 @@ private fun MainNavHost(
                 feedAdInterval = adSettings.feedAdInterval.toInt(),
                 onAdClick = { ad -> sessionVm.recordAdClick(ad.id) },
                 admobBannerEnabled = adSettings.admobEnabled && adSettings.admobBannerEnabled,
-                admobBannerUnitId = adSettings.effectiveBannerUnitId()
+                admobBannerUnitId = adSettings.effectiveBannerUnitId(),
+                admobNativeEnabled = adSettings.admobEnabled && adSettings.admobNativeEnabled,
+                admobNativeUnitId = adSettings.effectiveNativeUnitId()
             )
         }
 
@@ -1420,15 +1437,18 @@ private fun MainNavHost(
 
         composable(ROUTE_ADMIN) {
             val adminVm: AdminViewModel = viewModel(
-                key = "admin_${currentUser.uid}",
+                key = "admin_${currentUser.uid}_$isSuperAdmin",
                 factory = viewModelFactory {
                     initializer {
                         val app = checkNotNull(this[APPLICATION_KEY])
                         val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                        AdminViewModel(FirestoreRepository(db))
+                        AdminViewModel(FirestoreRepository(db), isSuperAdmin)
                     }
                 }
             )
+            LaunchedEffect(currentUser.fullName) {
+                adminVm.updateActorDisplayName(currentUser.fullName)
+            }
             val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
             val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
             val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
@@ -1441,10 +1461,13 @@ private fun MainNavHost(
             val userWarningsState by adminVm.userWarningsState.collectAsStateWithLifecycle()
             val moderationConfig by adminVm.moderationConfigState.collectAsStateWithLifecycle()
             val uploadedImagesState by adminVm.uploadedImagesState.collectAsStateWithLifecycle()
+            val supervisorsState by adminVm.supervisorsState.collectAsStateWithLifecycle()
+            val supervisorLogsState by adminVm.supervisorLogsState.collectAsStateWithLifecycle()
             val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
             val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
             AdminDashboardScreen(
                 isAdmin = isAdmin,
+                isSuperAdmin = isSuperAdmin,
                 currentUid = currentUser.uid,
                 adminDisplayName = currentUser.fullName,
                 reportsState = reportsState,
@@ -1485,7 +1508,10 @@ private fun MainNavHost(
                 onRejectAppeal = { adminVm.rejectUserAppeal(it) },
                 onSaveModerationConfig = { adminVm.saveModerationConfig(it) },
                 uploadedImagesState = uploadedImagesState,
-                onDeleteUploadedImage = { adminVm.deleteUploadedImage(it) }
+                onDeleteUploadedImage = { adminVm.deleteUploadedImage(it) },
+                supervisorsState = supervisorsState,
+                supervisorLogsState = supervisorLogsState,
+                onToggleSupervisor = { targetUser, enable -> adminVm.setSupervisorStatus(targetUser, enable) }
             )
         }
 

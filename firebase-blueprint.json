@@ -255,8 +255,10 @@
         "admobEnabled": { "type": "boolean" },
         "admobBannerEnabled": { "type": "boolean" },
         "admobInterstitialEnabled": { "type": "boolean" },
+        "admobNativeEnabled": { "type": "boolean" },
         "admobBannerUnitId": { "type": "string" },
         "admobInterstitialUnitId": { "type": "string" },
+        "admobNativeUnitId": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["interstitialEnabled", "showOnAppOpen", "interstitialCooldownSeconds", "interstitialEveryActions", "bannerRotateSeconds", "feedAdInterval", "updatedAt"]
@@ -363,6 +365,39 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uploaderId", "uploaderName", "sourceType", "sourceId", "imageBase64", "createdAt"]
+    },
+    "AdminRoleRecord": {
+      "title": "AdminRoleRecord",
+      "description": "Delegated supervisor promoted by main admin to monitor and moderate",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "fullName": { "type": "string" },
+        "shortId": { "type": "string" },
+        "role": { "type": "string", "enum": ["STUDENT", "TEACHER"] },
+        "addedBy": { "type": "string" },
+        "addedByName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SupervisorActivityLog": {
+      "title": "SupervisorActivityLog",
+      "description": "Audit trail of supervisor and admin moderation actions visible only to main admin",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["SUPER_ADMIN", "SUPERVISOR"] },
+        "actionType": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "actionType", "targetType", "createdAt"]
     }
   },
   "firestore": {
@@ -445,6 +480,14 @@
     "/uploaded_images/{imgId}": {
       "schema": { "$ref": "#/entities/UploadedImageRecord" },
       "description": "Admin-only index of uploaded user images across posts and chats"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRoleRecord" },
+      "description": "Active supervisors delegated by main admin"
+    },
+    "/supervisor_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SupervisorActivityLog" },
+      "description": "Activity audit logs of supervisors and admins visible only to main admin"
     }
   }
 }

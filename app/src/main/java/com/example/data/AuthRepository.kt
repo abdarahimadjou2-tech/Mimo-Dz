@@ -235,17 +235,33 @@ object AuthRepository {
         }
     }
 
-    suspend fun isCurrentUserAdmin(db: FirebaseFirestore): Boolean {
+    data class AdminAccessInfo(
+        val isAdmin: Boolean = false,
+        val isSuperAdmin: Boolean = false
+    )
+
+    fun isCurrentUserSuperAdmin(): Boolean {
         val user = Firebase.auth.currentUser ?: return false
         val email = user.email?.lowercase().orEmpty()
-        if (email in BOOTSTRAPPED_ADMIN_EMAILS && user.isEmailVerified) {
-            return true
+        return email in BOOTSTRAPPED_ADMIN_EMAILS && user.isEmailVerified
+    }
+
+    suspend fun getCurrentUserAdminAccess(db: FirebaseFirestore): AdminAccessInfo {
+        val user = Firebase.auth.currentUser ?: return AdminAccessInfo()
+        if (isCurrentUserSuperAdmin()) {
+            return AdminAccessInfo(isAdmin = true, isSuperAdmin = true)
         }
         return try {
-            db.collection("admins").document(user.uid).get().await().exists()
+            val snap = db.collection("admins").document(user.uid).get().await()
+            val active = snap.exists() && (snap.getBoolean("active") != false)
+            AdminAccessInfo(isAdmin = active, isSuperAdmin = false)
         } catch (e: Exception) {
             Log.w(TAG, "Admin lookup failed: ${e.message}")
-            false
+            AdminAccessInfo()
         }
+    }
+
+    suspend fun isCurrentUserAdmin(db: FirebaseFirestore): Boolean {
+        return getCurrentUserAdminAccess(db).isAdmin
     }
 }

@@ -96,8 +96,29 @@ class SessionViewModel(
             initialValue = null
         )
 
-    private val _isAdmin = MutableStateFlow(false)
-    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+    private val _isSuperAdmin = MutableStateFlow(AuthRepository.isCurrentUserSuperAdmin())
+    val isSuperAdmin: StateFlow<Boolean> = _isSuperAdmin.asStateFlow()
+
+    init {
+        if (_isSuperAdmin.value) {
+            viewModelScope.launch {
+                repository.ensureProductionAdSettingsMigrated()
+            }
+        }
+    }
+
+    val isAdmin: StateFlow<Boolean> = if (AuthRepository.isCurrentUserSuperAdmin()) {
+        MutableStateFlow(true).asStateFlow()
+    } else {
+        repository.observeMyAdminRole(currentUserId)
+            .map { role -> role != null && role.active }
+            .catch { emit(AuthRepository.isCurrentUserAdmin(db)) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = false
+            )
+    }
 
     private val _onboardingBusy = MutableStateFlow(false)
     val onboardingBusy: StateFlow<Boolean> = _onboardingBusy.asStateFlow()
@@ -107,12 +128,6 @@ class SessionViewModel(
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            _isAdmin.value = AuthRepository.isCurrentUserAdmin(db)
-        }
-    }
 
     fun clearMessage() {
         _actionMessage.value = null

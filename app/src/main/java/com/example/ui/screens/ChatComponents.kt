@@ -82,11 +82,11 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedTeacherBadge
-import com.example.util.encodeCompressedImage
+import com.example.util.ImageCompressionPreset
+import com.example.util.compressImageWithStats
+import com.example.util.recompressBase64Image
 import com.example.util.rememberAsyncBase64Bitmap
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private val IgIncomingBubble = Color(0xFFEFEFEF)
 private val IgOutgoingStart = Color(0xFF3797F0)
@@ -673,6 +673,8 @@ fun MessengerChatComposer(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var encodingImage by remember { mutableStateOf(false) }
+    var compressionPreset by remember { mutableStateOf(ImageCompressionPreset.BALANCED) }
+    var compressionSummary by remember { mutableStateOf("") }
     val pendingBitmap = rememberAsyncBase64Bitmap(selectedImageBase64)
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -681,12 +683,11 @@ fun MessengerChatComposer(
         if (uri != null && onImageSelected != null) {
             encodingImage = true
             scope.launch {
-                val encoded = withContext(Dispatchers.IO) {
-                    encodeCompressedImage(context, uri, maxDimension = 960)?.first
-                }
+                val res = compressImageWithStats(context, uri, compressionPreset)
                 encodingImage = false
-                if (!encoded.isNullOrBlank()) {
-                    onImageSelected(encoded)
+                if (res != null && res.base64.isNotBlank()) {
+                    compressionSummary = res.formattedSummaryAr()
+                    onImageSelected(res.base64)
                 } else {
                     Toast.makeText(context, "تعذر تجهيز الصورة، اختر صورة أصغر", Toast.LENGTH_SHORT).show()
                 }
@@ -766,7 +767,10 @@ fun MessengerChatComposer(
                             modifier = Modifier
                                 .size(22.dp)
                                 .align(Alignment.TopEnd)
-                                .clickable { onImageSelected("") }
+                                .clickable {
+                                    compressionSummary = ""
+                                    onImageSelected("")
+                                }
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
@@ -776,12 +780,69 @@ fun MessengerChatComposer(
                             )
                         }
                     }
-                    Text(
-                        text = "صورة جاهزة للإرسال • أضف تعليقاً أو اضغط إرسال",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MutedSlate,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = compressionSummary.ifBlank { "صورة جاهزة للإرسال" },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = EmeraldGreen,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                color = if (compressionPreset == ImageCompressionPreset.HIGH_SAVING) {
+                                    EmeraldGreen.copy(alpha = 0.16f)
+                                } else {
+                                    InputBackground
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .clickable {
+                                        if (!encodingImage) {
+                                            val nextPreset = if (compressionPreset == ImageCompressionPreset.BALANCED) {
+                                                ImageCompressionPreset.HIGH_SAVING
+                                            } else {
+                                                ImageCompressionPreset.BALANCED
+                                            }
+                                            compressionPreset = nextPreset
+                                            if (nextPreset == ImageCompressionPreset.HIGH_SAVING) {
+                                                encodingImage = true
+                                                scope.launch {
+                                                    val res = recompressBase64Image(selectedImageBase64, nextPreset)
+                                                    encodingImage = false
+                                                    if (res != null) {
+                                                        compressionSummary = res.formattedSummaryAr()
+                                                        onImageSelected(res.base64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .testTag("${inputTag}_high_compress_toggle")
+                            ) {
+                                Text(
+                                    text = if (compressionPreset == ImageCompressionPreset.HIGH_SAVING) {
+                                        "ضغط فائق مفعّل"
+                                    } else {
+                                        "تفعيل ضغط فائق"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (compressionPreset == ImageCompressionPreset.HIGH_SAVING) {
+                                        EmeraldGreen
+                                    } else {
+                                        RoyalBlue
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

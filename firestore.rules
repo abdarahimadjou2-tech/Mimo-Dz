@@ -33,7 +33,14 @@ service cloud.firestore {
 
     function isAdmin() {
       return isBootstrappedAdmin() ||
-             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+             (isSignedIn() &&
+              exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+              (!('active' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
+               get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true));
+    }
+
+    function isProtectedAdminAccount(userId) {
+      return exists(/databases/$(database)/documents/admins/$(userId));
     }
 
     function subjectToCode(subj) {
@@ -329,9 +336,35 @@ service cloud.firestore {
              (!('admobEnabled' in data) || data.admobEnabled is bool) &&
              (!('admobBannerEnabled' in data) || data.admobBannerEnabled is bool) &&
              (!('admobInterstitialEnabled' in data) || data.admobInterstitialEnabled is bool) &&
+             (!('admobNativeEnabled' in data) || data.admobNativeEnabled is bool) &&
              (!('admobBannerUnitId' in data) || isValidString(data.admobBannerUnitId, 0, 80)) &&
              (!('admobInterstitialUnitId' in data) || isValidString(data.admobInterstitialUnitId, 0, 80)) &&
+             (!('admobNativeUnitId' in data) || isValidString(data.admobNativeUnitId, 0, 80)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminEntry(data) {
+      return (!('uid' in data) || isValidId(data.uid)) &&
+             (!('fullName' in data) || isValidString(data.fullName, 0, 90)) &&
+             (!('shortId' in data) || isValidString(data.shortId, 0, 16)) &&
+             (!('role' in data) || data.role in ['STUDENT', 'TEACHER']) &&
+             (!('addedBy' in data) || isValidId(data.addedBy)) &&
+             (!('addedByName' in data) || isValidString(data.addedByName, 0, 90)) &&
+             (!('active' in data) || data.active is bool) &&
+             (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidSupervisorActivityLog(data) {
+      return isValidId(data.actorUid) &&
+             isValidString(data.actorName, 1, 90) &&
+             data.actorRole in ['SUPER_ADMIN', 'SUPERVISOR'] &&
+             isValidString(data.actionType, 2, 60) &&
+             isValidString(data.targetType, 2, 40) &&
+             (!('targetId' in data) || isValidString(data.targetId, 0, 128)) &&
+             (!('targetName' in data) || isValidString(data.targetName, 0, 120)) &&
+             (!('details' in data) || isValidString(data.details, 0, 400)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidBlockedUser(data) {
@@ -404,7 +437,23 @@ service cloud.firestore {
     match /admins/{adminUid} {
       allow get: if isSignedIn() && (request.auth.uid == adminUid || isBootstrappedAdmin());
       allow list: if isBootstrappedAdmin();
-      allow create, update, delete: if isBootstrappedAdmin();
+      allow create, update: if isBootstrappedAdmin() &&
+                               isValidId(adminUid) &&
+                               incoming().keys().hasOnly(['uid', 'fullName', 'shortId', 'role', 'addedBy', 'addedByName', 'active', 'createdAt', 'updatedAt']) &&
+                               isValidAdminEntry(incoming());
+      allow delete: if isBootstrappedAdmin();
+    }
+
+    match /supervisor_logs/{logId} {
+      allow get, list, delete: if isBootstrappedAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(logId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       (incoming().actorRole == 'SUPERVISOR' || (isBootstrappedAdmin() && incoming().actorRole == 'SUPER_ADMIN')) &&
+                       incoming().keys().hasAll(['actorUid', 'actorName', 'actorRole', 'actionType', 'targetType', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'actionType', 'targetType', 'targetId', 'targetName', 'details', 'createdAt']) &&
+                       isValidSupervisorActivityLog(incoming());
+      allow update: if false;
     }
 
     match /users/{userId} {
@@ -461,13 +510,17 @@ service cloud.firestore {
                           incoming().role == existing().role &&
                           incoming().verifiedTeacher == existing().verifiedTeacher &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['suspended', 'updatedAt'])) ||
-                         // Action 5: Admin moderates user
-                         (isAdmin() &&
+                         // Action 5: Admin or Supervisor moderates non-supervisor user (Super Admin can moderate anyone)
+                         ((isBootstrappedAdmin() || (isAdmin() && !isProtectedAdminAccount(userId) && userId != request.auth.uid)) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['suspended', 'verifiedTeacher', 'updatedAt']))
                        );
 
-      // Right to erasure (Algerian Law 18-07) or Admin removal
-      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      // Right to erasure (Algerian Law 18-07) or Admin/Supervisor removal of non-admin user
+      allow delete: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        isBootstrappedAdmin() ||
+        (isAdmin() && !isProtectedAdminAccount(userId))
+      );
 
       match /bookmarks/{postId} {
         allow get, list: if isSignedIn() && request.auth.uid == userId;
@@ -826,23 +879,23 @@ service cloud.firestore {
 
     match /announcements/{announcementId} {
       allow get, list: if isSignedIn();
-      allow create: if isAdmin() &&
+      allow create: if isBootstrappedAdmin() &&
                        isValidId(announcementId) &&
                        incoming().senderId == request.auth.uid &&
                        incoming().keys().hasAll(['title', 'message', 'priority', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'senderId', 'senderName', 'active', 'createdAt']) &&
                        incoming().keys().hasOnly(['title', 'message', 'priority', 'targetAudience', 'targetWilayaCode', 'targetCohortKey', 'senderId', 'senderName', 'active', 'createdAt']) &&
                        isValidAnnouncement(incoming());
-      allow update: if isAdmin() &&
+      allow update: if isBootstrappedAdmin() &&
                        isValidId(announcementId) &&
                        isValidAnnouncement(incoming()) &&
                        incoming().senderId == existing().senderId &&
                        incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin();
+      allow delete: if isBootstrappedAdmin();
     }
 
     match /ads/{adId} {
       allow get, list: if isSignedIn();
-      allow create: if isAdmin() &&
+      allow create: if isBootstrappedAdmin() &&
                        isValidId(adId) &&
                        incoming().createdBy == request.auth.uid &&
                        incoming().clicksCount == 0 &&
@@ -854,27 +907,29 @@ service cloud.firestore {
                        isValidSponsoredAd(incoming()) &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt && (
-                         isAdmin() ||
+                         isBootstrappedAdmin() ||
                          (incoming().diff(existing()).affectedKeys().hasOnly(['clicksCount']) &&
                           incoming().clicksCount == existing().clicksCount + 1)
                        );
-      allow delete: if isAdmin();
+      allow delete: if isBootstrappedAdmin();
     }
 
     match /app_config/{configId} {
       allow get: if isSignedIn() && (configId == 'ad_settings' || configId == 'moderation_config');
       allow list: if isBootstrappedAdmin();
-      allow create, update: if isAdmin() && (
+      allow create, update: if (
                                (configId == 'ad_settings' &&
+                                isBootstrappedAdmin() &&
                                 incoming().keys().hasAll(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'updatedAt']) &&
-                                incoming().keys().hasOnly(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'admobEnabled', 'admobBannerEnabled', 'admobInterstitialEnabled', 'admobBannerUnitId', 'admobInterstitialUnitId', 'updatedAt']) &&
+                                incoming().keys().hasOnly(['interstitialEnabled', 'showOnAppOpen', 'interstitialCooldownSeconds', 'interstitialEveryActions', 'bannerRotateSeconds', 'feedAdInterval', 'admobEnabled', 'admobBannerEnabled', 'admobInterstitialEnabled', 'admobNativeEnabled', 'admobBannerUnitId', 'admobInterstitialUnitId', 'admobNativeUnitId', 'updatedAt']) &&
                                 isValidAdSettings(incoming())) ||
                                (configId == 'moderation_config' &&
+                                isAdmin() &&
                                 incoming().keys().hasAll(['bannedWords', 'autoRestrictStrikes', 'autoSuspendStrikes', 'restrictionMinutes', 'updatedAt']) &&
                                 incoming().keys().hasOnly(['bannedWords', 'autoRestrictStrikes', 'autoSuspendStrikes', 'restrictionMinutes', 'updatedAt']) &&
                                 isValidModerationConfig(incoming()))
                              );
-      allow delete: if isAdmin();
+      allow delete: if isBootstrappedAdmin();
     }
 
     match /user_warnings/{userId} {

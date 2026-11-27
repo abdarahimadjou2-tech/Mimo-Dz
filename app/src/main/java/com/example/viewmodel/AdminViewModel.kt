@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
+import com.example.model.AdminRoleRecord
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.ModerationConfig
@@ -14,6 +15,7 @@ import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.Report
 import com.example.model.SponsoredAd
+import com.example.model.SupervisorActivityLog
 import com.example.model.TargetAudience
 import com.example.model.UiState
 import com.example.model.UploadedImageRecord
@@ -32,7 +34,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class AdminViewModel(
-    private val repository: FirestoreRepository
+    private val repository: FirestoreRepository,
+    val isSuperAdmin: Boolean = false
 ) : ViewModel() {
 
     private fun <T> Flow<List<T>>.asUiState(fallbackError: String): StateFlow<UiState<List<T>>> =
@@ -84,6 +87,24 @@ class AdminViewModel(
     val uploadedImagesState: StateFlow<UiState<List<UploadedImageRecord>>> =
         repository.observeAllUploadedImages().asUiState("تعذر تحميل الصور المرفوعة")
 
+    val supervisorsState: StateFlow<UiState<List<AdminRoleRecord>>> = if (isSuperAdmin) {
+        repository.observeSupervisors().asUiState("تعذر تحميل قائمة المشرفين")
+    } else {
+        MutableStateFlow<UiState<List<AdminRoleRecord>>>(UiState.Success(emptyList())).asStateFlow()
+    }
+
+    val supervisorLogsState: StateFlow<UiState<List<SupervisorActivityLog>>> = if (isSuperAdmin) {
+        repository.observeSupervisorActivityLogs().asUiState("تعذر تحميل سجل نشاط المشرفين")
+    } else {
+        MutableStateFlow<UiState<List<SupervisorActivityLog>>>(UiState.Success(emptyList())).asStateFlow()
+    }
+
+    private var actorDisplayName: String = if (isSuperAdmin) "الإدارة" else "مشرف"
+
+    fun updateActorDisplayName(name: String) {
+        if (name.isNotBlank()) actorDisplayName = name.trim()
+    }
+
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting.asStateFlow()
 
@@ -94,9 +115,47 @@ class AdminViewModel(
         _adminMessage.value = null
     }
 
+    private fun logAction(
+        actionType: String,
+        targetType: String,
+        targetId: String = "",
+        targetName: String = "",
+        details: String = ""
+    ) {
+        viewModelScope.launch {
+            repository.logSupervisorActivity(
+                actorName = actorDisplayName,
+                isSuperAdmin = isSuperAdmin,
+                actionType = actionType,
+                targetType = targetType,
+                targetId = targetId,
+                targetName = targetName,
+                details = details
+            )
+        }
+    }
+
+    fun setSupervisorStatus(targetUser: UserProfile, enable: Boolean) {
+        if (!isSuperAdmin || _isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.setUserSupervisorStatus(targetUser, enable, actorDisplayName)
+            _isSubmitting.value = false
+            _adminMessage.value = if (res.isSuccess) {
+                if (enable) "تم تفعيل ${targetUser.fullName} كمشرف بنجاح"
+                else "تم سحب صلاحية الإشراف من ${targetUser.fullName}"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر تحديث صلاحيات المشرف"
+            }
+        }
+    }
+
     fun resolveAndDelete(report: Report) {
         viewModelScope.launch {
             val res = repository.resolveReportAndDeleteContent(report)
+            if (res.isSuccess) {
+                logAction("حذف محتوى مُبلغ عنه", report.targetType, report.targetId, report.targetAuthorName, report.reason)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم حذف المحتوى وإغلاق البلاغ"
             } else {
@@ -108,6 +167,9 @@ class AdminViewModel(
     fun dismissReport(reportId: String) {
         viewModelScope.launch {
             val res = repository.dismissReport(reportId)
+            if (res.isSuccess) {
+                logAction("تجاهل بلاغ", "REPORT", reportId, "", "تم إغلاق البلاغ بدون حذف")
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم تجاهل البلاغ"
             } else {
@@ -119,6 +181,9 @@ class AdminViewModel(
     fun suspendUser(targetUid: String, suspend: Boolean = true) {
         viewModelScope.launch {
             val res = repository.suspendUser(targetUid, suspend)
+            if (res.isSuccess) {
+                logAction(if (suspend) "تعليق حساب" else "تفعيل حساب", "USER", targetUid)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 if (suspend) "تم تعليق حساب المستخدم" else "تم تفعيل حساب المستخدم"
             } else {
@@ -130,6 +195,9 @@ class AdminViewModel(
     fun verifyTeacher(targetUid: String, verified: Boolean) {
         viewModelScope.launch {
             val res = repository.adminVerifyTeacher(targetUid, verified)
+            if (res.isSuccess) {
+                logAction(if (verified) "توثيق أستاذ" else "إلغاء توثيق أستاذ", "USER", targetUid)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 if (verified) "تم توثيق حساب الأستاذ" else "تم إلغاء توثيق الأستاذ"
             } else {
@@ -141,6 +209,9 @@ class AdminViewModel(
     fun deleteUser(user: UserProfile) {
         viewModelScope.launch {
             val res = repository.adminDeleteUser(user)
+            if (res.isSuccess) {
+                logAction("حذف حساب مستخدم", "USER", user.uid, "${user.fullName} (#${user.shortId})")
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم حذف الحساب نهائياً"
             } else {
@@ -152,6 +223,9 @@ class AdminViewModel(
     fun deletePost(postId: String) {
         viewModelScope.launch {
             val res = repository.adminDeletePost(postId)
+            if (res.isSuccess) {
+                logAction("حذف منشور", "POST", postId)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم حذف المنشور بنجاح"
             } else {
@@ -163,6 +237,9 @@ class AdminViewModel(
     fun deleteUploadedImage(record: UploadedImageRecord) {
         viewModelScope.launch {
             val res = repository.adminDeleteUploadedImage(record)
+            if (res.isSuccess) {
+                logAction("حذف صورة مرفوعة", "IMAGE", record.id, record.uploaderName, record.sourceType)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم حذف الصورة والمحتوى المرتبط بها نهائياً"
             } else {
@@ -174,6 +251,9 @@ class AdminViewModel(
     fun deleteRoom(roomId: String) {
         viewModelScope.launch {
             val res = repository.adminDeleteRoom(roomId)
+            if (res.isSuccess) {
+                logAction("حذف غرفة خاصة", "ROOM", roomId)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم حذف الغرفة الخاصة بنجاح"
             } else {
@@ -302,6 +382,9 @@ class AdminViewModel(
     fun approveModerationQueueItem(item: ModerationQueueItem) {
         viewModelScope.launch {
             val res = repository.moderation().approveQueueItem(item)
+            if (res.isSuccess) {
+                logAction("الموافقة على محتوى معلق", item.contentType, item.id, item.senderName, item.targetType)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تمت الموافقة على المحتوى ونشره بنجاح"
             } else {
@@ -313,6 +396,9 @@ class AdminViewModel(
     fun rejectAndDeleteQueueItem(itemId: String) {
         viewModelScope.launch {
             val res = repository.moderation().rejectAndDeleteQueueItem(itemId)
+            if (res.isSuccess) {
+                logAction("رفض محتوى معلق", "MODERATION_QUEUE", itemId)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم رفض المحتوى وحذف الصورة من التخزين"
             } else {
@@ -324,6 +410,9 @@ class AdminViewModel(
     fun liftUserPenaltyAndApproveAppeal(targetUid: String, resetStrikes: Boolean = false) {
         viewModelScope.launch {
             val res = repository.moderation().adminLiftPenaltyAndApproveAppeal(targetUid, resetStrikes)
+            if (res.isSuccess) {
+                logAction("رفع العقوبة وقبول الاعتراض", "USER", targetUid, "", if (resetStrikes) "مع تصفير المخالفات" else "")
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم رفع العقوبة وتفعيل الحساب وقبول الاعتراض"
             } else {
@@ -335,6 +424,9 @@ class AdminViewModel(
     fun rejectUserAppeal(targetUid: String) {
         viewModelScope.launch {
             val res = repository.moderation().adminRejectAppeal(targetUid)
+            if (res.isSuccess) {
+                logAction("رفض اعتراض مستخدم", "USER", targetUid)
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم رفض الاعتراض والإبقاء على العقوبة"
             } else {
@@ -349,6 +441,9 @@ class AdminViewModel(
             _isSubmitting.value = true
             val res = repository.moderation().saveModerationConfig(config)
             _isSubmitting.value = false
+            if (res.isSuccess) {
+                logAction("تحديث إعدادات الرقابة", "CONFIG", "moderation_config", "", "${config.bannedWords.size} كلمة محظورة")
+            }
             _adminMessage.value = if (res.isSuccess) {
                 "تم حفظ قائمة الكلمات المحظورة وإعدادات العقوبات بنجاح"
             } else {
