@@ -64,11 +64,18 @@ import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.ui.graphics.Brush
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingScreen(
     isBusy: Boolean,
     errorMessage: String?,
+    isDeviceBlockedByAnotherAccount: Boolean = false,
     onComplete: (
         firstName: String,
         lastName: String,
@@ -106,7 +113,11 @@ fun OnboardingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceBackground)
+            .background(
+                Brush.verticalGradient(
+                    listOf(RoyalBlueContainer.copy(alpha = 0.42f), SurfaceBackground, SurfaceBackground)
+                )
+            )
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         Column(
@@ -144,6 +155,54 @@ fun OnboardingScreen(
                     color = MutedSlate
                 )
 
+                if (isDeviceBlockedByAnotherAccount) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("device_lock_blocked_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = DangerRedContainer),
+                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.35f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = DangerRed
+                                )
+                                Text(
+                                    text = "حساب واحد فقط لكل هاتف",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = DangerRed
+                                )
+                            }
+                            Text(
+                                text = "يُسمح بإنشاء حساب واحد فقط لكل هاتف — هذا الجهاز مسجل بالفعل بحساب آخر. يرجى تسجيل الدخول بحسابك الأصلي للمتابعة.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SlateText
+                            )
+                            Button(
+                                onClick = onSignOut,
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("device_lock_sign_in_original_button")
+                            ) {
+                                Text("تسجيل الدخول بالحساب الأصلي")
+                            }
+                        }
+                    }
+                }
+
                 // Role toggle: Student vs Teacher
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -175,9 +234,9 @@ fun OnboardingScreen(
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = CardWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -350,12 +409,12 @@ fun OnboardingScreen(
                                     cohortKey
                                 )
                             },
-                            enabled = !isBusy,
+                            enabled = !isBusy && !isDeviceBlockedByAnotherAccount,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
                                 .testTag("complete_onboarding_button"),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (role == UserRole.TEACHER) EmeraldGreen else RoyalBlue
                             )

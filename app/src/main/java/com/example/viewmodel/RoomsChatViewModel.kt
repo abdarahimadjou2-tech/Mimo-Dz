@@ -17,6 +17,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RoomsChatViewModel(
@@ -60,6 +62,11 @@ class RoomsChatViewModel(
     private val _activeCohortId = MutableStateFlow("3AS_SCI")
     val activeCohortId: StateFlow<String> = _activeCohortId.asStateFlow()
 
+    private val _pendingCohortMessages = MutableStateFlow<Map<String, List<CohortMessage>>>(emptyMap())
+    private val _pendingTeacherGroupMessages = MutableStateFlow<Map<String, List<CohortMessage>>>(emptyMap())
+    private val _pendingRoomMessages = MutableStateFlow<Map<String, List<RoomMessage>>>(emptyMap())
+    private val _pendingDirectMessages = MutableStateFlow<Map<String, List<DirectMessage>>>(emptyMap())
+
     private val _olderCohortMessages = MutableStateFlow<List<CohortMessage>>(emptyList())
     private val _hasMoreOlderCohort = MutableStateFlow(true)
     val hasMoreOlderCohort: StateFlow<Boolean> = _hasMoreOlderCohort.asStateFlow()
@@ -73,9 +80,17 @@ class RoomsChatViewModel(
             _isLoadingOlderCohort.value = false
             combine(
                 repository.observeCohortMessages(cohortId, limitCount = 20L),
-                _olderCohortMessages
-            ) { live, older ->
-                val merged = (older + live)
+                _olderCohortMessages,
+                _pendingCohortMessages
+            ) { live, older, pendingMap ->
+                val pending = pendingMap[cohortId].orEmpty().filter { p ->
+                    live.none { s ->
+                        s.authorId == currentUserId &&
+                            s.content == p.content &&
+                            s.imageBase64 == p.imageBase64
+                    }
+                }
+                val merged = (older + live + pending)
                     .distinctBy { it.id }
                     .sortedBy { it.createdAt ?: Timestamp(0, 0) }
                 if (older.isEmpty() && live.size < 20) {
@@ -111,9 +126,17 @@ class RoomsChatViewModel(
             _isLoadingOlderTeacherGroup.value = false
             combine(
                 repository.observeCohortMessages(groupId, limitCount = 20L),
-                _olderTeacherGroupMessages
-            ) { live, older ->
-                val merged = (older + live)
+                _olderTeacherGroupMessages,
+                _pendingTeacherGroupMessages
+            ) { live, older, pendingMap ->
+                val pending = pendingMap[groupId].orEmpty().filter { p ->
+                    live.none { s ->
+                        s.authorId == currentUserId &&
+                            s.content == p.content &&
+                            s.imageBase64 == p.imageBase64
+                    }
+                }
+                val merged = (older + live + pending)
                     .distinctBy { it.id }
                     .sortedBy { it.createdAt ?: Timestamp(0, 0) }
                 if (older.isEmpty() && live.size < 20) {
@@ -168,9 +191,17 @@ class RoomsChatViewModel(
             } else {
                 combine(
                     repository.observeRoomMessages(roomId, limitCount = 20L),
-                    _olderRoomMessages
-                ) { live, older ->
-                    val merged = (older + live)
+                    _olderRoomMessages,
+                    _pendingRoomMessages
+                ) { live, older, pendingMap ->
+                    val pending = pendingMap[roomId].orEmpty().filter { p ->
+                        live.none { s ->
+                            s.authorId == currentUserId &&
+                                s.content == p.content &&
+                                s.imageBase64 == p.imageBase64
+                        }
+                    }
+                    val merged = (older + live + pending)
                         .distinctBy { it.id }
                         .sortedBy { it.createdAt ?: Timestamp(0, 0) }
                     if (older.isEmpty() && live.size < 20) {
@@ -226,9 +257,17 @@ class RoomsChatViewModel(
             } else {
                 combine(
                     repository.observeDirectMessages(convId, limitCount = 20L),
-                    _olderDirectMessages
-                ) { live, older ->
-                    val merged = (older + live)
+                    _olderDirectMessages,
+                    _pendingDirectMessages
+                ) { live, older, pendingMap ->
+                    val pending = pendingMap[convId].orEmpty().filter { p ->
+                        live.none { s ->
+                            s.senderId == currentUserId &&
+                                s.content == p.content &&
+                                s.imageBase64 == p.imageBase64
+                        }
+                    }
+                    val merged = (older + live + pending)
                         .distinctBy { it.id }
                         .sortedBy { it.createdAt ?: Timestamp(0, 0) }
                     if (older.isEmpty() && live.size < 20) {
@@ -480,21 +519,53 @@ class RoomsChatViewModel(
         replyToPreview: String = "",
         onSent: () -> Unit
     ) {
+        val cleanText = content.trim().take(3000)
+        if (cleanText.isEmpty() && imageBase64.isEmpty()) return
+        if (imageBase64.length > 220_000) {
+            _statusMessage.value = "حجم الصورة كبير جداً، يرجى اختيار صورة أصغر"
+            return
+        }
+
+        val pendingId = "pending_${UUID.randomUUID()}"
+        val pendingMsg = RoomMessage(
+            id = pendingId,
+            roomId = room.id,
+            authorId = author.uid,
+            authorName = author.fullName,
+            authorVerifiedTeacher = author.verifiedTeacher,
+            content = cleanText,
+            imageBase64 = imageBase64,
+            replyToId = replyToId,
+            replyToAuthorName = replyToAuthorName.trim().take(80),
+            replyToPreview = replyToPreview.trim().take(120),
+            createdAt = Timestamp.now()
+        )
+        _pendingRoomMessages.value = _pendingRoomMessages.value.toMutableMap().apply {
+            put(room.id, get(room.id).orEmpty() + pendingMsg)
+        }
+        onSent()
+
         viewModelScope.launch {
             val res = repository.sendRoomMessage(
                 room = room,
                 author = author,
-                content = content,
+                content = cleanText,
                 imageBase64 = imageBase64,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
             )
-            res.onSuccess { onSent() }
-                .onFailure { err ->
-                    if (err is QueuedForModerationNotice) onSent()
+            if (res.isSuccess) {
+                delay(350L)
+            } else {
+                res.onFailure { err ->
                     _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
                 }
+            }
+            _pendingRoomMessages.value = _pendingRoomMessages.value.toMutableMap().apply {
+                val updated = get(room.id).orEmpty().filterNot { it.id == pendingId }
+                if (updated.isEmpty()) remove(room.id) else put(room.id, updated)
+            }
         }
     }
 
@@ -534,21 +605,55 @@ class RoomsChatViewModel(
         replyToPreview: String = "",
         onSent: () -> Unit
     ) {
+        val cohortId = _activeCohortId.value
+        val cleanText = content.trim().take(1500)
+        if (cleanText.isEmpty() && imageBase64.isEmpty()) return
+        if (imageBase64.length > 220_000) {
+            _statusMessage.value = "حجم الصورة كبير جداً، يرجى اختيار صورة أصغر"
+            return
+        }
+
+        val pendingId = "pending_${UUID.randomUUID()}"
+        val pendingMsg = CohortMessage(
+            id = pendingId,
+            cohortId = cohortId,
+            authorId = author.uid,
+            authorName = author.fullName,
+            authorVerifiedTeacher = author.verifiedTeacher,
+            authorWilaya = author.wilayaName,
+            content = cleanText,
+            imageBase64 = imageBase64,
+            replyToId = replyToId,
+            replyToAuthorName = replyToAuthorName.trim().take(80),
+            replyToPreview = replyToPreview.trim().take(120),
+            createdAt = Timestamp.now()
+        )
+        _pendingCohortMessages.value = _pendingCohortMessages.value.toMutableMap().apply {
+            put(cohortId, get(cohortId).orEmpty() + pendingMsg)
+        }
+        onSent()
+
         viewModelScope.launch {
             val res = repository.sendCohortMessage(
-                cohortId = _activeCohortId.value,
+                cohortId = cohortId,
                 author = author,
-                content = content,
+                content = cleanText,
                 imageBase64 = imageBase64,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
             )
-            res.onSuccess { onSent() }
-                .onFailure { err ->
-                    if (err is QueuedForModerationNotice) onSent()
+            if (res.isSuccess) {
+                delay(350L)
+            } else {
+                res.onFailure { err ->
                     _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
                 }
+            }
+            _pendingCohortMessages.value = _pendingCohortMessages.value.toMutableMap().apply {
+                val updated = get(cohortId).orEmpty().filterNot { it.id == pendingId }
+                if (updated.isEmpty()) remove(cohortId) else put(cohortId, updated)
+            }
         }
     }
 
@@ -588,21 +693,55 @@ class RoomsChatViewModel(
         replyToPreview: String = "",
         onSent: () -> Unit
     ) {
+        val groupId = _activeTeacherGroupId.value
+        val cleanText = content.trim().take(1500)
+        if (cleanText.isEmpty() && imageBase64.isEmpty()) return
+        if (imageBase64.length > 220_000) {
+            _statusMessage.value = "حجم الصورة كبير جداً، يرجى اختيار صورة أصغر"
+            return
+        }
+
+        val pendingId = "pending_${UUID.randomUUID()}"
+        val pendingMsg = CohortMessage(
+            id = pendingId,
+            cohortId = groupId,
+            authorId = author.uid,
+            authorName = author.fullName,
+            authorVerifiedTeacher = author.verifiedTeacher,
+            authorWilaya = author.wilayaName,
+            content = cleanText,
+            imageBase64 = imageBase64,
+            replyToId = replyToId,
+            replyToAuthorName = replyToAuthorName.trim().take(80),
+            replyToPreview = replyToPreview.trim().take(120),
+            createdAt = Timestamp.now()
+        )
+        _pendingTeacherGroupMessages.value = _pendingTeacherGroupMessages.value.toMutableMap().apply {
+            put(groupId, get(groupId).orEmpty() + pendingMsg)
+        }
+        onSent()
+
         viewModelScope.launch {
             val res = repository.sendCohortMessage(
-                cohortId = _activeTeacherGroupId.value,
+                cohortId = groupId,
                 author = author,
-                content = content,
+                content = cleanText,
                 imageBase64 = imageBase64,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
             )
-            res.onSuccess { onSent() }
-                .onFailure { err ->
-                    if (err is QueuedForModerationNotice) onSent()
+            if (res.isSuccess) {
+                delay(350L)
+            } else {
+                res.onFailure { err ->
                     _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
                 }
+            }
+            _pendingTeacherGroupMessages.value = _pendingTeacherGroupMessages.value.toMutableMap().apply {
+                val updated = get(groupId).orEmpty().filterNot { it.id == pendingId }
+                if (updated.isEmpty()) remove(groupId) else put(groupId, updated)
+            }
         }
     }
 
@@ -644,22 +783,54 @@ class RoomsChatViewModel(
         replyToPreview: String = "",
         onSent: () -> Unit
     ) {
+        val cleanText = content.trim().take(2000)
+        if (cleanText.isEmpty() && imageBase64.isEmpty()) return
+        if (imageBase64.length > 220_000) {
+            _statusMessage.value = "حجم الصورة كبير جداً، يرجى اختيار صورة أصغر"
+            return
+        }
+
+        val pendingId = "pending_${UUID.randomUUID()}"
+        val pendingMsg = DirectMessage(
+            id = pendingId,
+            conversationId = convId,
+            senderId = sender.uid,
+            senderName = sender.fullName,
+            senderVerifiedTeacher = sender.verifiedTeacher,
+            content = cleanText,
+            imageBase64 = imageBase64,
+            replyToId = replyToId,
+            replyToAuthorName = replyToAuthorName.trim().take(80),
+            replyToPreview = replyToPreview.trim().take(120),
+            createdAt = Timestamp.now()
+        )
+        _pendingDirectMessages.value = _pendingDirectMessages.value.toMutableMap().apply {
+            put(convId, get(convId).orEmpty() + pendingMsg)
+        }
+        onSent()
+
         viewModelScope.launch {
             val res = repository.sendDirectMessage(
                 convId = convId,
                 sender = sender,
                 peerUid = peerUid,
-                content = content,
+                content = cleanText,
                 imageBase64 = imageBase64,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
             )
-            res.onSuccess { onSent() }
-                .onFailure { err ->
-                    if (err is QueuedForModerationNotice) onSent()
+            if (res.isSuccess) {
+                delay(350L)
+            } else {
+                res.onFailure { err ->
                     _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
                 }
+            }
+            _pendingDirectMessages.value = _pendingDirectMessages.value.toMutableMap().apply {
+                val updated = get(convId).orEmpty().filterNot { it.id == pendingId }
+                if (updated.isEmpty()) remove(convId) else put(convId, updated)
+            }
         }
     }
 

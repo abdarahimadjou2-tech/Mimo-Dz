@@ -1028,5 +1028,30 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isAdmin();
     }
+
+    match /device_locks/{deviceHash} {
+      allow get: if isSignedIn() && isValidId(deviceHash);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(deviceHash) &&
+                       incoming().keys().hasAll(['deviceHash', 'ownerUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['deviceHash', 'ownerUid', 'createdAt']) &&
+                       incoming().deviceHash == deviceHash &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update: if isSignedIn() &&
+                       isValidId(deviceHash) &&
+                       incoming().keys().hasAll(['deviceHash', 'ownerUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['deviceHash', 'ownerUid', 'createdAt']) &&
+                       incoming().deviceHash == deviceHash &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time && (
+                         existing().ownerUid == request.auth.uid ||
+                         !exists(/databases/$(database)/documents/users/$(existing().ownerUid))
+                       );
+      allow delete: if isSignedIn() && isValidId(deviceHash) && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
   }
 }

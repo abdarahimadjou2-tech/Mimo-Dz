@@ -105,7 +105,15 @@ fun LoginScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceBackground)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        RoyalBlueContainer.copy(alpha = 0.55f),
+                        SurfaceBackground,
+                        EmeraldGreenContainer.copy(alpha = 0.25f)
+                    )
+                )
+            )
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(24.dp),
         contentAlignment = Alignment.Center
@@ -121,9 +129,9 @@ fun LoginScreen(
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Column(
                     modifier = Modifier

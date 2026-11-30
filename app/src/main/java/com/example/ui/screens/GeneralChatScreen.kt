@@ -151,8 +151,11 @@ fun GeneralChatScreen(
                     replyTarget = replyTarget,
                     onClearReply = { replyTarget = null },
                     onSend = {
-                        if (messageText.isNotBlank() || attachedImageBase64.isNotBlank()) {
-                            onSendMessage(messageText, attachedImageBase64, replyTarget) {
+                        val txt = messageText
+                        val img = attachedImageBase64
+                        val rep = replyTarget
+                        if (txt.isNotBlank() || img.isNotBlank()) {
+                            onSendMessage(txt, img, rep) {
                                 messageText = ""
                                 attachedImageBase64 = ""
                                 replyTarget = null
@@ -295,7 +298,7 @@ fun GeneralChatScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (showLoadOlderHeader) {
-                                    item(key = "load_older_header") {
+                                    item(key = "load_older_header", contentType = "load_older") {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -326,7 +329,11 @@ fun GeneralChatScreen(
                                         }
                                     }
                                 }
-                                itemsIndexed(messagesState.data, key = { _, item -> item.id }) { idx, msg ->
+                                itemsIndexed(
+                                    items = messagesState.data,
+                                    key = { _, item -> item.id },
+                                    contentType = { _, _ -> "chat_message" }
+                                ) { idx, msg ->
                                     val isMine = msg.authorId == currentUser.uid
                                     val nextMsg = messagesState.data.getOrNull(idx + 1)
                                     val showAvatarAndHeader = nextMsg == null || nextMsg.authorId != msg.authorId

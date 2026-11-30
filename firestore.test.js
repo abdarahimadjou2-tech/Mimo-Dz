@@ -1607,4 +1607,70 @@ test("Multi-image GENERAL posts (up to 4) and backward pagination across cohort,
   );
 });
 
+test("Strict one-account-per-phone device_locks enforcement, no enumeration, and cleanup reclamation", async () => {
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext("real_admin", {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const created = pastDate();
+  const deviceHash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f60001";
+
+  // Ali registers first account + binds device lock atomically
+  const regBatch = aliDb.batch();
+  regBatch.set(aliDb.collection("users").doc(STUDENT_UID), {
+    uid: STUDENT_UID,
+    shortId: "DZ-4829",
+    firstName: "علي",
+    lastName: "بن يوسف",
+    role: "STUDENT",
+    verifiedTeacher: false,
+    wilayaCode: 16,
+    wilayaName: "16 الجزائر",
+    level: "3AS",
+    stream: "علوم تجريبية",
+    cohortKey: "3AS_SCI",
+    followersCount: 0,
+    followingCount: 0,
+    postsCount: 0,
+    suspended: false,
+    createdAt: created,
+    updatedAt: created,
+  });
+  regBatch.set(aliDb.collection("device_locks").doc(deviceHash), {
+    deviceHash,
+    ownerUid: STUDENT_UID,
+    createdAt: created,
+  });
+  await assertSucceeds(regBatch.commit());
+
+  // Listing all device_locks is strictly forbidden
+  await assertFails(karimDb.collection("device_locks").get());
+  await assertSucceeds(karimDb.collection("device_locks").doc(deviceHash).get());
+
+  // Second account on same phone CANNOT hijack device lock while Ali exists
+  await assertFails(
+    karimDb.collection("device_locks").doc(deviceHash).set({
+      deviceHash,
+      ownerUid: OTHER_UID,
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Admin deletes Ali's user record -> same device can now reclaim cleanly after stale account deletion
+  await assertSucceeds(adminDb.collection("users").doc(STUDENT_UID).delete());
+  await assertSucceeds(
+    karimDb.collection("device_locks").doc(deviceHash).set({
+      deviceHash,
+      ownerUid: OTHER_UID,
+      createdAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(karimDb.collection("device_locks").doc(deviceHash).delete());
+});
+
+
 

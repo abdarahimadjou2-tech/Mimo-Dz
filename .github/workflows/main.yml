@@ -52,7 +52,22 @@ jobs:
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            CLEAN_STORE_PASS=$(printf '%s' "$STORE_PASSWORD" | tr -d '\r\n')
+            CLEAN_KEY_PASS=$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')
+            if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks; then
+              echo "::error::KEYSTORE_BASE64 is invalid Base64. Re-copy base64 output without extra characters."
+              exit 1
+            fi
+            if ! keytool -list -keystore my-upload-key.jks -storepass "$CLEAN_STORE_PASS" -alias upload >/dev/null 2>&1; then
+              echo "::error::STORE_PASSWORD is incorrect for my-upload-key.jks or alias 'upload' is missing. Check STORE_PASSWORD in GitHub Secrets and ensure -alias upload was used."
+              rm -f my-upload-key.jks
+              exit 1
+            fi
+            if ! keytool -certreq -keystore my-upload-key.jks -alias upload -storepass "$CLEAN_STORE_PASS" -keypass "$CLEAN_KEY_PASS" >/dev/null 2>&1; then
+              echo "::error::KEY_PASSWORD is incorrect for alias 'upload'. Update KEY_PASSWORD in GitHub Secrets to match the key password."
+              rm -f my-upload-key.jks
+              exit 1
+            fi
             echo "HAS_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
           else
             echo "HAS_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
@@ -68,7 +83,14 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Print Signing Report (SHA-1)
+        env:
+          RAW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          RAW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ -n "$RAW_STORE_PASSWORD" ] && [ -n "$RAW_KEY_PASSWORD" ]; then
+            export STORE_PASSWORD=$(printf '%s' "$RAW_STORE_PASSWORD" | tr -d '\r\n')
+            export KEY_PASSWORD=$(printf '%s' "$RAW_KEY_PASSWORD" | tr -d '\r\n')
+          fi
           if [ -x ./gradlew ]; then
             ./gradlew signingReport --no-daemon
           else
@@ -97,9 +119,12 @@ jobs:
       - name: Build Release AAB (If Signing Secrets Configured)
         if: env.HAS_RELEASE_SIGNING == 'true'
         env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle bundleRelease --no-daemon
+          RAW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          RAW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          export STORE_PASSWORD=$(printf '%s' "$RAW_STORE_PASSWORD" | tr -d '\r\n')
+          export KEY_PASSWORD=$(printf '%s' "$RAW_KEY_PASSWORD" | tr -d '\r\n')
+          gradle bundleRelease --no-daemon
 
       - name: Upload Downloadable Debug APK
         uses: actions/upload-artifact@v4
@@ -109,19 +134,30 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Downloadable Debug AAB
+      - name: Upload Downloadable Debug AAB (Testing Only - NOT for Google Play)
         uses: actions/upload-artifact@v4
         with:
-          name: MIMO-DZ-AAB
+          name: MIMO-DZ-DEBUG-ONLY-NOT-FOR-PLAY
           path: app/build/outputs/bundle/debug/app-debug.aab
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Signed Release AAB
+      - name: Upload Signed Release AAB (For Google Play Console)
         if: env.HAS_RELEASE_SIGNING == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: MIMO-DZ-RELEASE-AAB
           path: app/build/outputs/bundle/release/app-release.aab
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
+
+      - name: Google Play Release Summary
+        if: always()
+        run: |
+          if [ "${{ env.HAS_RELEASE_SIGNING }}" = "true" ]; then
+            echo "## MIMO DZ Signed Release AAB Ready" >> "$GITHUB_STEP_SUMMARY"
+            echo "Download **MIMO-DZ-RELEASE-AAB** (\`app-release.aab\`) and upload it to Google Play Console." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Missing Release Signing Secrets" >> "$GITHUB_STEP_SUMMARY"
+            echo "Only debug artifacts were built. To generate **MIMO-DZ-RELEASE-AAB** (\`app-release.aab\`) for Google Play Console, add repository secrets: \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\`." >> "$GITHUB_STEP_SUMMARY"
+          fi

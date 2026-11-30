@@ -307,11 +307,18 @@ suspend fun encodeCompressedImage(
     return res.base64 to res.bitmap
 }
 
-fun decodeBase64Bitmap(base64: String): Bitmap? {
+fun decodeBase64Bitmap(base64: String, maxDecodeDim: Int = 1080): Bitmap? {
     if (base64.isBlank()) return null
     return try {
         val bytes = Base64.decode(base64, Base64.DEFAULT)
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val sampleSize = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDecodeDim)
+        } else 1
         val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.RGB_565
         }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)

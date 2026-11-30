@@ -27,6 +27,8 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -52,7 +54,20 @@ class ModerationRepository(
         )
     )
 
+    private data class CachedWarningEntry(
+        val status: UserWarningStatus?,
+        val fetchedAtMs: Long
+    )
+
     private val recentMessagesByUser = ConcurrentHashMap<String, ArrayDeque<String>>()
+    private val cachedWarningByUid = ConcurrentHashMap<String, CachedWarningEntry>()
+    private val verifiedDmPairs = ConcurrentHashMap<String, Long>()
+
+    @Volatile
+    private var cachedModerationConfig: ModerationConfig? = null
+
+    @Volatile
+    private var cachedModerationConfigAtMs: Long = 0L
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -152,6 +167,8 @@ class ModerationRepository(
                 )
             }
             batch.commit().await()
+            verifiedDmPairs.remove("${uid}_$targetUid")
+            verifiedDmPairs.remove("${targetUid}_$uid")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -182,20 +199,32 @@ class ModerationRepository(
             if (uid == peerUid) {
                 return Result.failure(IllegalArgumentException("لا يمكنك مراسلة نفسك"))
             }
-            val blockA = db.collection("blocked_users").document("${uid}_$peerUid").get().await()
-            val blockB = db.collection("blocked_users").document("${peerUid}_$uid").get().await()
-            if (blockA.exists() || blockB.exists()) {
+            val nowMs = System.currentTimeMillis()
+            val pairKey = "${uid}_$peerUid"
+            val cachedAt = verifiedDmPairs[pairKey]
+            if (cachedAt != null && (nowMs - cachedAt) < 30_000L) {
+                return Result.success(Unit)
+            }
+            val (bA, bB, f1, f2) = coroutineScope {
+                val blockADef = async { db.collection("blocked_users").document("${uid}_$peerUid").get().await() }
+                val blockBDef = async { db.collection("blocked_users").document("${peerUid}_$uid").get().await() }
+                val follow1Def = async { db.collection("follows").document("${uid}_$peerUid").get().await() }
+                val follow2Def = async { db.collection("follows").document("${peerUid}_$uid").get().await() }
+                listOf(blockADef.await(), blockBDef.await(), follow1Def.await(), follow2Def.await())
+            }
+            if (bA.exists() || bB.exists()) {
+                verifiedDmPairs.remove(pairKey)
                 return Result.failure(
                     IllegalStateException("لا يمكنك إرسال رسالة لوجود حظر بين الحسابين.")
                 )
             }
-            val f1 = db.collection("follows").document("${uid}_$peerUid").get().await()
-            val f2 = db.collection("follows").document("${peerUid}_$uid").get().await()
             if (!f1.exists() || !f2.exists()) {
+                verifiedDmPairs.remove(pairKey)
                 return Result.failure(
                     IllegalStateException("لا يمكنك إرسال رسالة لهذا المستخدم حتى يقوم بمتابعتك أيضاً.")
                 )
             }
+            verifiedDmPairs[pairKey] = nowMs
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -213,12 +242,14 @@ class ModerationRepository(
             db.collection("user_warnings").document(uid)
                 .snapshots()
                 .map { snap ->
-                    if (snap.exists()) {
+                    val status = if (snap.exists()) {
                         snap.toObject(
                             UserWarningStatus::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
                     } else null
+                    cachedWarningByUid[uid] = CachedWarningEntry(status, System.currentTimeMillis())
+                    status
                 }
                 .handleStreamErrors(OperationType.GET, path, uid)
         )
@@ -231,7 +262,7 @@ class ModerationRepository(
             db.collection("app_config").document("moderation_config")
                 .snapshots()
                 .map { snap ->
-                    if (snap.exists()) {
+                    val cfg = if (snap.exists()) {
                         snap.toObject(
                             ModerationConfig::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -239,15 +270,23 @@ class ModerationRepository(
                     } else {
                         ModerationConfig()
                     }
+                    cachedModerationConfig = cfg
+                    cachedModerationConfigAtMs = System.currentTimeMillis()
+                    cfg
                 }
                 .handleStreamErrors(OperationType.GET, path, uid)
         )
     }
 
     suspend fun getModerationConfigOnce(): ModerationConfig {
+        val nowMs = System.currentTimeMillis()
+        val cached = cachedModerationConfig
+        if (cached != null && (nowMs - cachedModerationConfigAtMs) < 60_000L) {
+            return cached
+        }
         return try {
             val snap = db.collection("app_config").document("moderation_config").get().await()
-            if (snap.exists()) {
+            val loaded = if (snap.exists()) {
                 snap.toObject(
                     ModerationConfig::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -255,10 +294,13 @@ class ModerationRepository(
             } else {
                 ModerationConfig()
             }
+            cachedModerationConfig = loaded
+            cachedModerationConfigAtMs = System.currentTimeMillis()
+            loaded
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            ModerationConfig()
+            cached ?: ModerationConfig()
         }
     }
 
@@ -322,17 +364,24 @@ class ModerationRepository(
         val uid = requireUserId()
         val nowMs = System.currentTimeMillis()
 
-        // 1. التحقق من العقوبات النشطة الحالية
-        val warningRef = db.collection("user_warnings").document(uid)
-        val existingWarning = try {
-            warningRef.get().await().toObject(
-                UserWarningStatus::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
+        // 1. التحقق السريع من العقوبات النشطة الحالية عبر الذاكرة المؤقتة أولاً ثم القاعدة عند اللزوم
+        val cachedEntry = cachedWarningByUid[uid]
+        val existingWarning = if (cachedEntry != null && (nowMs - cachedEntry.fetchedAtMs) < 30_000L) {
+            cachedEntry.status
+        } else {
+            val warningRef = db.collection("user_warnings").document(uid)
+            try {
+                warningRef.get().await().toObject(
+                    UserWarningStatus::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).also { fetched ->
+                    cachedWarningByUid[uid] = CachedWarningEntry(fetched, System.currentTimeMillis())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                cachedEntry?.status
+            }
         }
 
         if (sender.suspended || existingWarning?.suspended == true) {
@@ -579,6 +628,7 @@ class ModerationRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "user_warnings/$uid")
         }
+        cachedWarningByUid.remove(uid)
         return actionTaken
     }
 
@@ -727,6 +777,8 @@ class ModerationRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            cachedModerationConfig = config.copy(bannedWords = cleanedWords)
+            cachedModerationConfigAtMs = System.currentTimeMillis()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

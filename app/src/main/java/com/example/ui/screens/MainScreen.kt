@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import com.example.ui.theme.DividerGray
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -254,6 +256,8 @@ fun MainScreen(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
                 )
 
+                HorizontalDivider(color = DividerGray, thickness = 0.8.dp)
+
                 AnimatedVisibility(visible = searchVisible) {
                     Surface(color = CardWhite, modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
@@ -285,9 +289,10 @@ fun MainScreen(
                 if (admobBannerEnabled) {
                     AdMobBannerStrip(adUnitId = admobBannerUnitId)
                 }
+                HorizontalDivider(color = DividerGray, thickness = 0.8.dp)
                 NavigationBar(
                     containerColor = CardWhite,
-                    tonalElevation = 4.dp,
+                    tonalElevation = 2.dp,
                     windowInsets = WindowInsets.navigationBars
                 ) {
                 MainBottomTab.entries.forEach { tab ->

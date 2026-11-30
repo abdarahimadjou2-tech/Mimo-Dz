@@ -17,6 +17,8 @@ import com.example.model.UserWarningStatus
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,7 +31,8 @@ import kotlinx.coroutines.launch
 class SessionViewModel(
     private val repository: FirestoreRepository,
     private val db: FirebaseFirestore,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val deviceHash: String = ""
 ) : ViewModel() {
 
     val userProfileState: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
@@ -99,11 +102,22 @@ class SessionViewModel(
     private val _isSuperAdmin = MutableStateFlow(AuthRepository.isCurrentUserSuperAdmin())
     val isSuperAdmin: StateFlow<Boolean> = _isSuperAdmin.asStateFlow()
 
+    private val _deviceLockBlocked = MutableStateFlow(false)
+    val deviceLockBlocked: StateFlow<Boolean> = _deviceLockBlocked.asStateFlow()
+
     init {
         if (_isSuperAdmin.value) {
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
+                delay(1500L)
                 repository.ensureProductionAdSettingsMigrated()
                 repository.seedCommunityIfNeeded(force = false)
+            }
+        } else if (deviceHash.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val ownerUid = repository.checkDeviceLockOwner(deviceHash).getOrNull()
+                if (!ownerUid.isNullOrBlank() && ownerUid != currentUserId) {
+                    _deviceLockBlocked.value = true
+                }
             }
         }
     }
@@ -158,11 +172,16 @@ class SessionViewModel(
                 stream = stream,
                 cycle = cycle,
                 subject = subject,
-                cohortKey = cohortKey
+                cohortKey = cohortKey,
+                deviceHash = deviceHash
             )
             _onboardingBusy.value = false
             result.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "حدث خطأ أثناء إنشاء الحساب"
+                val msg = it.localizedMessage ?: "حدث خطأ أثناء إنشاء الحساب"
+                if (msg.contains("حساب واحد فقط")) {
+                    _deviceLockBlocked.value = true
+                }
+                _actionMessage.value = msg
             }
         }
     }
@@ -241,7 +260,7 @@ class SessionViewModel(
                     ?: "يرجى تأكيد هويتك عبر Google لإتمام حذف الحساب"
                 return@launch
             }
-            val dataRes = repository.deleteMyAccountAndData(shortId)
+            val dataRes = repository.deleteMyAccountAndData(shortId, deviceHash)
             if (dataRes.isFailure) {
                 _isDeletingAccount.value = false
                 _actionMessage.value = dataRes.exceptionOrNull()?.localizedMessage

@@ -170,6 +170,26 @@ fun AdMobBannerStrip(
     }
 }
 
+private object AdMobNativeAdCache {
+    private val cache = LinkedHashMap<String, NativeAd>(4, 0.75f, true)
+
+    @Synchronized
+    fun get(adUnitId: String): NativeAd? = cache[adUnitId]
+
+    @Synchronized
+    fun put(adUnitId: String, ad: NativeAd) {
+        val previous = cache.put(adUnitId, ad)
+        if (previous != null && previous !== ad) {
+            runCatching { previous.destroy() }
+        }
+        while (cache.size > 3) {
+            val eldestKey = cache.entries.firstOrNull()?.key ?: break
+            val removed = cache.remove(eldestKey)
+            runCatching { removed?.destroy() }
+        }
+    }
+}
+
 @Composable
 fun AdMobNativeAdCard(
     adUnitId: String,
@@ -182,7 +202,7 @@ fun AdMobNativeAdCard(
             modifier = modifier
                 .fillMaxWidth()
                 .testTag("admob_native_ad_preview"),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = CardWhite)
         ) {
             Box(
@@ -202,42 +222,44 @@ fun AdMobNativeAdCard(
     }
 
     val context = LocalContext.current
-    var nativeAd by remember(adUnitId) { mutableStateOf<NativeAd?>(null) }
+    var nativeAd by remember(adUnitId) { mutableStateOf(AdMobNativeAdCache.get(adUnitId)) }
 
-    DisposableEffect(context, adUnitId) {
+    DisposableEffect(context.applicationContext, adUnitId) {
         var disposed = false
-        var activeAd: NativeAd? = null
-        runCatching {
-            val loader = AdLoader.Builder(context, adUnitId)
-                .forNativeAd { loaded ->
-                    if (disposed) {
-                        loaded.destroy()
-                    } else {
-                        activeAd?.destroy()
-                        activeAd = loaded
-                        nativeAd = loaded
+        val cached = AdMobNativeAdCache.get(adUnitId)
+        if (cached != null) {
+            nativeAd = cached
+        } else {
+            runCatching {
+                val appCtx = context.applicationContext
+                val loader = AdLoader.Builder(appCtx, adUnitId)
+                    .forNativeAd { loaded ->
+                        if (disposed) {
+                            AdMobNativeAdCache.put(adUnitId, loaded)
+                        } else {
+                            AdMobNativeAdCache.put(adUnitId, loaded)
+                            nativeAd = loaded
+                        }
                     }
-                }
-                .withAdListener(object : AdListener() {
-                    override fun onAdFailedToLoad(error: LoadAdError) {
-                        Log.w("MimoDzAdMob", "Native ad load failed (${error.code}): ${error.message}")
-                    }
-                })
-                .withNativeAdOptions(
-                    NativeAdOptions.Builder()
-                        .setRequestCustomMuteThisAd(false)
-                        .build()
-                )
-                .build()
-            loader.loadAd(AdRequest.Builder().build())
-        }.onFailure { err ->
-            Log.w("MimoDzAdMob", "Native ad loader failed: ${err.message}")
+                    .withAdListener(object : AdListener() {
+                        override fun onAdFailedToLoad(error: LoadAdError) {
+                            Log.w("MimoDzAdMob", "Native ad load failed (${error.code}): ${error.message}")
+                        }
+                    })
+                    .withNativeAdOptions(
+                        NativeAdOptions.Builder()
+                            .setRequestCustomMuteThisAd(false)
+                            .build()
+                    )
+                    .build()
+                loader.loadAd(AdRequest.Builder().build())
+            }.onFailure { err ->
+                Log.w("MimoDzAdMob", "Native ad loader failed: ${err.message}")
+            }
         }
 
         onDispose {
             disposed = true
-            runCatching { activeAd?.destroy() }
-            nativeAd = null
         }
     }
 
@@ -245,9 +267,9 @@ fun AdMobNativeAdCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(0.8.dp, DividerGray, RoundedCornerShape(14.dp))
+            .border(0.8.dp, DividerGray, RoundedCornerShape(16.dp))
             .testTag("admob_native_ad_card"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {

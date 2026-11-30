@@ -197,14 +197,15 @@ fun FeedScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // General Cohort Chat Featured Card
-            item {
+            item(key = "general_chat_banner", contentType = "banner") {
                 val bannerCohortKey = if (currentUser.isTeacherRole) activeCohortFilter else currentUser.cohortKey
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onOpenGeneralChat)
                         .testTag("open_general_chat_banner"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.Transparent)
                 ) {
                     Box(
@@ -271,7 +272,7 @@ fun FeedScreen(
 
             // Official Admin Announcement Banner (if active & not dismissed)
             if (latestAnnouncement != null && latestAnnouncement.id != dismissedAnnouncementId) {
-                item(key = "feed_announcement_${latestAnnouncement.id}") {
+                item(key = "feed_announcement_${latestAnnouncement.id}", contentType = "announcement") {
                     val isImportant = latestAnnouncement.priority == AnnouncementPriority.IMPORTANT.name
                     Card(
                         modifier = Modifier
@@ -279,10 +280,10 @@ fun FeedScreen(
                             .border(
                                 1.dp,
                                 if (isImportant) WarningAmberBorder else RoyalBlue.copy(alpha = 0.35f),
-                                RoundedCornerShape(12.dp)
+                                RoundedCornerShape(14.dp)
                             )
                             .testTag("feed_announcement_banner"),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = if (isImportant) WarningAmberContainer else RoyalBlueContainer
                         )
@@ -329,10 +330,10 @@ fun FeedScreen(
             }
 
             if (currentUser.isTeacherRole && selectedTab == FeedTab.COHORT) {
-                item {
+                item(key = "teacher_cohort_selector_card", contentType = "teacher_filter") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = CardWhite),
                         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                     ) {
@@ -352,10 +353,10 @@ fun FeedScreen(
             }
 
             // Facebook-style quick-post bar
-            item {
+            item(key = "quick_post_card", contentType = "quick_post") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = CardWhite),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
@@ -417,7 +418,7 @@ fun FeedScreen(
             }
 
             // Subject Filter Chips
-            item {
+            item(key = "subject_chips_row", contentType = "chips") {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(horizontal = 2.dp)
@@ -453,10 +454,10 @@ fun FeedScreen(
             // Quick #DZ-XXXX User Profile Lookup Card when searching by ID
             val normalizedIdSearch = searchQuery.trim().removePrefix("#").uppercase()
             if (normalizedIdSearch.startsWith("DZ-") && normalizedIdSearch.length >= 5) {
-                item {
+                item(key = "short_id_lookup_card", contentType = "short_id_lookup") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = CardWhite)
                     ) {
                         Row(
@@ -585,7 +586,7 @@ fun FeedScreen(
                         val hasAnyNativeAds = nativeAds.isNotEmpty() || admobNativeEnabled
 
                         visiblePosts.forEachIndexed { index, post ->
-                            item(key = post.id) {
+                            item(key = post.id, contentType = "post") {
                                 PostCard(
                                     post = post,
                                     currentUserId = currentUser.uid,
@@ -610,7 +611,7 @@ fun FeedScreen(
                             )
                             if (shouldPlaceAd) {
                                 val currentSlot = slotCounter++
-                                item(key = "native_ad_slot_$currentSlot") {
+                                item(key = "native_ad_slot_$currentSlot", contentType = "ad") {
                                     when {
                                         admobNativeEnabled && (nativeAds.isEmpty() || currentSlot % 2 == 0) -> {
                                             AdMobNativeAdCard(adUnitId = admobNativeUnitId)
@@ -628,7 +629,7 @@ fun FeedScreen(
                         }
 
                         if (filtered.size > uiVisibleLimit || (filtered.size >= 25 && selectedTab != FeedTab.FOLLOWING)) {
-                            item(key = "feed_load_more_item") {
+                            item(key = "feed_load_more_item", contentType = "load_more") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()

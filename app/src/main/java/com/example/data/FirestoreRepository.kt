@@ -135,6 +135,29 @@ class FirestoreRepository(
         return "DZ-${(1000..9999).random()}"
     }
 
+    suspend fun checkDeviceLockOwner(deviceHash: String): Result<String?> {
+        if (deviceHash.isBlank()) return Result.success(null)
+        val path = "device_locks/$deviceHash"
+        return try {
+            val currentUid = requireUserId()
+            val snap = db.collection("device_locks").document(deviceHash).get().await()
+            if (!snap.exists()) return Result.success(null)
+            val ownerUid = snap.getString("ownerUid").orEmpty()
+            if (ownerUid.isBlank() || ownerUid == currentUid) {
+                return Result.success(null)
+            }
+            val ownerExists = runCatching {
+                db.collection("users").document(ownerUid).get().await().exists()
+            }.getOrDefault(true)
+            Result.success(if (ownerExists) ownerUid else null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun createUserProfile(
         firstName: String,
         lastName: String,
@@ -145,7 +168,8 @@ class FirestoreRepository(
         stream: String,
         cycle: String,
         subject: String,
-        cohortKey: String
+        cohortKey: String,
+        deviceHash: String = ""
     ): Result<UserProfile> {
         val uid = auth.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}"
@@ -155,6 +179,15 @@ class FirestoreRepository(
             val cleanLast = lastName.trim().take(40)
             require(cleanFirst.isNotEmpty() && cleanLast.isNotEmpty()) {
                 "يرجى إدخال الاسم واللقب"
+            }
+
+            if (deviceHash.isNotBlank() && !AuthRepository.isCurrentUserSuperAdmin()) {
+                val activeOwner = checkDeviceLockOwner(deviceHash).getOrNull()
+                if (!activeOwner.isNullOrBlank()) {
+                    return Result.failure(
+                        IllegalStateException("يُسمح بإنشاء حساب واحد فقط لكل هاتف — هذا الجهاز مسجل بالفعل بحساب آخر.")
+                    )
+                }
             }
 
             val shortId = generateUniqueShortId()
@@ -196,6 +229,16 @@ class FirestoreRepository(
             val batch = db.batch()
             batch.set(db.collection("users").document(currentUid), userPayload)
             batch.set(db.collection("short_ids").document(shortId), shortIdPayload)
+            if (deviceHash.isNotBlank() && !AuthRepository.isCurrentUserSuperAdmin()) {
+                batch.set(
+                    db.collection("device_locks").document(deviceHash),
+                    mapOf(
+                        "deviceHash" to deviceHash,
+                        "ownerUid" to currentUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
             batch.commit().await()
 
             val createdSnap = db.collection("users").document(currentUid).get().await()
@@ -222,7 +265,11 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
+            val errMsg = e.localizedMessage.orEmpty()
+            val wrapped = if (errMsg.contains("PERMISSION_DENIED", ignoreCase = true) && deviceHash.isNotBlank()) {
+                IllegalStateException("يُسمح بإنشاء حساب واحد فقط لكل هاتف — تعذر التسجيل لأن هذا الجهاز مرتبط بحساب آخر.")
+            } else e
+            Result.failure(wrapped)
         }
     }
 
@@ -1905,7 +1952,7 @@ class FirestoreRepository(
         }
     }
 
-    suspend fun deleteMyAccountAndData(shortId: String): Result<Unit> {
+    suspend fun deleteMyAccountAndData(shortId: String, deviceHash: String = ""): Result<Unit> {
         val uid = auth.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}"
         return try {
@@ -1922,6 +1969,14 @@ class FirestoreRepository(
             val normalizedShortId = shortId.trim().removePrefix("#").uppercase()
             if (normalizedShortId.isNotBlank()) {
                 allRefsToDelete += db.collection("short_ids").document(normalizedShortId)
+            }
+            if (deviceHash.isNotBlank()) {
+                val lockSnap = runCatching {
+                    db.collection("device_locks").document(deviceHash).get().await()
+                }.getOrNull()
+                if (lockSnap != null && lockSnap.exists() && lockSnap.getString("ownerUid") == currentUid) {
+                    allRefsToDelete += lockSnap.reference
+                }
             }
             allRefsToDelete += userRef
 

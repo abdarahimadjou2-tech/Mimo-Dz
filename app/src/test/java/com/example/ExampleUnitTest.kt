@@ -11,9 +11,11 @@ import com.example.model.AlgerianData
 import com.example.model.Post
 import com.example.model.SponsoredAd
 import com.example.model.SupervisorActivityLog
+import com.example.util.DeviceIdentityHelper
 import com.example.util.ImageCompressionPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -243,6 +245,19 @@ class ExampleUnitTest {
             assertTrue(msg.authorUid in CommunitySeedPersonas.byUid)
             assertTrue(msg.content.length in 1..1500)
         }
+    }
+
+    @Test
+    fun deviceIdentityHelper_hashDeviceId_isDeterministicAlphanumericAndUnique() {
+        val idRegex = Regex("^[a-f0-9]{64}$")
+        val h1a = DeviceIdentityHelper.hashDeviceId("device-android-id-alpha-123")
+        val h1b = DeviceIdentityHelper.hashDeviceId("device-android-id-alpha-123")
+        val h2 = DeviceIdentityHelper.hashDeviceId("device-android-id-beta-456")
+
+        assertEquals(h1a, h1b)
+        assertNotEquals(h1a, h2)
+        assertTrue(idRegex.matches(h1a))
+        assertTrue(idRegex.matches(h2))
     }
 }
 

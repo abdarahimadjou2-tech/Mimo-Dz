@@ -106,6 +106,7 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
 import com.example.util.AppNotificationHelper
+import com.example.util.DeviceIdentityHelper
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.FeedTab
 import com.example.viewmodel.FeedViewModel
@@ -209,13 +210,16 @@ private fun AuthenticatedAppRoot(
     initialAdminPortal: Boolean,
     onSignOut: () -> Unit
 ) {
+    val appContext = LocalContext.current.applicationContext
+    val deviceHash = remember(appContext) { DeviceIdentityHelper.getDeviceHash(appContext) }
+
     val sessionVm: SessionViewModel = viewModel(
-        key = "session_$currentUserId",
+        key = "session_${currentUserId}_$deviceHash",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                SessionViewModel(FirestoreRepository(db), db, currentUserId)
+                SessionViewModel(FirestoreRepository(db), db, currentUserId, deviceHash)
             }
         }
     )
@@ -226,6 +230,7 @@ private fun AuthenticatedAppRoot(
     val onboardingBusy by sessionVm.onboardingBusy.collectAsStateWithLifecycle()
     val sessionMessage by sessionVm.actionMessage.collectAsStateWithLifecycle()
     val myWarningStatus by sessionVm.myWarningStatus.collectAsStateWithLifecycle()
+    val deviceLockBlocked by sessionVm.deviceLockBlocked.collectAsStateWithLifecycle()
 
     var showDirectAdminPortal by remember(initialAdminPortal) { mutableStateOf(initialAdminPortal) }
 
@@ -363,6 +368,7 @@ private fun AuthenticatedAppRoot(
                     OnboardingScreen(
                         isBusy = onboardingBusy,
                         errorMessage = sessionMessage,
+                        isDeviceBlockedByAnotherAccount = deviceLockBlocked,
                         onComplete = { first, last, role, wilayaCode, wilayaName, level, stream, cycle, subject, cohortKey ->
                             sessionVm.completeOnboarding(
                                 first, last, role, wilayaCode, wilayaName,
