@@ -87,6 +87,15 @@ jobs:
 
           path = Path("app/google-services.json")
           data = json.loads(path.read_text(encoding="utf-8"))
+          proj_info = data.get("project_info", {})
+          proj_id = proj_info.get("project_id", "")
+          proj_num = proj_info.get("project_number", "")
+          print(f"Firebase project_id={proj_id} project_number={proj_num}")
+          if proj_id != "gen-lang-client-0028563458":
+              raise SystemExit(
+                  f"::error::GOOGLE_SERVICES_JSON in GitHub Secrets belongs to '{proj_id}', not 'gen-lang-client-0028563458'. "
+                  "Copy app/google-services.json from AI Studio into GitHub Secret GOOGLE_SERVICES_JSON."
+              )
           clients = data.setdefault("client", [])
           has_pkg = any(
               c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.mimodz.app"
@@ -104,18 +113,21 @@ jobs:
                       .get("other_platform_oauth_client", [])
                   )
               api_keys = base.get("api_key", [])
-              project_num = data.get("project_info", {}).get("project_number", "609517045379")
-              app_id = (
-                  "1:609517045379:android:fc6183352e4902b43b7db6"
-                  if project_num == "609517045379"
-                  else base.get("client_info", {}).get("mobilesdk_app_id", "")
-              )
+              app_id = "1:609517045379:android:fc6183352e4902b43b7db6"
               clients.append({
                   "client_info": {
                       "mobilesdk_app_id": app_id,
                       "android_client_info": {"package_name": "com.mimodz.app"},
                   },
                   "oauth_client": [
+                      {
+                          "client_id": "609517045379-16587jgub8o2lj1kqltej9raqotfvjd9.apps.googleusercontent.com",
+                          "client_type": 1,
+                          "android_info": {
+                              "package_name": "com.mimodz.app",
+                              "certificate_hash": "783f210289b2f121f488cf63d181036ab19f1483",
+                          },
+                      },
                       {
                           "client_id": "609517045379-6kcfpsaago71ap2c8pdkivtue3fglcjc.apps.googleusercontent.com",
                           "client_type": 1,
