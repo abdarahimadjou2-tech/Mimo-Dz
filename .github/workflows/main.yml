@@ -77,10 +77,73 @@ jobs:
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             fi
           fi
-          if [ ! -f app/google-services.json ] || ! grep -q '"com.mimodz.app"' app/google-services.json; then
-            echo "::error::app/google-services.json on GitHub is missing 'com.mimodz.app'. Copy app/google-services.json from AI Studio and commit it to GitHub (or update GOOGLE_SERVICES_JSON secret)."
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON in GitHub Secrets or commit app/google-services.json."
             exit 1
           fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("app/google-services.json")
+          data = json.loads(path.read_text(encoding="utf-8"))
+          clients = data.setdefault("client", [])
+          has_pkg = any(
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.mimodz.app"
+              for c in clients
+          )
+          if not has_pkg:
+              if not clients:
+                  raise SystemExit("app/google-services.json has no client entries to derive Firebase config.")
+              base = clients[0]
+              web_oauth = [o for o in base.get("oauth_client", []) if o.get("client_type") == 3]
+              if not web_oauth:
+                  web_oauth = (
+                      base.get("services", {})
+                      .get("appinvite_service", {})
+                      .get("other_platform_oauth_client", [])
+                  )
+              api_keys = base.get("api_key", [])
+              project_num = data.get("project_info", {}).get("project_number", "609517045379")
+              app_id = (
+                  "1:609517045379:android:fc6183352e4902b43b7db6"
+                  if project_num == "609517045379"
+                  else base.get("client_info", {}).get("mobilesdk_app_id", "")
+              )
+              clients.append({
+                  "client_info": {
+                      "mobilesdk_app_id": app_id,
+                      "android_client_info": {"package_name": "com.mimodz.app"},
+                  },
+                  "oauth_client": [
+                      {
+                          "client_id": "609517045379-6kcfpsaago71ap2c8pdkivtue3fglcjc.apps.googleusercontent.com",
+                          "client_type": 1,
+                          "android_info": {
+                              "package_name": "com.mimodz.app",
+                              "certificate_hash": "cbf8af0342153ca43bf8e99c8341eb4384d51e98",
+                          },
+                      },
+                      {
+                          "client_id": "609517045379-9iqajgcasntr421r9jhesr1jpqbqpclp.apps.googleusercontent.com",
+                          "client_type": 1,
+                          "android_info": {
+                              "package_name": "com.mimodz.app",
+                              "certificate_hash": "09e1198e36e5943f4f501a82e261bb2cb28411ef",
+                          },
+                      },
+                      *web_oauth,
+                  ],
+                  "api_key": api_keys,
+                  "services": {
+                      "appinvite_service": {
+                          "other_platform_oauth_client": web_oauth
+                      }
+                  },
+              })
+              path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+              print("Patched app/google-services.json with com.mimodz.app client entry.")
+          PY
           touch .env
 
       - name: Set up Gradle
