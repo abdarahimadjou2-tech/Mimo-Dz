@@ -94,7 +94,16 @@ fun LoginScreen(
                 onAuthSuccess(isAdminFlow)
             }.onFailure { err ->
                 errorMessage = if (err is GetCredentialCancellationException) {
-                    "تم إلغاء نافذة تسجيل الدخول. يرجى اختيار حساب Google للمتابعة."
+                    val detail = err.errorMessage?.toString()?.trim().orEmpty()
+                    if (
+                        detail.isNotBlank() &&
+                        !detail.contains("cancelled by the user", ignoreCase = true) &&
+                        !detail.contains("canceled by the user", ignoreCase = true)
+                    ) {
+                        "تم إلغاء نافذة تسجيل الدخول ($detail)"
+                    } else {
+                        "تم إلغاء نافذة تسجيل الدخول. يرجى اختيار حساب Google للمتابعة."
+                    }
                 } else {
                     err.localizedMessage ?: "تعذر تسجيل الدخول عبر Google"
                 }
