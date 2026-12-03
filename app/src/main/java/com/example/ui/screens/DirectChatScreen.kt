@@ -92,7 +92,8 @@ fun DirectChatScreen(
     onOpenAppealClick: (() -> Unit)? = null,
     hasMoreOlder: Boolean = false,
     isLoadingOlder: Boolean = false,
-    onLoadOlder: () -> Unit = {}
+    onLoadOlder: () -> Unit = {},
+    fallbackPeerUid: String = ""
 ) {
     var messageText by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
@@ -101,7 +102,8 @@ fun DirectChatScreen(
     val listState = rememberLazyListState()
 
     val conv = (conversationState as? UiState.Success)?.data
-    val peerUid = conv?.participantIds?.firstOrNull { it != currentUser.uid }.orEmpty()
+    val peerUid = conv?.participantIds?.firstOrNull { it != currentUser.uid }
+        ?.takeIf { it.isNotBlank() } ?: fallbackPeerUid
     val peerName = conv?.participantNames?.get(peerUid).orEmpty().ifBlank { "محادثة خاصة" }
     val peerVerified = conv?.participantVerified?.get(peerUid) == true
 

@@ -11,9 +11,14 @@ import com.example.model.ReportTargetType
 import com.example.model.ShortIdEntry
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +30,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 enum class FeedTab(val labelAr: String) {
     PUBLIC("العامة"),
@@ -38,6 +44,12 @@ class FeedViewModel(
     private val repository: FirestoreRepository,
     private val currentUserId: String
 ) : ViewModel() {
+
+    init {
+        viewModelScope.launch {
+            repository.moderation().getModerationConfigOnce()
+        }
+    }
 
     private val _selectedTab = MutableStateFlow(FeedTab.PUBLIC)
     val selectedTab: StateFlow<FeedTab> = _selectedTab.asStateFlow()
@@ -60,6 +72,13 @@ class FeedViewModel(
 
     private val _isPublishing = MutableStateFlow(false)
     val isPublishing: StateFlow<Boolean> = _isPublishing.asStateFlow()
+
+    private val _pendingComments = MutableStateFlow<Map<String, List<Comment>>>(emptyMap())
+    private val _isSendingComment = MutableStateFlow(false)
+    val isSendingComment: StateFlow<Boolean> = _isSendingComment.asStateFlow()
+
+    private val _commentFeedbackMessage = MutableStateFlow<String?>(null)
+    val commentFeedbackMessage: StateFlow<String?> = _commentFeedbackMessage.asStateFlow()
 
     val likedPostIds: StateFlow<Set<String>> = repository.observeLikedPostIds()
         .catch { error ->
@@ -171,18 +190,15 @@ class FeedViewModel(
                     emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل منشورات الولاية"))
                 }
 
-            FeedTab.FOLLOWING -> flow {
-                if (following.isEmpty()) {
-                    emit(UiState.Success(emptyList()))
-                } else {
-                    emit(UiState.Loading)
-                    val res = repository.fetchPostsByAuthors(following.toList())
-                    res.fold(
-                        onSuccess = { emit(UiState.Success(it)) },
-                        onFailure = { emit(UiState.Error(it.localizedMessage ?: "تعذر تحميل منشورات المتابَعين")) }
-                    )
+            FeedTab.FOLLOWING -> repository.observeFollowingPosts(following, limit)
+                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل منشورات المتابَعين"))
                 }
-            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -194,7 +210,23 @@ class FeedViewModel(
             if (post == null) {
                 flow { emit(UiState.Success(emptyList())) }
             } else {
-                repository.observeComments(post.id)
+                combine(
+                    repository.observeComments(post.id),
+                    _pendingComments
+                ) { live, pendingMap ->
+                    val pending = pendingMap[post.id].orEmpty().filter { p ->
+                        live.none { s ->
+                            s.authorId == currentUserId &&
+                                s.content == p.content
+                        }
+                    }
+                    (live + pending)
+                        .distinctBy { it.id }
+                        .sortedWith(
+                            compareBy<Comment> { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                                .thenBy { it.createdAt?.nanoseconds ?: Int.MAX_VALUE }
+                        )
+                }
                     .map<List<Comment>, UiState<List<Comment>>> { UiState.Success(it) }
                     .catch { error ->
                         val firestoreError = generateSequence(error) { it.cause }
@@ -244,11 +276,17 @@ class FeedViewModel(
         _actionMessage.value = null
     }
 
+    fun clearCommentFeedback() {
+        _commentFeedbackMessage.value = null
+    }
+
     fun openComments(post: Post) {
+        _commentFeedbackMessage.value = null
         _selectedPostForComments.value = post
     }
 
     fun closeComments() {
+        _commentFeedbackMessage.value = null
         _selectedPostForComments.value = null
     }
 
@@ -307,13 +345,44 @@ class FeedViewModel(
     }
 
     fun addComment(post: Post, author: UserProfile, content: String, onDone: () -> Unit) {
+        val cleanText = content.trim().take(1500)
+        if (cleanText.isEmpty() || _isSendingComment.value) return
+
+        _commentFeedbackMessage.value = null
+        _isSendingComment.value = true
+
+        val pendingId = "pending_${UUID.randomUUID()}"
+        val pendingComment = Comment(
+            id = pendingId,
+            postId = post.id,
+            authorId = author.uid,
+            authorName = author.fullName,
+            authorVerifiedTeacher = author.verifiedTeacher,
+            authorSubject = author.subject,
+            content = cleanText,
+            createdAt = Timestamp.now()
+        )
+        _pendingComments.value = _pendingComments.value.toMutableMap().apply {
+            put(post.id, get(post.id).orEmpty() + pendingComment)
+        }
+        onDone()
+
         viewModelScope.launch {
-            val res = repository.addComment(post, author, content)
-            res.onSuccess { onDone() }
-                .onFailure { err ->
-                    if (err is QueuedForModerationNotice) onDone()
-                    _actionMessage.value = err.localizedMessage ?: "تعذر إرسال التعليق"
+            val res = repository.addComment(post, author, cleanText)
+            _isSendingComment.value = false
+            if (res.isSuccess) {
+                delay(300L)
+            } else {
+                res.onFailure { err ->
+                    val errText = err.localizedMessage ?: "تعذر إرسال التعليق"
+                    _commentFeedbackMessage.value = errText
+                    _actionMessage.value = errText
                 }
+            }
+            _pendingComments.value = _pendingComments.value.toMutableMap().apply {
+                val updated = get(post.id).orEmpty().filterNot { it.id == pendingId }
+                if (updated.isEmpty()) remove(post.id) else put(post.id, updated)
+            }
         }
     }
 
@@ -346,7 +415,7 @@ class FeedViewModel(
         }
     }
 
-    fun toggleFollow(actor: UserProfile, targetUid: String) {
+    fun toggleFollow(actor: UserProfile, targetUid: String, onCompleted: () -> Unit = {}) {
         if (targetUid in blockedByMeIds.value || targetUid in blockedMeIds.value) {
             _actionMessage.value = "لا يمكن متابعة مستخدم محظور"
             return
@@ -354,6 +423,7 @@ class FeedViewModel(
         val isFollowing = targetUid in followingIds.value
         viewModelScope.launch {
             repository.toggleFollow(actor, targetUid, isFollowing)
+                .onSuccess { onCompleted() }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث المتابعة" }
         }
     }
@@ -421,10 +491,10 @@ class FeedViewModel(
         return repository.findUserByShortId(rawShortId).getOrNull()
     }
 
-    suspend fun loadFollowedUsersProfiles(ids: Set<String>): List<UserProfile> {
-        return ids.take(15).mapNotNull { uid ->
-            repository.getUserProfile(uid).getOrNull()
-        }
+    suspend fun loadFollowedUsersProfiles(ids: Set<String>): List<UserProfile> = coroutineScope {
+        ids.take(40).map { uid ->
+            async { repository.getUserProfile(uid).getOrNull() }
+        }.awaitAll().filterNotNull()
     }
 }
 

@@ -129,6 +129,22 @@ jobs:
                           },
                       },
                       {
+                          "client_id": "609517045379-nbh88q5qj63t4spda0ecrpuqn69ssgh3.apps.googleusercontent.com",
+                          "client_type": 1,
+                          "android_info": {
+                              "package_name": "com.mimodz.app",
+                              "certificate_hash": "842282907e180b507fc21f359e27e86e79580a4a",
+                          },
+                      },
+                      {
+                          "client_id": "609517045379-veh85ia7685csc97dcmr3hg3p6fd6943.apps.googleusercontent.com",
+                          "client_type": 1,
+                          "android_info": {
+                              "package_name": "com.mimodz.app",
+                              "certificate_hash": "d152b0246f3c6a3351089d91ff1654c1be511328",
+                          },
+                      },
+                      {
                           "client_id": "609517045379-6kcfpsaago71ap2c8pdkivtue3fglcjc.apps.googleusercontent.com",
                           "client_type": 1,
                           "android_info": {

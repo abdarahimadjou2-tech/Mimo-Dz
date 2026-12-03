@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EditNote
@@ -152,6 +153,22 @@ fun FeedScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    var lastTopPostId by remember(selectedTab, activeCohortFilter) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedTab, activeCohortFilter, selectedSubjectFilter) {
+        listState.scrollToItem(0)
+    }
+
+    val topPost = filteredPosts.firstOrNull()
+    LaunchedEffect(topPost?.id) {
+        val newTopId = topPost?.id
+        if (lastTopPostId != null && newTopId != null && newTopId != lastTopPostId && topPost.authorId == currentUser.uid) {
+            listState.animateScrollToItem(0)
+        }
+        lastTopPostId = newTopId
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -192,6 +209,7 @@ fun FeedScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)

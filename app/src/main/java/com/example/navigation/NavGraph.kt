@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -30,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -59,6 +62,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
@@ -587,6 +591,8 @@ private fun MainNavHost(
     val isPublishing by feedVm.isPublishing.collectAsStateWithLifecycle()
     val selectedPostForComments by feedVm.selectedPostForComments.collectAsStateWithLifecycle()
     val commentsState by feedVm.commentsState.collectAsStateWithLifecycle()
+    val isSendingComment by feedVm.isSendingComment.collectAsStateWithLifecycle()
+    val commentFeedbackMessage by feedVm.commentFeedbackMessage.collectAsStateWithLifecycle()
     val ownPosts by feedVm.ownPostsState.collectAsStateWithLifecycle()
     val isDeletingAccount by sessionVm.isDeletingAccount.collectAsStateWithLifecycle()
     val myWarningStatus by sessionVm.myWarningStatus.collectAsStateWithLifecycle()
@@ -792,7 +798,11 @@ private fun MainNavHost(
         }
     }
 
-    NavHost(navController = navController, startDestination = ROUTE_MAIN) {
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val activeRoute = navBackStackEntry?.destination?.route
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(navController = navController, startDestination = ROUTE_MAIN) {
         composable(ROUTE_MAIN) {
             MainScreen(
                 currentUser = currentUser,
@@ -1225,7 +1235,8 @@ private fun MainNavHost(
                         navController.navigate("direct_chat/$convId")
                     }
                 },
-                onOpenTeacherGroup = { navController.navigate(ROUTE_TEACHER_GROUP) }
+                onOpenTeacherGroup = { navController.navigate(ROUTE_TEACHER_GROUP) },
+                mutualFollowerIds = followingIds.intersect(followerIds)
             )
         }
 
@@ -1246,8 +1257,15 @@ private fun MainNavHost(
             val isLoadingOlderDirect by roomsChatVm.isLoadingOlderDirect.collectAsStateWithLifecycle()
 
             val conv = (convState as? UiState.Success)?.data
+            val fallbackPeerUid = remember(convId, currentUser.uid) {
+                when {
+                    convId.startsWith("${currentUser.uid}_") -> convId.removePrefix("${currentUser.uid}_")
+                    convId.endsWith("_${currentUser.uid}") -> convId.removeSuffix("_${currentUser.uid}")
+                    else -> convId.split("_").firstOrNull { it.isNotBlank() && it != currentUser.uid }.orEmpty()
+                }
+            }
             val peerUid = conv?.participantIds?.firstOrNull { it != currentUser.uid }
-                ?: convId.split("_").firstOrNull { it.isNotBlank() && it != currentUser.uid }.orEmpty()
+                ?.takeIf { it.isNotBlank() } ?: fallbackPeerUid
             val peerName = conv?.participantNames?.get(peerUid).orEmpty().ifBlank { "المستخدم" }
 
             val youFollowPeer = peerUid.isNotBlank() && peerUid in followingIds
@@ -1342,7 +1360,8 @@ private fun MainNavHost(
                 onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null,
                 hasMoreOlder = hasMoreOlderDirect,
                 isLoadingOlder = isLoadingOlderDirect,
-                onLoadOlder = { roomsChatVm.loadOlderDirectMessages(convId) }
+                onLoadOlder = { roomsChatVm.loadOlderDirectMessages(convId) },
+                fallbackPeerUid = peerUid
             )
         }
 
@@ -1393,8 +1412,9 @@ private fun MainNavHost(
                             bookmarkedPostIds = bookmarkedPostIds,
                             onCopyIdFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                             onToggleFollow = {
-                                feedVm.toggleFollow(currentUser, targetUid)
-                                scope.launch { targetProfile = feedVm.loadUserProfile(targetUid) }
+                                feedVm.toggleFollow(currentUser, targetUid) {
+                                    scope.launch { targetProfile = feedVm.loadUserProfile(targetUid) }
+                                }
                             },
                             onMessagePeerClick = {
                                 val existing = loadedConversations.firstOrNull {
@@ -1564,6 +1584,17 @@ private fun MainNavHost(
             )
         }
     }
+        if (activeRoute != null && activeRoute != ROUTE_MAIN) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+            )
+        }
+    }
 
     if (showCreatePostSheet) {
         CreatePostSheet(
@@ -1591,6 +1622,9 @@ private fun MainNavHost(
         CommentsBottomSheet(
             post = post,
             commentsState = commentsState,
+            isSending = isSendingComment,
+            feedbackMessage = commentFeedbackMessage,
+            onClearFeedback = { feedVm.clearCommentFeedback() },
             onDismiss = { feedVm.closeComments() },
             onAddComment = { text, onDone ->
                 feedVm.addComment(post, currentUser, text, onDone)

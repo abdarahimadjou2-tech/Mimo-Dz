@@ -94,10 +94,15 @@ fun ChatInboxScreen(
     onOpenDirectConversation: (String) -> Unit,
     onStartChatWithUser: (UserProfile) -> Unit,
     onStartChatByShortId: (String) -> Unit,
-    onOpenTeacherGroup: () -> Unit = {}
+    onOpenTeacherGroup: () -> Unit = {},
+    mutualFollowerIds: Set<String> = emptySet()
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showNewChatDialog by remember { mutableStateOf(false) }
+
+    val sortedFollowedPeers = remember(followedPeers, mutualFollowerIds) {
+        followedPeers.sortedByDescending { it.uid in mutualFollowerIds }
+    }
 
     val loadedConversations = (conversationsState as? UiState.Success)?.data.orEmpty()
     val filteredConversations = remember(loadedConversations, searchQuery, currentUser.uid) {
@@ -346,7 +351,8 @@ fun ChatInboxScreen(
                         }
                     }
 
-                    items(followedPeers, key = { "peer_ring_${it.uid}" }) { peer ->
+                    items(sortedFollowedPeers, key = { "peer_ring_${it.uid}" }) { peer ->
+                        val isMutual = peer.uid in mutualFollowerIds
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -361,10 +367,10 @@ fun ChatInboxScreen(
                                     .border(
                                         width = 2.5.dp,
                                         brush = Brush.linearGradient(
-                                            if (peer.verifiedTeacher) {
-                                                listOf(VerifiedGold, EmeraldGreen, RoyalBlue)
-                                            } else {
-                                                listOf(Color(0xFF3797F0), Color(0xFF833AB4))
+                                            when {
+                                                peer.verifiedTeacher -> listOf(VerifiedGold, EmeraldGreen, RoyalBlue)
+                                                isMutual -> listOf(EmeraldGreen, RoyalBlue)
+                                                else -> listOf(Color(0xFF94A3B8), Color(0xFFCBD5E1))
                                             }
                                         ),
                                         shape = CircleShape
@@ -380,8 +386,10 @@ fun ChatInboxScreen(
                             }
                             Text(
                                 text = peer.firstName.ifBlank { peer.fullName },
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = SlateText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isMutual) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (isMutual) SlateText else MutedSlate,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
@@ -617,13 +625,14 @@ fun ChatInboxScreen(
                             .fillMaxWidth()
                             .testTag("new_dm_short_id_input")
                     )
-                    if (followedPeers.isNotEmpty()) {
+                    if (sortedFollowedPeers.isNotEmpty()) {
                         Text(
                             text = "أو اختر من تتابعهم:",
                             style = MaterialTheme.typography.labelMedium,
                             color = SlateText
                         )
-                        followedPeers.take(4).forEach { peer ->
+                        sortedFollowedPeers.take(6).forEach { peer ->
+                            val isMutual = peer.uid in mutualFollowerIds
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -641,11 +650,18 @@ fun ChatInboxScreen(
                                     isTeacher = peer.verifiedTeacher,
                                     size = 34.dp
                                 )
-                                Text(
-                                    text = peer.fullName,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = SlateText
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = peer.fullName,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = SlateText
+                                    )
+                                    Text(
+                                        text = if (isMutual) "متابعة متبادلة • متاح للمراسلة" else "بانتظار متابعته لك",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isMutual) EmeraldGreen else MutedSlate
+                                    )
+                                }
                             }
                         }
                     }

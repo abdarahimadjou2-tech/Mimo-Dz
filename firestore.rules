@@ -585,12 +585,7 @@ service cloud.firestore {
 
     match /posts/{postId} {
       allow get: if isSignedIn() && isValidId(postId);
-      allow list: if isSignedIn() && (
-        isAdmin() ||
-        resource.data.cohortKey is string ||
-        resource.data.wilayaCode is int ||
-        resource.data.authorId == request.auth.uid
-      );
+      allow list: if isSignedIn();
 
       allow create: if isSignedIn() &&
                        isValidId(postId) &&
@@ -793,18 +788,26 @@ service cloud.firestore {
 
     function isConvParticipant(convId) {
       return isSignedIn() &&
+             exists(/databases/$(database)/documents/conversations/$(convId)) &&
              request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
     }
 
     function isConvMutualAndUnblocked(convId) {
-      let parts = get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
-      return parts.size() == 2 &&
+      let convExists = exists(/databases/$(database)/documents/conversations/$(convId));
+      let parts = convExists ? get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds : [];
+      return convExists &&
+             parts.size() == 2 &&
              isMutualFollow(parts[0], parts[1]) &&
              !isBlockedBetween(parts[0], parts[1]);
     }
 
     match /conversations/{convId} {
-      allow get: if isSignedIn() && isValidId(convId) && (request.auth.uid in existing().participantIds || isAdmin());
+      allow get: if isSignedIn() &&
+                    isValidId(convId) && (
+                      (resource == null && convId.matches('^(' + request.auth.uid + '_.*|.*_' + request.auth.uid + ')$')) ||
+                      (resource != null && request.auth.uid in existing().participantIds) ||
+                      isAdmin()
+                    );
       allow list: if isSignedIn() && (request.auth.uid in resource.data.participantIds || isBootstrappedAdmin());
       allow create: if isSignedIn() &&
                        isValidId(convId) &&

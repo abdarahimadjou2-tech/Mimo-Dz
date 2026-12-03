@@ -40,6 +40,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -341,35 +342,86 @@ class FirestoreRepository(
 
     // --- FEED POSTS ---
 
+    private fun sortPostsChronologically(posts: List<Post>): List<Post> {
+        return posts
+            .distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<Post> { it.createdAt?.seconds ?: 0L }
+                    .thenByDescending { it.createdAt?.nanoseconds ?: 0 }
+                    .thenByDescending { it.updatedAt?.seconds ?: 0L }
+            )
+    }
+
+    private fun observeRecentGlobalPosts(limitCount: Long): Flow<List<Post>> {
+        return db.collection("posts")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    Post::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+    }
+
     fun observeCohortPosts(cohortKey: String, limitCount: Long = 30L): Flow<List<Post>> = flow {
         val uid = requireUserId()
+        val recentGlobalWindow = maxOf(limitCount * 3L, 120L).coerceAtMost(300L)
+        val recentMatching = observeRecentGlobalPosts(recentGlobalWindow)
+            .map { posts -> posts.filter { it.cohortKey == cohortKey } }
+        val cohortScoped = db.collection("posts")
+            .whereEqualTo("cohortKey", cohortKey)
+            .limit(limitCount)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    Post::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
         emitAll(
-            db.collection("posts")
-                .whereEqualTo("cohortKey", cohortKey)
-                .limit(limitCount)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(
-                        Post::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .handleStreamErrors(OperationType.LIST, "posts", uid)
+            combine(recentMatching, cohortScoped) { recent, scoped ->
+                sortPostsChronologically(recent + scoped)
+            }.handleStreamErrors(OperationType.LIST, "posts", uid)
         )
     }
 
     fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 30L): Flow<List<Post>> = flow {
         val uid = requireUserId()
+        val recentGlobalWindow = maxOf(limitCount * 3L, 120L).coerceAtMost(300L)
+        val recentMatching = observeRecentGlobalPosts(recentGlobalWindow)
+            .map { posts -> posts.filter { it.wilayaCode == wilayaCode } }
+        val wilayaScoped = db.collection("posts")
+            .whereEqualTo("wilayaCode", wilayaCode)
+            .limit(limitCount)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    Post::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
         emitAll(
-            db.collection("posts")
-                .whereEqualTo("wilayaCode", wilayaCode)
-                .limit(limitCount)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(
-                        Post::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            combine(recentMatching, wilayaScoped) { recent, scoped ->
+                sortPostsChronologically(recent + scoped)
+            }.handleStreamErrors(OperationType.LIST, "posts", uid)
+        )
+    }
+
+    fun observeFollowingPosts(followingIds: Set<String>, limitCount: Long = 30L): Flow<List<Post>> = flow {
+        val uid = requireUserId()
+        if (followingIds.isEmpty()) {
+            emit(emptyList())
+            return@flow
+        }
+        val historical = fetchPostsByAuthors(followingIds.toList()).getOrDefault(emptyList())
+        val recentGlobalWindow = maxOf(limitCount * 3L, 120L).coerceAtMost(300L)
+        emitAll(
+            observeRecentGlobalPosts(recentGlobalWindow)
+                .map { recent ->
+                    val recentFromFollowed = recent.filter { it.authorId in followingIds }
+                    sortPostsChronologically(recentFromFollowed + historical)
                 }
                 .handleStreamErrors(OperationType.LIST, "posts", uid)
         )
@@ -382,10 +434,12 @@ class FirestoreRepository(
                 .whereEqualTo("authorId", authorUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
-                        Post::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    sortPostsChronologically(
+                        snap.toObjects(
+                            Post::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    )
                 }
                 .handleStreamErrors(OperationType.LIST, "posts", uid)
         )
@@ -407,7 +461,7 @@ class FirestoreRepository(
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
             }
-            Result.success(allPosts.sortedByDescending { it.createdAt ?: Timestamp(0, 0) })
+            Result.success(sortPostsChronologically(allPosts))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -789,6 +843,7 @@ class FirestoreRepository(
                 )
             }
             batch.commit().await()
+            moderationRepo.clearDmPairCache(uid, targetUid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -805,6 +860,7 @@ class FirestoreRepository(
         val path = "posts/$postId/comments"
         emitAll(
             db.collection("posts").document(postId).collection("comments")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -1386,6 +1442,15 @@ class FirestoreRepository(
         return if (uidA <= uidB) "${uidA}_$uidB" else "${uidB}_$uidA"
     }
 
+    fun extractPeerUidFromConvId(convId: String, currentUid: String): String {
+        if (convId.isBlank() || currentUid.isBlank()) return ""
+        return when {
+            convId.startsWith("${currentUid}_") -> convId.removePrefix("${currentUid}_")
+            convId.endsWith("_${currentUid}") -> convId.removeSuffix("_${currentUid}")
+            else -> convId.split("_").firstOrNull { it.isNotBlank() && it != currentUid }.orEmpty()
+        }
+    }
+
     fun observeMyConversations(limitCount: Long = 35L): Flow<List<DirectConversation>> = flow {
         val uid = requireUserId()
         emitAll(
@@ -1565,12 +1630,13 @@ class FirestoreRepository(
         val path = "conversations/$convId/messages"
         return try {
             val uid = requireUserId()
+            val resolvedPeerUid = peerUid.ifBlank { extractPeerUidFromConvId(convId, uid) }
             val clean = content.trim().take(2000)
             require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
 
             // 1. التحقق من المتابعة المتبادلة وعدم الحظر
-            val mutualCheck = moderationRepo.checkMutualFollowAndUnblocked(peerUid)
+            val mutualCheck = moderationRepo.checkMutualFollowAndUnblocked(resolvedPeerUid)
             if (mutualCheck.isFailure) {
                 return Result.failure(
                     mutualCheck.exceptionOrNull()
@@ -1583,7 +1649,7 @@ class FirestoreRepository(
                 sender = sender,
                 sourceLocation = ModerationSourceLocation.DM,
                 targetParentId = convId,
-                peerUid = peerUid,
+                peerUid = resolvedPeerUid,
                 textContent = clean,
                 imageBase64 = imageBase64,
                 replyToId = replyToId,
@@ -1642,7 +1708,7 @@ class FirestoreRepository(
                 mapOf(
                     "lastMessageText" to previewSummary,
                     "lastSenderId" to uid,
-                    "unreadBy" to if (peerUid.isNotBlank() && peerUid != uid) listOf(peerUid) else emptyList(),
+                    "unreadBy" to if (resolvedPeerUid.isNotBlank() && resolvedPeerUid != uid) listOf(resolvedPeerUid) else emptyList(),
                     "lastMessageAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -2014,17 +2080,20 @@ class FirestoreRepository(
         )
     }
 
-    fun observeAllPostsAdmin(limitCount: Long = 50L): Flow<List<Post>> = flow {
+    fun observeAllPostsAdmin(limitCount: Long = 100L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limitCount)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
-                        Post::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    sortPostsChronologically(
+                        snap.toObjects(
+                            Post::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    )
                 }
                 .handleStreamErrors(OperationType.LIST, "posts", uid)
         )

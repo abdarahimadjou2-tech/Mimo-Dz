@@ -193,6 +193,13 @@ class ModerationRepository(
         }
     }
 
+    fun clearDmPairCache(uidA: String, uidB: String) {
+        if (uidA.isNotBlank() && uidB.isNotBlank()) {
+            verifiedDmPairs.remove("${uidA}_$uidB")
+            verifiedDmPairs.remove("${uidB}_$uidA")
+        }
+    }
+
     suspend fun checkMutualFollowAndUnblocked(peerUid: String): Result<Unit> {
         return try {
             val uid = requireUserId()
@@ -364,23 +371,42 @@ class ModerationRepository(
         val uid = requireUserId()
         val nowMs = System.currentTimeMillis()
 
-        // 1. التحقق السريع من العقوبات النشطة الحالية عبر الذاكرة المؤقتة أولاً ثم القاعدة عند اللزوم
+        // 1 & 2. التحقق السريع المتوازي من العقوبات النشطة وقائمة الكلمات الممنوعة (من الذاكرة المؤقتة أو القاعدة بالتوازي)
         val cachedEntry = cachedWarningByUid[uid]
-        val existingWarning = if (cachedEntry != null && (nowMs - cachedEntry.fetchedAtMs) < 30_000L) {
-            cachedEntry.status
+        val hasFreshWarning = cachedEntry != null && (nowMs - cachedEntry.fetchedAtMs) < 30_000L
+        val cachedConfigSnapshot = cachedModerationConfig
+        val hasFreshConfig = cachedConfigSnapshot != null && (nowMs - cachedModerationConfigAtMs) < 60_000L
+
+        val (existingWarning, config) = if (hasFreshWarning && hasFreshConfig) {
+            cachedEntry!!.status to cachedConfigSnapshot!!
         } else {
-            val warningRef = db.collection("user_warnings").document(uid)
-            try {
-                warningRef.get().await().toObject(
-                    UserWarningStatus::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).also { fetched ->
-                    cachedWarningByUid[uid] = CachedWarningEntry(fetched, System.currentTimeMillis())
+            coroutineScope {
+                val warningDef = async {
+                    if (hasFreshWarning) {
+                        cachedEntry!!.status
+                    } else {
+                        try {
+                            db.collection("user_warnings").document(uid).get().await().toObject(
+                                UserWarningStatus::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            ).also { fetched ->
+                                cachedWarningByUid[uid] = CachedWarningEntry(fetched, System.currentTimeMillis())
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            cachedEntry?.status
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                cachedEntry?.status
+                val configDef = async {
+                    if (hasFreshConfig) {
+                        cachedConfigSnapshot!!
+                    } else {
+                        getModerationConfigOnce()
+                    }
+                }
+                warningDef.await() to configDef.await()
             }
         }
 
@@ -395,9 +421,6 @@ class ModerationRepository(
                 "تم تقييد إرسال الرسائل مؤقتاً لمدة $mins دقيقة بسبب تكرار المخالفات. يمكنك تقديم اعتراض للمراجعة."
             )
         }
-
-        // 2. تحميل قائمة الكلمات المحظورة المحدثة من الإدارة
-        val config = getModerationConfigOnce()
 
         // 3. فحص النص مجاناً محلياً
         val recent = recentMessagesByUser[uid]?.toList().orEmpty()

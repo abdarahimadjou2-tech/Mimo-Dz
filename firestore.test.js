@@ -1672,5 +1672,54 @@ test("Strict one-account-per-phone device_locks enforcement, no enumeration, and
   await assertSucceeds(karimDb.collection("device_locks").doc(deviceHash).delete());
 });
 
+test("Pre-creation DM get() check succeeds for mutual participants only, and chronological posts orderBy(createdAt DESC) succeeds", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const convId = `${OTHER_UID}_${STUDENT_UID}`;
+
+  // Before conversation doc exists, participant CAN call .get() (ensureConversation flow), outsider CANNOT
+  await assertSucceeds(aliDb.collection("conversations").doc(convId).get());
+  await assertSucceeds(karimDb.collection("conversations").doc(convId).get());
+  await assertFails(teacherDb.collection("conversations").doc(convId).get());
+
+  // Mutual follow + create conversation + immediate message
+  const created = pastDate(2000);
+  await assertSucceeds(
+    aliDb.collection("follows").doc(`${STUDENT_UID}_${OTHER_UID}`).set({
+      followerId: STUDENT_UID,
+      targetId: OTHER_UID,
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    karimDb.collection("follows").doc(`${OTHER_UID}_${STUDENT_UID}`).set({
+      followerId: OTHER_UID,
+      targetId: STUDENT_UID,
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("conversations").doc(convId).set({
+      participantIds: [OTHER_UID, STUDENT_UID],
+      participantNames: { [STUDENT_UID]: "علي بن يوسف", [OTHER_UID]: "كريم مراد" },
+      participantVerified: { [STUDENT_UID]: false, [OTHER_UID]: false },
+      participantRoles: { [STUDENT_UID]: "STUDENT", [OTHER_UID]: "STUDENT" },
+      lastMessageText: "",
+      lastSenderId: "",
+      unreadBy: [],
+      lastMessageAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Chronological feed query (single-field orderBy createdAt DESC) succeeds
+  await assertSucceeds(
+    aliDb.collection("posts").orderBy("createdAt", "desc").limit(120).get()
+  );
+});
+
+
 
 
