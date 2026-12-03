@@ -93,7 +93,9 @@ import com.example.ui.screens.ChatInboxScreen
 import com.example.ui.screens.CommentsBottomSheet
 import com.example.ui.screens.CreatePostSheet
 import com.example.ui.screens.DirectChatScreen
+import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.GeneralChatScreen
+import com.example.ui.screens.GlobalSearchScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MainBottomTab
 import com.example.ui.screens.MainScreen
@@ -115,6 +117,7 @@ import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.FeedTab
 import com.example.viewmodel.FeedViewModel
 import com.example.viewmodel.RoomsChatViewModel
+import com.example.viewmodel.SearchViewModel
 import com.example.viewmodel.SessionViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -126,6 +129,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 const val ROUTE_MAIN = "main"
+const val ROUTE_SEARCH = "global_search"
 const val ROUTE_ROOM_DETAIL = "room_detail/{roomId}"
 const val ROUTE_GENERAL_CHAT = "general_chat"
 const val ROUTE_TEACHER_GROUP = "teacher_group"
@@ -559,6 +563,21 @@ private fun MainNavHost(
         }
     )
 
+    val searchVm: SearchViewModel = viewModel(
+        key = "search_${currentUser.uid}",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val prefs = app.getSharedPreferences(
+                    "mimo_dz_search_prefs_${currentUser.uid}",
+                    Context.MODE_PRIVATE
+                )
+                SearchViewModel(FirestoreRepository(db), currentUser.uid, prefs)
+            }
+        }
+    )
+
     LaunchedEffect(
         currentUser.cohortKey,
         currentUser.wilayaCode,
@@ -610,6 +629,21 @@ private fun MainNavHost(
 
     val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
     val conversationsState by roomsChatVm.conversationsState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        currentUser,
+        feedState,
+        roomsState,
+        blockedByMeIds,
+        blockedMeIds
+    ) {
+        searchVm.syncContextData(
+            profile = currentUser,
+            feedPosts = (feedState as? UiState.Success)?.data.orEmpty(),
+            rooms = (roomsState as? UiState.Success)?.data.orEmpty(),
+            blockedIds = blockedByMeIds + blockedMeIds
+        )
+    }
     val unreadMessagesCount = remember(conversationsState, currentUser.uid) {
         (conversationsState as? UiState.Success)?.data?.count { currentUser.uid in it.unreadBy } ?: 0
     }
@@ -827,6 +861,7 @@ private fun MainNavHost(
                     maybeTriggerInterstitial()
                 },
                 onSearchQueryChange = { feedVm.updateSearchQuery(it) },
+                onOpenGlobalSearch = { navController.navigate(ROUTE_SEARCH) },
                 onSelectSubjectFilter = { feedVm.selectSubjectFilter(it) },
                 onSelectTeacherCohortFilter = { feedVm.selectTeacherCohortFilter(it) },
                 onLookupShortId = { rawId ->
@@ -940,6 +975,88 @@ private fun MainNavHost(
                 admobBannerUnitId = adSettings.effectiveBannerUnitId(),
                 admobNativeEnabled = adSettings.admobEnabled && adSettings.admobNativeEnabled,
                 admobNativeUnitId = adSettings.effectiveNativeUnitId()
+            )
+        }
+
+        composable(ROUTE_SEARCH) {
+            val searchUiState by searchVm.uiState.collectAsStateWithLifecycle()
+            val loadedConversations = (conversationsState as? UiState.Success)?.data.orEmpty()
+            LaunchedEffect(currentUser.uid) {
+                searchVm.ensureDirectoryLoaded(currentUser)
+            }
+            GlobalSearchScreen(
+                currentUser = currentUser,
+                uiState = searchUiState,
+                followingIds = followingIds,
+                followerIds = followerIds,
+                likedPostIds = likedPostIds,
+                bookmarkedPostIds = bookmarkedPostIds,
+                onBack = { navController.popBackStack() },
+                onQueryChange = { searchVm.updateQuery(it) },
+                onSubmitQuery = { overrideTerm -> searchVm.submitCurrentQueryToHistory(overrideTerm) },
+                onSelectCategory = { cat -> searchVm.selectCategory(cat) },
+                onRemoveRecent = { term -> searchVm.removeRecentSearch(term) },
+                onClearRecent = { searchVm.clearRecentSearches() },
+                onRefreshDirectory = { searchVm.ensureDirectoryLoaded(currentUser, forceRefresh = true) },
+                onUserClick = { uid ->
+                    if (uid == currentUser.uid) {
+                        selectedBottomTab = MainBottomTab.PROFILE
+                        navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                    } else {
+                        navController.navigate("peer_profile/$uid")
+                    }
+                },
+                onToggleFollow = { targetUid ->
+                    feedVm.toggleFollow(currentUser, targetUid)
+                },
+                onDirectMessageUser = { peer ->
+                    val existing = loadedConversations.firstOrNull {
+                        peer.uid in it.participantIds && currentUser.uid in it.participantIds
+                    }
+                    if (existing != null) {
+                        roomsChatVm.openDirectConversation(existing.id)
+                        navController.navigate("direct_chat/${existing.id}")
+                    } else {
+                        roomsChatVm.startDirectChatWithUser(currentUser, peer) { convId ->
+                            navController.navigate("direct_chat/$convId")
+                        }
+                    }
+                },
+                onOpenRoom = { roomId ->
+                    roomsChatVm.openRoom(roomId)
+                    navController.navigate("room_detail/$roomId")
+                },
+                onOpenCohortChat = { cohortId ->
+                    roomsChatVm.setCohortId(cohortId)
+                    navController.navigate(ROUTE_GENERAL_CHAT)
+                },
+                onLikePost = { post -> feedVm.toggleLike(post, currentUser) },
+                onCommentPost = { post -> feedVm.openComments(post) },
+                onBookmarkPost = { postId -> feedVm.toggleBookmark(postId) },
+                onReportPost = { post ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.POST,
+                        targetId = post.id,
+                        parentId = "",
+                        targetAuthorId = post.authorId,
+                        targetAuthorName = post.authorName,
+                        preview = post.content,
+                        imageBase64 = post.imageBase64
+                    )
+                },
+                onEditPost = { post -> editingPost = post },
+                onDeletePost = { postId -> feedVm.deletePost(postId) },
+                onReportPostImage = { post ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.IMAGE,
+                        targetId = post.id,
+                        parentId = "post:${post.id}",
+                        targetAuthorId = post.authorId,
+                        targetAuthorName = post.authorName,
+                        preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}",
+                        imageBase64 = post.imageBase64
+                    )
+                }
             )
         }
 

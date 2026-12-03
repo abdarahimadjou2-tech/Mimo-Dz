@@ -1720,6 +1720,24 @@ test("Pre-creation DM get() check succeeds for mutual participants only, and chr
   );
 });
 
+test("Global search bounded queries for students, teachers, and posts succeed while unbounded user list fails", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
 
+  // Unbounded dump and >120 limit remain forbidden
+  await assertFails(aliDb.collection("users").get());
+  await assertFails(aliDb.collection("users").limit(121).get());
 
-
+  // Bounded directory, role, wilaya, and prefix queries succeed for global search
+  await assertSucceeds(aliDb.collection("users").orderBy("createdAt", "desc").limit(120).get());
+  await assertSucceeds(aliDb.collection("users").where("role", "==", "TEACHER").limit(80).get());
+  await assertSucceeds(aliDb.collection("users").where("wilayaCode", "==", 16).limit(60).get());
+  await assertSucceeds(
+    aliDb.collection("users")
+      .where("firstName", ">=", "ك")
+      .where("firstName", "<=", "ك\uf8ff")
+      .limit(30)
+      .get()
+  );
+  await assertSucceeds(aliDb.collection("posts").where("subjectTag", "==", "رياضيات").limit(40).get());
+});

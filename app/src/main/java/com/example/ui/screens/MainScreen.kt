@@ -108,7 +108,8 @@ fun MainScreen(
     likedPostIds: Set<String>,
     bookmarkedPostIds: Set<String>,
     onSelectFeedTab: (FeedTab) -> Unit,
-    onSearchQueryChange: (String) -> Unit,
+    onSearchQueryChange: (String) -> Unit = {},
+    onOpenGlobalSearch: () -> Unit = {},
     onSelectSubjectFilter: (String?) -> Unit,
     onSelectTeacherCohortFilter: (String) -> Unit,
     onLookupShortId: (String) -> Unit,
@@ -154,7 +155,6 @@ fun MainScreen(
     admobNativeEnabled: Boolean = false,
     admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID
 ) {
-    var searchVisible by remember { mutableStateOf(false) }
     var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
 
     LaunchedEffect(bannerAds, bannerRotateSeconds) {
@@ -218,15 +218,15 @@ fun MainScreen(
                         }
                         IconButton(
                             onClick = {
-                                searchVisible = !searchVisible
-                                if (!searchVisible) onSearchQueryChange("")
+                                if (searchQuery.isNotEmpty()) onSearchQueryChange("")
+                                onOpenGlobalSearch()
                             },
                             modifier = Modifier.testTag("topbar_search_button")
                         ) {
                             Icon(
-                                imageVector = if (searchVisible) Icons.Filled.Close else Icons.Filled.Search,
-                                contentDescription = "بحث",
-                                tint = MutedSlate
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "بحث في التطبيق",
+                                tint = RoyalBlue
                             )
                         }
                         IconButton(
@@ -257,22 +257,6 @@ fun MainScreen(
                 )
 
                 HorizontalDivider(color = DividerGray, thickness = 0.8.dp)
-
-                AnimatedVisibility(visible = searchVisible) {
-                    Surface(color = CardWhite, modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            placeholder = { Text("ابحث في المنشورات، المواد، أو الأسماء...") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .testTag("feed_search_input")
-                        )
-                    }
-                }
             }
         },
         bottomBar = {
@@ -367,6 +351,7 @@ fun MainScreen(
                         onSelectSubjectFilter = onSelectSubjectFilter,
                         onSelectTeacherCohortFilter = onSelectTeacherCohortFilter,
                         onLookupShortId = onLookupShortId,
+                        onOpenGlobalSearch = onOpenGlobalSearch,
                         onOpenCreatePost = onOpenCreatePost,
                         onOpenGeneralChat = onOpenGeneralChat,
                         onAuthorClick = onAuthorClick,

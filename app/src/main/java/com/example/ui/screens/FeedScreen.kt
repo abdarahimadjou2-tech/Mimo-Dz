@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -98,6 +99,7 @@ fun FeedScreen(
     onSelectSubjectFilter: (String?) -> Unit,
     onSelectTeacherCohortFilter: (String) -> Unit,
     onLookupShortId: (String) -> Unit,
+    onOpenGlobalSearch: () -> Unit = {},
     onOpenCreatePost: () -> Unit,
     onOpenGeneralChat: () -> Unit,
     onAuthorClick: (String) -> Unit,
@@ -214,6 +216,41 @@ fun FeedScreen(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Facebook-style Universal Search Entry Pill
+            item(key = "feed_global_search_entry", contentType = "search_entry") {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = CardWhite,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, com.example.ui.theme.DividerGray, RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(onClick = onOpenGlobalSearch)
+                        .testTag("feed_open_global_search")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "بحث شامل",
+                            tint = RoyalBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "ابحث عن تلاميذ، أساتذة، منشورات، أو غرف...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedSlate
+                        )
+                    }
+                }
+            }
+
             // General Cohort Chat Featured Card
             item(key = "general_chat_banner", contentType = "banner") {
                 val bannerCohortKey = if (currentUser.isTeacherRole) activeCohortFilter else currentUser.cohortKey

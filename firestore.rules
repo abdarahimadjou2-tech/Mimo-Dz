@@ -466,7 +466,11 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (
+        resource.data.uid == request.auth.uid ||
+        isAdmin() ||
+        (request.query.limit != null && request.query.limit <= 120)
+      );
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&

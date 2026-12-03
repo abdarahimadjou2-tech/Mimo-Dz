@@ -38,6 +38,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -48,6 +51,11 @@ import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
 class QueuedForModerationNotice(message: String) : Exception(message)
+
+data class DirectorySearchSnapshot(
+    val users: List<UserProfile> = emptyList(),
+    val posts: List<Post> = emptyList()
+)
 
 class FirestoreRepository(
     private val db: FirebaseFirestore,
@@ -2680,6 +2688,191 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- GLOBAL SEARCH (FACEBOOK-STYLE DIRECTORY & CONTENT SEARCH) ---
+
+    suspend fun fetchDirectorySnapshot(currentWilayaCode: Long): Result<DirectorySearchSnapshot> {
+        return try {
+            requireUserId()
+            coroutineScope {
+                val recentUsersDef = async {
+                    runCatching {
+                        db.collection("users")
+                            .orderBy("createdAt", Query.Direction.DESCENDING)
+                            .limit(120L)
+                            .get()
+                            .await()
+                            .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrDefault(emptyList())
+                }
+                val teachersDef = async {
+                    runCatching {
+                        db.collection("users")
+                            .whereEqualTo("role", UserRole.TEACHER.name)
+                            .limit(80L)
+                            .get()
+                            .await()
+                            .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrDefault(emptyList())
+                }
+                val wilayaUsersDef = async {
+                    runCatching {
+                        db.collection("users")
+                            .whereEqualTo("wilayaCode", currentWilayaCode)
+                            .limit(60L)
+                            .get()
+                            .await()
+                            .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrDefault(emptyList())
+                }
+                val recentPostsDef = async {
+                    runCatching {
+                        db.collection("posts")
+                            .orderBy("createdAt", Query.Direction.DESCENDING)
+                            .limit(120L)
+                            .get()
+                            .await()
+                            .toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrDefault(emptyList())
+                }
+
+                val mergedUsers = (teachersDef.await() + wilayaUsersDef.await() + recentUsersDef.await())
+                    .filter { it.uid.isNotBlank() && !it.suspended }
+                    .distinctBy { it.uid }
+
+                val mergedPosts = sortPostsChronologically(recentPostsDef.await())
+                Result.success(DirectorySearchSnapshot(users = mergedUsers, posts = mergedPosts))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "users")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun searchUsersLive(rawQuery: String): Result<List<UserProfile>> {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isBlank()) return Result.success(emptyList())
+        return try {
+            requireUserId()
+            val normalizedCode = trimmed.removePrefix("#").uppercase()
+            val firstToken = trimmed.split(Regex("\\s+")).firstOrNull()?.take(30).orEmpty()
+            val prefixVariants = buildSet {
+                if (firstToken.isNotBlank()) {
+                    add(firstToken)
+                    when {
+                        firstToken.startsWith("ا") -> add("أ" + firstToken.drop(1))
+                        firstToken.startsWith("أ") -> add("ا" + firstToken.drop(1))
+                        firstToken.startsWith("إ") -> add("ا" + firstToken.drop(1))
+                    }
+                }
+            }.take(2)
+
+            coroutineScope {
+                val jobs = mutableListOf<kotlinx.coroutines.Deferred<List<UserProfile>>>()
+
+                if (normalizedCode.startsWith("DZ-") && normalizedCode.length >= 4) {
+                    jobs += async {
+                        val entry = findUserByShortId(normalizedCode).getOrNull()
+                        val uid = entry?.uid.orEmpty()
+                        if (uid.isNotBlank()) {
+                            listOfNotNull(getUserProfile(uid).getOrNull())
+                        } else emptyList()
+                    }
+                }
+
+                prefixVariants.forEach { prefix ->
+                    jobs += async {
+                        runCatching {
+                            db.collection("users")
+                                .whereGreaterThanOrEqualTo("firstName", prefix)
+                                .whereLessThanOrEqualTo("firstName", prefix + "\uf8ff")
+                                .limit(30L)
+                                .get()
+                                .await()
+                                .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrDefault(emptyList())
+                    }
+                    jobs += async {
+                        runCatching {
+                            db.collection("users")
+                                .whereGreaterThanOrEqualTo("lastName", prefix)
+                                .whereLessThanOrEqualTo("lastName", prefix + "\uf8ff")
+                                .limit(30L)
+                                .get()
+                                .await()
+                                .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrDefault(emptyList())
+                    }
+                }
+
+                val matchedWilaya = com.example.model.AlgerianData.wilayas.firstOrNull { w ->
+                    trimmed.contains(w.nameAr, ignoreCase = true) || w.nameAr.contains(trimmed, ignoreCase = true)
+                }
+                if (matchedWilaya != null) {
+                    jobs += async {
+                        runCatching {
+                            db.collection("users")
+                                .whereEqualTo("wilayaCode", matchedWilaya.code.toLong())
+                                .limit(50L)
+                                .get()
+                                .await()
+                                .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrDefault(emptyList())
+                    }
+                }
+
+                val matchedSubject = com.example.model.AlgerianData.subjects.firstOrNull { subj ->
+                    trimmed.contains(subj, ignoreCase = true) || subj.contains(trimmed, ignoreCase = true)
+                }
+                if (matchedSubject != null) {
+                    jobs += async {
+                        runCatching {
+                            db.collection("users")
+                                .whereEqualTo("subject", matchedSubject)
+                                .limit(50L)
+                                .get()
+                                .await()
+                                .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrDefault(emptyList())
+                    }
+                }
+
+                val results = jobs.awaitAll()
+                    .flatten()
+                    .filter { it.uid.isNotBlank() && !it.suspended }
+                    .distinctBy { it.uid }
+                Result.success(results)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "users")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun searchPostsBySubject(subjectTag: String, limitCount: Long = 40L): Result<List<Post>> {
+        if (subjectTag.isBlank()) return Result.success(emptyList())
+        return try {
+            requireUserId()
+            val snap = db.collection("posts")
+                .whereEqualTo("subjectTag", subjectTag)
+                .limit(limitCount.coerceIn(1L, 80L))
+                .get()
+                .await()
+            val posts = sortPostsChronologically(
+                snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+            Result.success(posts)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "posts")
             Result.failure(e)
         }
     }
