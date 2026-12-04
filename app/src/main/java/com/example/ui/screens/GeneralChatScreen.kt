@@ -111,6 +111,11 @@ fun GeneralChatScreen(
             }
     }
 
+    val isCohortBlockedForStudent =
+        !currentUser.isTeacherRole &&
+            currentUser.cohortKey.isNotBlank() &&
+            activeCohortId != currentUser.cohortKey
+
     Scaffold(
         containerColor = Color.White,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -118,9 +123,12 @@ fun GeneralChatScreen(
             Column {
                 TopAppBar(
                     title = {
+                        val effectiveCohort = if (!currentUser.isTeacherRole && currentUser.cohortKey.isNotBlank()) {
+                            currentUser.cohortKey
+                        } else activeCohortId
                         MessengerTopBarHeader(
                             title = "الدردشة العامة",
-                            subtitle = "${AlgerianData.cohortLabel(activeCohortId)} • نشط الآن",
+                            subtitle = "${AlgerianData.cohortLabel(effectiveCohort)} • نشط الآن",
                             icon = Icons.Filled.Forum
                         )
                     },
@@ -139,7 +147,7 @@ fun GeneralChatScreen(
             }
         },
         bottomBar = {
-            if (!isRestricted) {
+            if (!isRestricted && !isCohortBlockedForStudent) {
                 MessengerChatComposer(
                     value = messageText,
                     onValueChange = { if (it.length <= 1500) messageText = it },
@@ -252,7 +260,35 @@ fun GeneralChatScreen(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                when (messagesState) {
+                if (isCohortBlockedForStudent) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = DangerRed,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = "الدردشة مقفلة لمستواك وشعبتك فقط",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = SlateText
+                        )
+                        Text(
+                            text = "لا يمكنك دخول مجموعة مستوى أو شعبة أخرى. يمكنك العودة إلى دردشة ${AlgerianData.cohortLabel(currentUser.cohortKey)}.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedSlate
+                        )
+                        OutlinedButton(onClick = { onSelectCohort(currentUser.cohortKey) }) {
+                            Text("فتح مجموعتي (${AlgerianData.cohortLabel(currentUser.cohortKey)})", color = RoyalBlue)
+                        }
+                    }
+                } else when (messagesState) {
                     is UiState.Loading -> {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.Center),

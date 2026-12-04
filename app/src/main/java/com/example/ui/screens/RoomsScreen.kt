@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +23,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,12 +48,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AlgerianData
 import com.example.model.PrivateRoom
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
 import com.example.ui.theme.MutedSlate
@@ -63,12 +68,20 @@ import com.example.ui.theme.SurfaceBackground
 fun RoomsScreen(
     currentUser: UserProfile,
     roomsState: UiState<List<PrivateRoom>>,
+    publicRoomsState: UiState<List<PrivateRoom>> = UiState.Success(emptyList()),
     onOpenRoom: (String) -> Unit,
     onOpenGeneralChat: () -> Unit,
-    onCreateRoom: (title: String, subject: String, description: String) -> Unit,
+    onCreateRoom: (title: String, subject: String, description: String, publicRoom: Boolean) -> Unit,
+    onJoinPublicRoom: (PrivateRoom) -> Unit = {},
     onOpenTeacherGroup: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+
+    val discoverablePublicRooms = remember(publicRoomsState, currentUser.uid) {
+        (publicRoomsState as? UiState.Success)?.data
+            ?.filter { it.publicRoom && currentUser.uid !in it.memberIds }
+            .orEmpty()
+    }
 
     Column(
         modifier = Modifier
@@ -208,7 +221,7 @@ fun RoomsScreen(
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "+ إنشاء غرفة جديدة",
+                            text = "+ إنشاء مجموعة جديدة (عامة أو خاصة)",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -217,7 +230,7 @@ fun RoomsScreen(
 
             item {
                 Text(
-                    text = "غرف الأساتذة الخاصة",
+                    text = "مجموعاتي وغرفي",
                     style = MaterialTheme.typography.titleLarge,
                     color = SlateText,
                     modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
@@ -264,7 +277,7 @@ fun RoomsScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(28.dp),
+                                        .padding(24.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -276,18 +289,18 @@ fun RoomsScreen(
                                     )
                                     Text(
                                         text = if (currentUser.isTeacherRole) {
-                                            "لم تقم بإنشاء أي غرفة بعد"
+                                            "لم تقم بإنشاء أي مجموعة بعد"
                                         } else {
-                                            "لا تنتمي لأي غرفة خاصة حالياً"
+                                            "لم تنضم لأي مجموعة أستاذ بعد"
                                         },
                                         style = MaterialTheme.typography.titleMedium,
                                         color = SlateText
                                     )
                                     Text(
                                         text = if (currentUser.isTeacherRole) {
-                                            "أنشئ غرفتك الخاصة وأضف تلاميذك عبر معرفهم #DZ-XXXX."
+                                            "أنشئ مجموعة عامة لتظهر للتلاميذ في البحث، أو غرفة خاصة بالدعوة عبر المعرف."
                                         } else {
-                                            "شارك معرفك (${currentUser.shortId}) مع أستاذك ليضيفك إلى غرفته الخاصة."
+                                            "يمكنك الانضمام إلى المجموعات العامة بالأسفل أو عبر البحث، أو مشاركة معرفك (${currentUser.shortId}) مع أستاذك."
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MutedSlate
@@ -319,26 +332,45 @@ fun RoomsScreen(
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Surface(
-                                            color = EmeraldGreenContainer,
+                                            color = if (room.publicRoom) RoyalBlueContainer else EmeraldGreenContainer,
                                             shape = RoundedCornerShape(10.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Filled.MenuBook,
+                                                imageVector = if (room.publicRoom) Icons.Filled.Public else Icons.Filled.Lock,
                                                 contentDescription = null,
-                                                tint = EmeraldGreen,
+                                                tint = if (room.publicRoom) RoyalBlue else EmeraldGreen,
                                                 modifier = Modifier
                                                     .padding(10.dp)
                                                     .size(24.dp)
                                             )
                                         }
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                text = room.title,
-                                                style = MaterialTheme.typography.titleMedium.copy(
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = SlateText
-                                            )
+                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = room.title,
+                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = SlateText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (room.publicRoom) RoyalBlueContainer else EmeraldGreenContainer
+                                                ) {
+                                                    Text(
+                                                        text = if (room.publicRoom) "عامة" else "خاصة",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (room.publicRoom) RoyalBlue else EmeraldGreen,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = "${room.subject} • الأستاذ ${room.teacherName}",
                                                 style = MaterialTheme.typography.bodyMedium,
@@ -353,10 +385,106 @@ fun RoomsScreen(
                                     }
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                        contentDescription = "فتح الغرفة",
+                                        contentDescription = "فتح المجموعة",
                                         tint = MutedSlate
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (discoverablePublicRooms.isNotEmpty()) {
+                item(key = "discover_public_rooms_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Public,
+                            contentDescription = null,
+                            tint = RoyalBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "مجموعات الأساتذة العامة",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = SlateText
+                        )
+                    }
+                }
+
+                items(discoverablePublicRooms, key = { "public_${it.id}" }) { room ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenRoom(room.id) }
+                            .testTag("public_room_card_${room.id}"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardWhite),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = RoyalBlueContainer,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = null,
+                                    tint = RoyalBlue,
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .size(24.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = room.title,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${room.subject} • الأستاذ ${room.teacherName} • ${room.memberIds.size} أعضاء",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedSlate
+                                )
+                                if (room.description.isNotBlank()) {
+                                    Text(
+                                        text = room.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onJoinPublicRoom(room) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                modifier = Modifier.testTag("join_public_room_${room.id}")
+                            ) {
+                                Text(
+                                    text = "انضمام",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
                             }
                         }
                     }
@@ -371,16 +499,17 @@ fun RoomsScreen(
             mutableStateOf(currentUser.subject.ifBlank { AlgerianData.subjects.first() })
         }
         var description by remember { mutableStateOf("") }
+        var isPublicRoom by remember { mutableStateOf(true) }
 
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("إنشاء غرفة أستاذ جديدة", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("إنشاء مجموعة أستاذ جديدة", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = title,
                         onValueChange = { if (it.length <= 100) title = it },
-                        label = { Text("عنوان الغرفة (مثال: فوج البكالوريا)") },
+                        label = { Text("عنوان المجموعة (مثال: فوج البكالوريا)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -406,6 +535,96 @@ fun RoomsScreen(
                             testTag = "room_subject_dropdown"
                         )
                     }
+
+                    Text(
+                        text = "نوع المجموعة:",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = SlateText
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = { isPublicRoom = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isPublicRoom) RoyalBlueContainer else CardWhite,
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (isPublicRoom) RoyalBlue else DividerGray
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("room_visibility_public")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Public,
+                                        contentDescription = null,
+                                        tint = if (isPublicRoom) RoyalBlue else MutedSlate,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "عامة",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isPublicRoom) RoyalBlue else SlateText
+                                    )
+                                }
+                                Text(
+                                    text = "تظهر للتلاميذ في البحث ويمكنهم الانضمام مباشرة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSlate
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { isPublicRoom = false },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (!isPublicRoom) EmeraldGreenContainer else CardWhite,
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (!isPublicRoom) EmeraldGreen else DividerGray
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("room_visibility_private")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = null,
+                                        tint = if (!isPublicRoom) EmeraldGreen else MutedSlate,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "خاصة",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (!isPublicRoom) EmeraldGreen else SlateText
+                                    )
+                                }
+                                Text(
+                                    text = "مخفية من البحث وتتم الإضافة عبر المعرف #DZ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSlate
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = description,
                         onValueChange = { if (it.length <= 300) description = it },
@@ -419,7 +638,7 @@ fun RoomsScreen(
                 Button(
                     onClick = {
                         if (title.trim().length >= 2) {
-                            onCreateRoom(title, subject, description)
+                            onCreateRoom(title, subject, description, isPublicRoom)
                             showCreateDialog = false
                         }
                     },
@@ -427,7 +646,7 @@ fun RoomsScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen),
                     modifier = Modifier.testTag("confirm_create_room_button")
                 ) {
-                    Text("إنشاء الغرفة")
+                    Text(if (isPublicRoom) "إنشاء مجموعة عامة" else "إنشاء غرفة خاصة")
                 }
             },
             dismissButton = {
@@ -438,3 +657,4 @@ fun RoomsScreen(
         )
     }
 }
+

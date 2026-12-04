@@ -134,12 +134,13 @@
     },
     "PrivateRoom": {
       "title": "PrivateRoom",
-      "description": "Private teacher classroom for invited students",
+      "description": "Public or private teacher classroom group",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
         "subject": { "type": "string" },
         "description": { "type": "string" },
+        "publicRoom": { "type": "boolean" },
         "teacherId": { "type": "string" },
         "teacherName": { "type": "string" },
         "memberIds": { "type": "array" },

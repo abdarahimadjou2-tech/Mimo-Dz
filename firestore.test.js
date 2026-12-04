@@ -1741,3 +1741,249 @@ test("Global search bounded queries for students, teachers, and posts succeed wh
   );
   await assertSucceeds(aliDb.collection("posts").where("subjectTag", "==", "رياضيات").limit(40).get());
 });
+
+test("Compressed video posts, Reels metadata, and fallback video_blobs chunks respect auth & size bounds", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const created = pastDate(5000);
+
+  // Student publishes a compressed Reel post
+  await assertSucceeds(
+    aliDb.collection("posts").doc("reel_post_1").set({
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorShortId: "DZ-4829",
+      authorVerifiedTeacher: false,
+      cohortKey: "GENERAL",
+      wilayaCode: 16,
+      subjectTag: "فيزياء",
+      title: "ملخص قوانين نيوتن في 30 ثانية",
+      postType: "درس",
+      content: "شرح سريع لقوانين نيوتن الثلاثة للبكالوريا",
+      videoUrl: "firestore://video_blobs/blob_reel_1",
+      videoThumbnailBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+      videoDurationSec: 32,
+      videoSizeBytes: 1850000,
+      reelPost: true,
+      likesCount: 0,
+      commentsCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Oversized duration (> 300s) is rejected
+  await assertFails(
+    aliDb.collection("posts").doc("reel_too_long").set({
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorShortId: "DZ-4829",
+      authorVerifiedTeacher: false,
+      cohortKey: "GENERAL",
+      wilayaCode: 16,
+      subjectTag: "فيزياء",
+      content: "فيديو طويل جدا",
+      videoUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/video.mp4",
+      videoDurationSec: 600,
+      videoSizeBytes: 5000000,
+      reelPost: true,
+      likesCount: 0,
+      commentsCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Owner writes video_blobs metadata + chunk, peer can read for playback, peer cannot delete or spoof owner
+  await assertSucceeds(
+    aliDb.collection("video_blobs").doc("blob_reel_1").set({
+      ownerUid: STUDENT_UID,
+      totalChunks: 1,
+      totalBytes: 1024,
+      mimeType: "video/mp4",
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("video_blobs").doc("blob_reel_1").collection("chunks").doc("0").set({
+      ownerUid: STUDENT_UID,
+      index: 0,
+      dataBase64: "AAAAIGZ0eXBpc29t",
+      createdAt: created,
+    })
+  );
+
+  await assertSucceeds(karimDb.collection("video_blobs").doc("blob_reel_1").get());
+  await assertSucceeds(karimDb.collection("video_blobs").doc("blob_reel_1").collection("chunks").get());
+  await assertFails(karimDb.collection("video_blobs").doc("blob_reel_1").delete());
+  await assertFails(
+    karimDb.collection("video_blobs").doc("blob_reel_1").collection("chunks").doc("1").set({
+      ownerUid: STUDENT_UID,
+      index: 1,
+      dataBase64: "AAAA",
+      createdAt: created,
+    })
+  );
+
+  // Owner can delete their video_blob
+  await assertSucceeds(aliDb.collection("video_blobs").doc("blob_reel_1").delete());
+});
+
+test("Strict student cohort isolation and teacher public vs private groups with search discovery & self-join", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore(); // 3AS_SCI
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore(); // 3AS_SCI
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore(); // TEACHER (رياضيات)
+  const created = pastDate(5000);
+
+  // 1. Seed a message in another level/stream cohort (4AM and 3AS_MATH)
+  await assertSucceeds(
+    teacherDb.collection("cohort_chats").doc("4AM").collection("messages").doc("t_4am_1").set({
+      cohortId: "4AM",
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorVerifiedTeacher: true,
+      authorWilaya: "16 الجزائر",
+      content: "نصيحة للرابعة متوسط",
+      createdAt: created,
+    })
+  );
+
+  // Student in 3AS_SCI CANNOT read, list, write, or react in 4AM or 3AS_MATH
+  await assertFails(aliDb.collection("cohort_chats").doc("4AM").collection("messages").get());
+  await assertFails(aliDb.collection("cohort_chats").doc("4AM").collection("messages").doc("t_4am_1").get());
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("4AM").collection("messages").doc("stu_wrong").set({
+      cohortId: "4AM",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "تطفل على مستوى آخر",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("3AS_MATH").collection("messages").doc("stu_wrong_stream").set({
+      cohortId: "3AS_MATH",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "تطفل على شعبة أخرى",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("4AM").collection("messages").doc("t_4am_1").update({
+      reactions: { [STUDENT_UID]: "👍" },
+    })
+  );
+
+  // Student in 3AS_SCI CAN access own 3AS_SCI cohort chat
+  await assertSucceeds(aliDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").get());
+
+  // 2. Teacher creates a PUBLIC group and a PRIVATE group
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("room_public_math").set({
+      title: "مجموعة المراجعة العامة رياضيات",
+      subject: "رياضيات",
+      description: "مفتوحة لجميع تلاميذ البكالوريا",
+      publicRoom: true,
+      teacherId: TEACHER_UID,
+      teacherName: "أمينة أستاذة",
+      memberIds: [TEACHER_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("room_private_math").set({
+      title: "فوج الدعم الخاص",
+      subject: "رياضيات",
+      description: "للتلاميذ المدعوين فقط",
+      publicRoom: false,
+      teacherId: TEACHER_UID,
+      teacherName: "أمينة أستاذة",
+      memberIds: [TEACHER_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Student search query for public rooms SUCCEEDS and finds room_public_math, CANNOT list/get/join room_private_math
+  await assertSucceeds(
+    aliDb.collection("rooms").where("publicRoom", "==", true).limit(80).get()
+  );
+  await assertSucceeds(aliDb.collection("rooms").doc("room_public_math").get());
+  await assertFails(aliDb.collection("rooms").doc("room_private_math").get());
+  await assertFails(
+    aliDb.collection("rooms").doc("room_private_math").update({
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Student CANNOT read or send messages in public room BEFORE joining
+  await assertFails(aliDb.collection("rooms").doc("room_public_math").collection("messages").get());
+
+  // Student CANNOT add another user when self-joining, CANNOT hijack title/publicRoom
+  await assertFails(
+    aliDb.collection("rooms").doc("room_public_math").update({
+      memberIds: [TEACHER_UID, OTHER_UID],
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    aliDb.collection("rooms").doc("room_public_math").update({
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      title: "عنوان مخترق",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Student CAN self-join the public room cleanly
+  await assertSucceeds(
+    aliDb.collection("rooms").doc("room_public_math").update({
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // After joining, student CAN read & write messages in the public room
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("room_public_math").collection("messages").doc("pub_msg_1").set({
+      roomId: "room_public_math",
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorVerifiedTeacher: true,
+      content: "مرحباً بكم في المجموعة العامة",
+      memberIds: [TEACHER_UID],
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(aliDb.collection("rooms").doc("room_public_math").collection("messages").doc("pub_msg_1").get());
+  await assertSucceeds(aliDb.collection("rooms").doc("room_public_math").collection("messages").get());
+  await assertSucceeds(
+    aliDb.collection("rooms").doc("room_public_math").collection("messages").doc("pub_msg_2").set({
+      roomId: "room_public_math",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "شكراً أستاذة على فتح المجموعة",
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      createdAt: pastDate(200),
+    })
+  );
+
+  // Non-member Karim still CANNOT read messages inside room_public_math until he joins
+  await assertFails(karimDb.collection("rooms").doc("room_public_math").collection("messages").get());
+
+  // Teacher can switch room between public & private
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("room_private_math").update({
+      publicRoom: true,
+      updatedAt: pastDate(100),
+    })
+  );
+});
+

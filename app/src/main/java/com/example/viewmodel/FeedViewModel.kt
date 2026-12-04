@@ -12,6 +12,7 @@ import com.example.model.ShortIdEntry
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 enum class FeedTab(val labelAr: String) {
@@ -72,6 +74,11 @@ class FeedViewModel(
 
     private val _isPublishing = MutableStateFlow(false)
     val isPublishing: StateFlow<Boolean> = _isPublishing.asStateFlow()
+
+    private val _uploadProgress = MutableStateFlow<Float?>(null)
+    val uploadProgress: StateFlow<Float?> = _uploadProgress.asStateFlow()
+
+    fun firestoreDb(): FirebaseFirestore = repository.firestoreDb()
 
     private val _pendingComments = MutableStateFlow<Map<String, List<Comment>>>(emptyMap())
     private val _isSendingComment = MutableStateFlow(false)
@@ -202,6 +209,17 @@ class FeedViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val reelsPostsState: StateFlow<UiState<List<Post>>> = repository.observeReelsPosts(40L)
+        .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل مقاطع الريلز"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     private val _selectedPostForComments = MutableStateFlow<Post?>(null)
     val selectedPostForComments: StateFlow<Post?> = _selectedPostForComments.asStateFlow()
 
@@ -299,27 +317,67 @@ class FeedViewModel(
         imageBase64: String = "",
         imagesBase64: List<String> = emptyList(),
         targetCohortKey: String = author.cohortKey,
+        videoFile: File? = null,
+        videoThumbnailBase64: String = "",
+        videoDurationSec: Long = 0L,
+        videoSizeBytes: Long = 0L,
+        reelPost: Boolean = false,
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
             _isPublishing.value = true
-            val res = repository.createPost(
-                author = author,
-                subjectTag = subjectTag,
-                title = title,
-                postType = postType,
-                content = content,
-                imageBase64 = imageBase64,
-                imagesBase64 = imagesBase64,
-                targetCohortKey = targetCohortKey
-            )
-            _isPublishing.value = false
-            res.onSuccess {
-                _actionMessage.value = "تم نشر مشاركتك بنجاح"
-                onDone()
-            }.onFailure { err ->
-                if (err is QueuedForModerationNotice) onDone()
-                _actionMessage.value = err.localizedMessage ?: "تعذر النشر"
+            _uploadProgress.value = if (videoFile != null) 0.02f else null
+            try {
+                var uploadedVideoUrl = ""
+                if (videoFile != null) {
+                    val uploadRes = repository.uploadCompressedVideo(
+                        compressedFile = videoFile,
+                        isReel = reelPost
+                    ) { progress ->
+                        _uploadProgress.value = progress
+                    }
+                    if (uploadRes.isFailure) {
+                        val err = uploadRes.exceptionOrNull()
+                        _actionMessage.value = err?.localizedMessage ?: "تعذر رفع الفيديو المضغوط"
+                        return@launch
+                    }
+                    uploadedVideoUrl = uploadRes.getOrNull().orEmpty()
+                }
+
+                val res = repository.createPost(
+                    author = author,
+                    subjectTag = subjectTag,
+                    title = title,
+                    postType = postType,
+                    content = content,
+                    imageBase64 = imageBase64,
+                    imagesBase64 = imagesBase64,
+                    targetCohortKey = targetCohortKey,
+                    videoUrl = uploadedVideoUrl,
+                    videoThumbnailBase64 = videoThumbnailBase64,
+                    videoDurationSec = videoDurationSec,
+                    videoSizeBytes = videoSizeBytes,
+                    reelPost = reelPost
+                )
+                res.onSuccess {
+                    _actionMessage.value = if (reelPost && uploadedVideoUrl.isNotBlank()) {
+                        "تم نشر فيديو الريلز بنجاح 🎬"
+                    } else if (uploadedVideoUrl.isNotBlank()) {
+                        "تم نشر الفيديو المضغوط بنجاح"
+                    } else {
+                        "تم نشر مشاركتك بنجاح"
+                    }
+                    onDone()
+                }.onFailure { err ->
+                    if (err is QueuedForModerationNotice) onDone()
+                    _actionMessage.value = err.localizedMessage ?: "تعذر النشر"
+                }
+            } finally {
+                _isPublishing.value = false
+                _uploadProgress.value = null
+                if (videoFile != null) {
+                    runCatching { videoFile.delete() }
+                }
             }
         }
     }

@@ -58,17 +58,40 @@ service cloud.firestore {
              'GEN';
     }
 
+    function hasUserProfile() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
     function teacherMatchesGroupSubject(cohortId) {
       return isAdmin() || (
-        isSignedIn() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER' &&
-        'subject' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        hasUserProfile() &&
+        currentUserData().role == 'TEACHER' &&
+        'subject' in currentUserData() &&
         (
-          cohortId == ('TG_' + subjectToCode(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.subject) + '_CEM') ||
-          cohortId == ('TG_' + subjectToCode(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.subject) + '_SEC')
+          cohortId == ('TG_' + subjectToCode(currentUserData().subject) + '_CEM') ||
+          cohortId == ('TG_' + subjectToCode(currentUserData().subject) + '_SEC')
         )
       );
+    }
+
+    function canAccessCohortChat(cohortId) {
+      return isAdmin() || (
+        hasUserProfile() && (
+          cohortId.matches('^TG_.*')
+            ? teacherMatchesGroupSubject(cohortId)
+            : (currentUserData().role == 'TEACHER' || currentUserData().cohortKey == cohortId)
+        )
+      );
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds;
     }
 
     function isNotSuspended() {
@@ -146,8 +169,8 @@ service cloud.firestore {
              data.wilayaCode is int && data.wilayaCode >= 1 && data.wilayaCode <= 58 &&
              isValidString(data.subjectTag, 1, 60) &&
              (!('title' in data) || isValidString(data.title, 0, 140)) &&
-             (!('postType' in data) || isValidString(data.postType, 0, 30)) &&
-             isValidString(data.content, 1, 4000) &&
+              (!('postType' in data) || isValidString(data.postType, 0, 30)) &&
+             (isValidString(data.content, 1, 4000) || ('videoUrl' in data && data.videoUrl is string && data.videoUrl.size() >= 8 && isValidString(data.content, 0, 4000))) &&
              (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
              (!('imageListBase64' in data) || (
                data.imageListBase64 is list &&
@@ -157,6 +180,11 @@ service cloud.firestore {
                (data.imageListBase64.size() < 3 || isValidString(data.imageListBase64[2], 1, 180000)) &&
                (data.imageListBase64.size() < 4 || isValidString(data.imageListBase64[3], 1, 180000))
              )) &&
+             (!('videoUrl' in data) || isValidString(data.videoUrl, 0, 2048)) &&
+             (!('videoThumbnailBase64' in data) || isValidString(data.videoThumbnailBase64, 0, 180000)) &&
+             (!('videoDurationSec' in data) || (data.videoDurationSec is int && data.videoDurationSec >= 0 && data.videoDurationSec <= 300)) &&
+             (!('videoSizeBytes' in data) || (data.videoSizeBytes is int && data.videoSizeBytes >= 0 && data.videoSizeBytes <= 60000000)) &&
+             (!('reelPost' in data) || data.reelPost is bool) &&
              data.likesCount is int && data.likesCount >= 0 &&
              data.commentsCount is int && data.commentsCount >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -206,9 +234,10 @@ service cloud.firestore {
       return isValidString(data.title, 2, 100) &&
              isValidString(data.subject, 1, 60) &&
              (!('description' in data) || isValidString(data.description, 0, 500)) &&
+             (!('publicRoom' in data) || data.publicRoom is bool) &&
              isValidId(data.teacherId) &&
              isValidString(data.teacherName, 1, 90) &&
-             data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 200 &&
+             data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 1000 &&
              (data.memberIds.size() == 0 || data.memberIds[0] is string) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -226,7 +255,7 @@ service cloud.firestore {
              (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
              (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
              (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 200)) &&
-             data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 200 &&
+             data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 1000 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -594,7 +623,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(postId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'cohortKey', 'wilayaCode', 'subjectTag', 'content', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'title', 'postType', 'content', 'imageBase64', 'imageListBase64', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'title', 'postType', 'content', 'imageBase64', 'imageListBase64', 'videoUrl', 'videoThumbnailBase64', 'videoDurationSec', 'videoSizeBytes', 'reelPost', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
                        isValidPost(incoming()) && (
                          (incoming().authorId == request.auth.uid &&
                           incoming().likesCount == 0 &&
@@ -688,15 +717,23 @@ service cloud.firestore {
     }
 
     match /rooms/{roomId} {
-      allow get: if isSignedIn() && isValidId(roomId) && (request.auth.uid in existing().memberIds || isAdmin());
-      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isAdmin());
+      allow get: if isSignedIn() && isValidId(roomId) && (
+        existing().publicRoom == true ||
+        request.auth.uid in existing().memberIds ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.publicRoom == true ||
+        request.auth.uid in resource.data.memberIds ||
+        isAdmin()
+      );
 
       allow create: if isSignedIn() &&
                        isValidId(roomId) &&
                        incoming().teacherId == request.auth.uid &&
                        (request.auth.uid in incoming().memberIds) &&
                        incoming().keys().hasAll(['title', 'subject', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['title', 'subject', 'description', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'subject', 'description', 'publicRoom', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
                        isValidRoom(incoming()) &&
                        isNotSuspended() &&
                        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER' &&
@@ -709,22 +746,32 @@ service cloud.firestore {
                        isValidRoom(incoming()) &&
                        incoming().teacherId == existing().teacherId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Teacher or admin manages room
+                         // Teacher or admin manages room (can edit details, toggle publicRoom, manage members)
                          ((request.auth.uid == existing().teacherId || isAdmin()) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'memberIds', 'updatedAt'])) ||
-                         // Student member leaves the room (removes only self from memberIds)
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'publicRoom', 'memberIds', 'updatedAt'])) ||
+                         // Student/user self-joins a PUBLIC room (adds ONLY self to memberIds)
+                         (existing().publicRoom == true &&
+                          isNotSuspended() &&
+                          !(request.auth.uid in existing().memberIds) &&
+                          (request.auth.uid in incoming().memberIds) &&
+                          existing().memberIds.size() < 1000 &&
+                          incoming().memberIds.size() == existing().memberIds.size() + 1 &&
+                          incoming().memberIds.hasAll(existing().memberIds) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt'])) ||
+                         // Member leaves the room (removes only self from memberIds)
                          (request.auth.uid in existing().memberIds &&
                           request.auth.uid != existing().teacherId &&
                           !(request.auth.uid in incoming().memberIds) &&
                           incoming().memberIds.size() == existing().memberIds.size() - 1 &&
+                          existing().memberIds.hasAll(incoming().memberIds) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt']))
                        );
 
       allow delete: if isSignedIn() && isValidId(roomId) && (request.auth.uid == existing().teacherId || isAdmin());
 
       match /messages/{msgId} {
-        allow get: if isSignedIn() && isValidId(msgId) && (request.auth.uid in existing().memberIds || isAdmin());
-        allow list: if isSignedIn() && isValidId(roomId) && (request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds || isAdmin());
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(msgId) && (isRoomMember(roomId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(roomId) && (isRoomMember(roomId) || isAdmin());
         allow create: if isSignedIn() &&
                          isValidId(msgId) &&
                          incoming().roomId == roomId &&
@@ -735,7 +782,7 @@ service cloud.firestore {
                             (request.auth.uid in incoming().memberIds) &&
                             isNotSuspended() &&
                             !isMessagingRestricted(request.auth.uid) &&
-                            request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds) ||
+                            isRoomMember(roomId)) ||
                            isAdmin()
                          );
         allow update: if isSignedIn() &&
@@ -746,7 +793,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt && (
                            (get(/databases/$(database)/documents/rooms/$(roomId)).data.teacherId == request.auth.uid &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['memberIds'])) ||
-                           (request.auth.uid in existing().memberIds &&
+                           (isRoomMember(roomId) &&
                             isNotSuspended() &&
                             !isMessagingRestricted(request.auth.uid) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['reactions']))
@@ -759,14 +806,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
                     isValidId(cohortId) &&
                     isValidId(msgId) &&
-                    (!cohortId.matches('^TG_.*') || teacherMatchesGroupSubject(cohortId));
+                    canAccessCohortChat(cohortId);
       allow list: if isSignedIn() &&
                      isValidId(cohortId) &&
-                     (!cohortId.matches('^TG_.*') || teacherMatchesGroupSubject(cohortId));
+                     canAccessCohortChat(cohortId);
       allow create: if isSignedIn() &&
                        isValidId(cohortId) &&
                        isValidId(msgId) &&
-                       (!cohortId.matches('^TG_.*') || teacherMatchesGroupSubject(cohortId)) &&
+                       canAccessCohortChat(cohortId) &&
                        incoming().cohortId == cohortId &&
                        incoming().keys().hasAll(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
                        incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
@@ -779,7 +826,7 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(cohortId) &&
                        isValidId(msgId) &&
-                       (!cohortId.matches('^TG_.*') || teacherMatchesGroupSubject(cohortId)) &&
+                       canAccessCohortChat(cohortId) &&
                        isValidCohortMessage(incoming()) &&
                        incoming().cohortId == existing().cohortId &&
                        incoming().authorId == existing().authorId &&
@@ -1059,6 +1106,51 @@ service cloud.firestore {
                          !exists(/databases/$(database)/documents/users/$(existing().ownerUid))
                        );
       allow delete: if isSignedIn() && isValidId(deviceHash) && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    function isValidVideoBlob(data) {
+      return isValidId(data.ownerUid) &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 8 &&
+             data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 4000000 &&
+             (!('mimeType' in data) || isValidString(data.mimeType, 0, 60)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidVideoBlobChunk(data) {
+      return isValidId(data.ownerUid) &&
+             data.index is int && data.index >= 0 && data.index < 8 &&
+             isValidString(data.dataBase64, 1, 750000) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /video_blobs/{blobId} {
+      allow get: if isSignedIn() && isValidId(blobId);
+      allow list: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(blobId) &&
+                       incoming().keys().hasAll(['ownerUid', 'totalChunks', 'totalBytes', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'totalChunks', 'totalBytes', 'mimeType', 'createdAt']) &&
+                       isValidVideoBlob(incoming()) && (
+                         (incoming().ownerUid == request.auth.uid && isNotSuspended() && !isMessagingRestricted(request.auth.uid)) ||
+                         isAdmin()
+                       );
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(blobId) && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      match /chunks/{chunkId} {
+        allow get, list: if isSignedIn() && isValidId(blobId);
+        allow create: if isSignedIn() &&
+                         isValidId(blobId) &&
+                         isValidId(chunkId) &&
+                         incoming().keys().hasAll(['ownerUid', 'index', 'dataBase64', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'index', 'dataBase64', 'createdAt']) &&
+                         isValidVideoBlobChunk(incoming()) && (
+                           (incoming().ownerUid == request.auth.uid && isNotSuspended() && !isMessagingRestricted(request.auth.uid)) ||
+                           isAdmin()
+                         );
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(blobId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      }
     }
   }
 }

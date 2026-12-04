@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AlgerianData
 import com.example.model.Post
+import com.example.ui.components.FeedVideoPreviewCard
 import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
@@ -73,6 +74,7 @@ import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedTeacherBadge
 import com.example.ui.theme.formatTimestampAr
 import com.example.util.rememberAsyncBase64Bitmap
+import com.google.firebase.firestore.FirebaseFirestore
 
 @Composable
 fun PostCard(
@@ -88,6 +90,8 @@ fun PostCard(
     onDeleteClick: () -> Unit,
     onEditClick: () -> Unit = {},
     onReportImageClick: (() -> Unit)? = null,
+    firestoreDb: FirebaseFirestore? = null,
+    onOpenVideoInReels: ((Post) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -283,17 +287,33 @@ fun PostCard(
             }
 
             // Content body
-            Text(
-                text = post.content,
-                style = MaterialTheme.typography.bodyLarge,
-                color = SlateText,
-                modifier = Modifier.padding(
-                    start = 14.dp,
-                    end = 14.dp,
-                    top = if (post.title.isNotBlank()) 4.dp else 10.dp,
-                    bottom = 10.dp
+            if (post.content.isNotBlank()) {
+                Text(
+                    text = post.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = SlateText,
+                    modifier = Modifier.padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = if (post.title.isNotBlank()) 4.dp else 10.dp,
+                        bottom = 10.dp
+                    )
                 )
-            )
+            }
+
+            // Compressed Video / Reel card
+            if (post.hasVideo()) {
+                FeedVideoPreviewCard(
+                    postId = post.id,
+                    videoUrl = post.videoUrl,
+                    thumbnailBase64 = post.videoThumbnailBase64,
+                    durationSec = post.videoDurationSec,
+                    sizeBytes = post.videoSizeBytes,
+                    isReel = post.reelPost,
+                    db = firestoreDb,
+                    onOpenFullscreen = onOpenVideoInReels?.let { openFn -> { openFn(post) } }
+                )
+            }
 
             // Facebook-style 1 / 2 / 3 / 4 photo collage
             if (postImages.isNotEmpty()) {

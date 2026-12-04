@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.material.icons.outlined.PostAdd
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -84,6 +85,7 @@ import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.WarningAmberBorder
 import com.example.ui.theme.WarningAmberContainer
 import com.example.viewmodel.FeedTab
+import com.google.firebase.firestore.FirebaseFirestore
 
 @Composable
 fun FeedScreen(
@@ -116,7 +118,10 @@ fun FeedScreen(
     onReportPostImage: (Post) -> Unit = {},
     onLoadMorePosts: () -> Unit = {},
     admobNativeEnabled: Boolean = false,
-    admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID
+    admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID,
+    firestoreDb: FirebaseFirestore? = null,
+    onOpenVideoInReels: (Post) -> Unit = {},
+    onOpenCreateReel: () -> Unit = onOpenCreatePost
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
@@ -465,8 +470,17 @@ fun FeedScreen(
                             contentDescription = "إرفاق صور",
                             tint = EmeraldGreen,
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(26.dp)
                                 .clickable(onClick = onOpenCreatePost)
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.VideoCall,
+                            contentDescription = "رفع فيديو أو ريلز",
+                            tint = RoyalBlue,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clickable(onClick = onOpenCreateReel)
+                                .testTag("quick_post_video_button")
                         )
                     }
                 }
@@ -656,7 +670,9 @@ fun FeedScreen(
                                     onDeleteClick = { onDeleteClick(post.id) },
                                     onReportImageClick = if (post.allImages().isNotEmpty()) {
                                         { onReportPostImage(post) }
-                                    } else null
+                                    } else null,
+                                    firestoreDb = firestoreDb,
+                                    onOpenVideoInReels = onOpenVideoInReels
                                 )
                             }
 

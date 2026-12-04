@@ -34,7 +34,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
@@ -92,6 +94,7 @@ import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
 import com.example.viewmodel.GlobalSearchUiState
 import com.example.viewmodel.SearchCategory
+import com.google.firebase.firestore.FirebaseFirestore
 
 @Composable
 fun GlobalSearchScreen(
@@ -112,6 +115,7 @@ fun GlobalSearchScreen(
     onToggleFollow: (String) -> Unit,
     onDirectMessageUser: (UserProfile) -> Unit,
     onOpenRoom: (String) -> Unit,
+    onJoinPublicRoom: (PrivateRoom) -> Unit = {},
     onOpenCohortChat: (String) -> Unit,
     onLikePost: (Post) -> Unit,
     onCommentPost: (Post) -> Unit,
@@ -119,7 +123,9 @@ fun GlobalSearchScreen(
     onReportPost: (Post) -> Unit,
     onEditPost: (Post) -> Unit,
     onDeletePost: (String) -> Unit,
-    onReportPostImage: (Post) -> Unit
+    onReportPostImage: (Post) -> Unit,
+    firestoreDb: FirebaseFirestore? = null,
+    onOpenVideoInReels: ((Post) -> Unit)? = null
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -450,6 +456,42 @@ fun GlobalSearchScreen(
                     }
                 }
 
+                if (uiState.suggestedPublicRooms.isNotEmpty()) {
+                    item(key = "suggested_public_rooms_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Public,
+                                contentDescription = null,
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "مجموعات الأساتذة العامة",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SlateText
+                            )
+                        }
+                    }
+
+                    items(uiState.suggestedPublicRooms, key = { "suggested_room_${it.id}" }) { room ->
+                        SearchRoomCard(
+                            room = room,
+                            isMember = currentUser.uid in room.memberIds,
+                            onClick = {
+                                onSubmitQuery(null)
+                                onOpenRoom(room.id)
+                            },
+                            onJoinClick = { onJoinPublicRoom(room) }
+                        )
+                    }
+                }
+
                 if (uiState.suggestedUsers.isNotEmpty()) {
                     item(key = "suggested_people_header") {
                         Row(
@@ -641,10 +683,12 @@ fun GlobalSearchScreen(
                     items(roomsList, key = { "room_${it.id}" }) { room ->
                         SearchRoomCard(
                             room = room,
+                            isMember = currentUser.uid in room.memberIds,
                             onClick = {
                                 onSubmitQuery(null)
                                 onOpenRoom(room.id)
-                            }
+                            },
+                            onJoinClick = { onJoinPublicRoom(room) }
                         )
                     }
 
@@ -702,7 +746,9 @@ fun GlobalSearchScreen(
                             onReportClick = { onReportPost(post) },
                             onDeleteClick = { onDeletePost(post.id) },
                             onEditClick = { onEditPost(post) },
-                            onReportImageClick = { onReportPostImage(post) }
+                            onReportImageClick = { onReportPostImage(post) },
+                            firestoreDb = firestoreDb,
+                            onOpenVideoInReels = onOpenVideoInReels
                         )
                     }
                 }
@@ -862,7 +908,9 @@ private fun SearchUserCard(
 @Composable
 private fun SearchRoomCard(
     room: PrivateRoom,
-    onClick: () -> Unit
+    isMember: Boolean,
+    onClick: () -> Unit,
+    onJoinClick: () -> Unit
 ) {
     Card(
         modifier = Modifier
@@ -883,30 +931,67 @@ private fun SearchRoomCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(EmeraldGreenContainer),
+                    .background(if (room.publicRoom) RoyalBlueContainer else EmeraldGreenContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Groups,
+                    imageVector = if (room.publicRoom) Icons.Filled.Public else Icons.Filled.Lock,
                     contentDescription = null,
-                    tint = EmeraldGreen
+                    tint = if (room.publicRoom) RoyalBlue else EmeraldGreen
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = room.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = SlateText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (room.publicRoom) RoyalBlueContainer else EmeraldGreenContainer
+                    ) {
+                        Text(
+                            text = if (room.publicRoom) "عامة" else "خاصة",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (room.publicRoom) RoyalBlue else EmeraldGreen,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Text(
-                    text = room.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = SlateText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "غرفة ${room.subject} • الأستاذ ${room.teacherName} • ${room.memberIds.size} عضو",
+                    text = "${room.subject} • الأستاذ ${room.teacherName} • ${room.memberIds.size} عضو",
                     style = MaterialTheme.typography.bodySmall,
                     color = MutedSlate,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            if (isMember) {
+                OutlinedButton(
+                    onClick = onClick,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("search_room_open_${room.id}")
+                ) {
+                    Text("فتح", style = MaterialTheme.typography.labelMedium, color = EmeraldGreen)
+                }
+            } else if (room.publicRoom) {
+                Button(
+                    onClick = onJoinClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                    modifier = Modifier.testTag("search_room_join_${room.id}")
+                ) {
+                    Text("انضمام", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

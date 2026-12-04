@@ -23,6 +23,9 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,7 +93,9 @@ fun RoomDetailScreen(
     onReportImage: (RoomMessage) -> Unit = {},
     hasMoreOlder: Boolean = false,
     isLoadingOlder: Boolean = false,
-    onLoadOlder: () -> Unit = {}
+    onLoadOlder: () -> Unit = {},
+    onJoinPublicRoom: (PrivateRoom) -> Unit = {},
+    onToggleRoomVisibility: (PrivateRoom, Boolean) -> Unit = { _, _ -> }
 ) {
     var messageInput by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
@@ -101,6 +106,7 @@ fun RoomDetailScreen(
     val listState = rememberLazyListState()
 
     val room = (roomState as? UiState.Success)?.data
+    val isMember = room != null && currentUser.uid in room.memberIds
     val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
     val showLoadOlderHeader = hasMoreOlder && loadedMessages.size >= 20
     val latestMsgId = loadedMessages.lastOrNull()?.id
@@ -129,9 +135,12 @@ fun RoomDetailScreen(
                 TopAppBar(
                     title = {
                         MessengerTopBarHeader(
-                            title = room?.title ?: "غرفة الأستاذ",
-                            subtitle = if (room != null) "${room.subject} • ${room.memberIds.size} أعضاء" else "غرفة خاصة",
-                            icon = Icons.Filled.Groups
+                            title = room?.title ?: "مجموعة الأستاذ",
+                            subtitle = if (room != null) {
+                                val kind = if (room.publicRoom) "عامة" else "خاصة"
+                                "${room.subject} • $kind • ${room.memberIds.size} أعضاء"
+                            } else "مجموعة الأستاذ",
+                            icon = if (room?.publicRoom == true) Icons.Filled.Public else Icons.Filled.Groups
                         )
                     },
                     navigationIcon = {
@@ -145,6 +154,27 @@ fun RoomDetailScreen(
                     },
                     actions = {
                         if (room != null && room.teacherId == currentUser.uid) {
+                            OutlinedButton(
+                                onClick = { onToggleRoomVisibility(room, !room.publicRoom) },
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .testTag("toggle_room_visibility_button"),
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (room.publicRoom) Icons.Filled.Public else Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = if (room.publicRoom) RoyalBlue else EmeraldGreen,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = if (room.publicRoom) "عامة" else "خاصة",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (room.publicRoom) RoyalBlue else EmeraldGreen
+                                )
+                            }
                             OutlinedButton(
                                 onClick = { showAddStudentDialog = true },
                                 modifier = Modifier
@@ -166,14 +196,14 @@ fun RoomDetailScreen(
                                     color = EmeraldGreen
                                 )
                             }
-                        } else if (room != null && currentUser.uid in room.memberIds) {
+                        } else if (room != null && isMember) {
                             IconButton(
                                 onClick = { showLeaveRoomDialog = true },
                                 modifier = Modifier.testTag("leave_room_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                    contentDescription = "مغادرة الغرفة",
+                                    contentDescription = "مغادرة المجموعة",
                                     tint = DangerRed
                                 )
                             }
@@ -185,7 +215,7 @@ fun RoomDetailScreen(
             }
         },
         bottomBar = {
-            if (room != null && !isRestricted) {
+            if (room != null && isMember && !isRestricted) {
                 MessengerChatComposer(
                     value = messageInput,
                     onValueChange = { if (it.length <= 3000) messageInput = it },
@@ -212,7 +242,7 @@ fun RoomDetailScreen(
                         onSendMessage(room, "❤️", "", null) {}
                     }
                 )
-            } else if (isRestricted) {
+            } else if (isRestricted && isMember) {
                 Surface(
                     color = WarningAmberContainer,
                     shadowElevation = 4.dp,
@@ -250,7 +280,66 @@ fun RoomDetailScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            when (messagesState) {
+            if (room != null && !isMember) {
+                Card(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (room.publicRoom) Icons.Filled.Public else Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = if (room.publicRoom) RoyalBlue else DangerRed,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = room.title,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = SlateText
+                        )
+                        Text(
+                            text = "${room.subject} • الأستاذ ${room.teacherName} • ${room.memberIds.size} أعضاء",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedSlate
+                        )
+                        if (room.description.isNotBlank()) {
+                            Text(
+                                text = room.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SlateText
+                            )
+                        }
+                        if (room.publicRoom) {
+                            Button(
+                                onClick = { onJoinPublicRoom(room) },
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("room_detail_join_button")
+                            ) {
+                                Text("انضمام إلى المجموعة وبدء المحادثة")
+                            }
+                        } else {
+                            Text(
+                                text = "هذه الغرفة خاصة ولا يمكن دخولها إلا بإضافة من الأستاذ.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DangerRed
+                            )
+                        }
+                    }
+                }
+            } else when (messagesState) {
                 is UiState.Loading -> {
                     CircularProgressIndicator(
                         modifier = Modifier.align(Alignment.Center),
@@ -441,10 +530,14 @@ fun RoomDetailScreen(
     if (showLeaveRoomDialog && room != null) {
         AlertDialog(
             onDismissRequest = { showLeaveRoomDialog = false },
-            title = { Text("مغادرة الغرفة") },
+            title = { Text("مغادرة المجموعة") },
             text = {
                 Text(
-                    "هل تريد مغادرة غرفة «${room.title}»؟ يمكنك الانضمام مجدداً فقط إذا أعاد الأستاذ إضافتك.",
+                    if (room.publicRoom) {
+                        "هل تريد مغادرة مجموعة «${room.title}»؟ يمكنك إعادة الانضمام إليها لاحقاً من البحث."
+                    } else {
+                        "هل تريد مغادرة غرفة «${room.title}»؟ يمكنك الانضمام مجدداً فقط إذا أعاد الأستاذ إضافتك."
+                    },
                     color = MutedSlate
                 )
             },

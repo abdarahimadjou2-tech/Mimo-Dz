@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Arrangement
@@ -21,11 +22,13 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AdSettings
 import com.example.model.Announcement
@@ -79,6 +83,7 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SurfaceBackground
 import com.example.viewmodel.FeedTab
+import com.google.firebase.firestore.FirebaseFirestore
 
 enum class MainBottomTab(
     val labelAr: String,
@@ -86,6 +91,7 @@ enum class MainBottomTab(
     val unselectedIcon: ImageVector
 ) {
     HOME("الرئيسية", Icons.Filled.Home, Icons.Outlined.Home),
+    REELS("ريلز", Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle),
     ROOMS("غرف الأساتذة", Icons.Filled.Groups, Icons.Outlined.Groups),
     NOTIFICATIONS("الإشعارات", Icons.Filled.Notifications, Icons.Outlined.Notifications),
     PROFILE("حسابي", Icons.Filled.Person, Icons.Outlined.Person)
@@ -131,8 +137,10 @@ fun MainScreen(
     onLoadMorePosts: () -> Unit = {},
     // Rooms props
     roomsState: UiState<List<PrivateRoom>>,
+    publicRoomsState: UiState<List<PrivateRoom>> = UiState.Success(emptyList()),
     onOpenRoom: (String) -> Unit,
-    onCreateRoom: (String, String, String) -> Unit,
+    onCreateRoom: (String, String, String, Boolean) -> Unit,
+    onJoinPublicRoom: (PrivateRoom) -> Unit = {},
     // Notifications props
     notificationsState: UiState<List<AppNotification>>,
     onMarkAllNotificationsRead: (List<AppNotification>) -> Unit,
@@ -153,9 +161,23 @@ fun MainScreen(
     admobBannerEnabled: Boolean = false,
     admobBannerUnitId: String = AdSettings.DEFAULT_ADMOB_BANNER_UNIT_ID,
     admobNativeEnabled: Boolean = false,
-    admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID
+    admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID,
+    // Video & Reels props
+    firestoreDb: FirebaseFirestore? = null,
+    reelsState: UiState<List<Post>> = UiState.Success(emptyList()),
+    followingIds: Set<String> = emptySet(),
+    focusedReelPostId: String? = null,
+    onConsumeFocusedReelPostId: () -> Unit = {},
+    onOpenUploadReel: () -> Unit = onOpenCreatePost,
+    onOpenVideoInReels: (Post) -> Unit = {},
+    onDoubleTapLikeReel: (Post) -> Unit = onLikeClick,
+    onToggleFollow: (String) -> Unit = {}
 ) {
     var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
+
+    BackHandler(enabled = selectedBottomTab == MainBottomTab.REELS) {
+        onSelectBottomTab(MainBottomTab.HOME)
+    }
 
     LaunchedEffect(bannerAds, bannerRotateSeconds) {
         if (bannerAds.size > 1) {
@@ -171,11 +193,14 @@ fun MainScreen(
         (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     }
 
+    val isReelsTab = selectedBottomTab == MainBottomTab.REELS
+
     Scaffold(
-        containerColor = SurfaceBackground,
+        containerColor = if (isReelsTab) Color.Black else SurfaceBackground,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            Column {
+            if (!isReelsTab) {
+                Column {
                 TopAppBar(
                     title = {
                         MimoDzLogo(iconSize = 32.dp, compact = true)
@@ -257,11 +282,12 @@ fun MainScreen(
                 )
 
                 HorizontalDivider(color = DividerGray, thickness = 0.8.dp)
+                }
             }
         },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                if (bannerAds.isNotEmpty()) {
+                if (!isReelsTab && bannerAds.isNotEmpty()) {
                     val activeBanner = bannerAds[bannerIndex % bannerAds.size]
                     Crossfade(targetState = activeBanner, label = "bottom_banner_ad_rotation") { ad ->
                         SponsoredBannerAdStrip(
@@ -270,12 +296,15 @@ fun MainScreen(
                         )
                     }
                 }
-                if (admobBannerEnabled) {
+                if (!isReelsTab && admobBannerEnabled) {
                     AdMobBannerStrip(adUnitId = admobBannerUnitId)
                 }
-                HorizontalDivider(color = DividerGray, thickness = 0.8.dp)
+                HorizontalDivider(
+                    color = if (isReelsTab) Color.White.copy(alpha = 0.14f) else DividerGray,
+                    thickness = 0.8.dp
+                )
                 NavigationBar(
-                    containerColor = CardWhite,
+                    containerColor = if (isReelsTab) Color(0xFF0B0F17) else CardWhite,
                     tonalElevation = 2.dp,
                     windowInsets = WindowInsets.navigationBars
                 ) {
@@ -315,15 +344,16 @@ fun MainScreen(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                 ),
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = RoyalBlue,
-                            selectedTextColor = RoyalBlue,
-                            indicatorColor = RoyalBlueContainer,
-                            unselectedIconColor = MutedSlate,
-                            unselectedTextColor = MutedSlate
+                            selectedIconColor = if (isReelsTab) Color.White else RoyalBlue,
+                            selectedTextColor = if (isReelsTab) Color.White else RoyalBlue,
+                            indicatorColor = if (isReelsTab) EmeraldGreen.copy(alpha = 0.28f) else RoyalBlueContainer,
+                            unselectedIconColor = if (isReelsTab) Color.White.copy(alpha = 0.65f) else MutedSlate,
+                            unselectedTextColor = if (isReelsTab) Color.White.copy(alpha = 0.65f) else MutedSlate
                         )
                     )
                 }
@@ -368,17 +398,47 @@ fun MainScreen(
                         onReportPostImage = onReportPostImage,
                         onLoadMorePosts = onLoadMorePosts,
                         admobNativeEnabled = admobNativeEnabled,
-                        admobNativeUnitId = admobNativeUnitId
+                        admobNativeUnitId = admobNativeUnitId,
+                        firestoreDb = firestoreDb,
+                        onOpenVideoInReels = onOpenVideoInReels,
+                        onOpenCreateReel = onOpenUploadReel
                     )
+                }
+
+                MainBottomTab.REELS -> {
+                    val safeDb = firestoreDb
+                    if (safeDb != null) {
+                        ReelsScreen(
+                            currentUser = currentUser,
+                            reelsState = reelsState,
+                            firestoreDb = safeDb,
+                            likedPostIds = likedPostIds,
+                            bookmarkedPostIds = bookmarkedPostIds,
+                            followingIds = followingIds,
+                            focusedPostId = focusedReelPostId,
+                            onConsumeFocusedPostId = onConsumeFocusedReelPostId,
+                            onOpenUploadReel = onOpenUploadReel,
+                            onAuthorClick = onAuthorClick,
+                            onLikeClick = onLikeClick,
+                            onDoubleTapLike = onDoubleTapLikeReel,
+                            onCommentClick = onCommentClick,
+                            onBookmarkClick = onBookmarkClick,
+                            onToggleFollow = onToggleFollow,
+                            onReportClick = onReportPost,
+                            onDeleteClick = onDeletePost
+                        )
+                    }
                 }
 
                 MainBottomTab.ROOMS -> {
                     RoomsScreen(
                         currentUser = currentUser,
                         roomsState = roomsState,
+                        publicRoomsState = publicRoomsState,
                         onOpenRoom = onOpenRoom,
                         onOpenGeneralChat = onOpenGeneralChat,
                         onCreateRoom = onCreateRoom,
+                        onJoinPublicRoom = onJoinPublicRoom,
                         onOpenTeacherGroup = onOpenTeacherGroup
                     )
                 }
@@ -416,7 +476,9 @@ fun MainScreen(
                         onEditClick = onEditPost,
                         onDeleteClick = onDeletePost,
                         onLoadBookmarks = onLoadBookmarks,
-                        onReportPostImage = onReportPostImage
+                        onReportPostImage = onReportPostImage,
+                        firestoreDb = firestoreDb,
+                        onOpenVideoInReels = onOpenVideoInReels
                     )
                 }
             }

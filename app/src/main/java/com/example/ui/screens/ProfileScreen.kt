@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
@@ -106,6 +107,7 @@ import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.VerifiedTeacherBadge
 import com.example.util.rememberAsyncBase64Bitmap
+import com.google.firebase.firestore.FirebaseFirestore
 
 @Composable
 fun ProfileScreen(
@@ -138,7 +140,9 @@ fun ProfileScreen(
     isBlockedByPeer: Boolean = false,
     onToggleBlock: () -> Unit = {},
     onReportUser: () -> Unit = {},
-    onReportPostImage: (Post) -> Unit = {}
+    onReportPostImage: (Post) -> Unit = {},
+    firestoreDb: FirebaseFirestore? = null,
+    onOpenVideoInReels: ((Post) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -730,7 +734,9 @@ fun ProfileScreen(
                         InstagramPostGridTile(
                             post = post,
                             onClick = {
-                                if (post.imageBase64.isNotBlank()) {
+                                if (post.hasVideo() && onOpenVideoInReels != null) {
+                                    onOpenVideoInReels(post)
+                                } else if (post.imageBase64.isNotBlank()) {
                                     previewImagePost = post
                                 } else {
                                     onCommentClick(post)
@@ -761,7 +767,9 @@ fun ProfileScreen(
                         onDeleteClick = { onDeleteClick(post.id) },
                         onReportImageClick = if (post.allImages().isNotEmpty()) {
                             { onReportPostImage(post) }
-                        } else null
+                        } else null,
+                        firestoreDb = firestoreDb,
+                        onOpenVideoInReels = onOpenVideoInReels
                     )
                 }
             }
@@ -897,7 +905,10 @@ private fun InstagramPostGridTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = rememberAsyncBase64Bitmap(post.imageBase64)
+    val previewBase64 = remember(post.id, post.imageBase64, post.videoThumbnailBase64) {
+        post.imageBase64.ifBlank { post.videoThumbnailBase64 }
+    }
+    val bitmap = rememberAsyncBase64Bitmap(previewBase64)
     Card(
         modifier = modifier
             .aspectRatio(1f)
@@ -964,6 +975,36 @@ private fun InstagramPostGridTile(
                 )
             }
 
+            if (post.hasVideo()) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(99.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "فيديو",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        if (post.videoDurationSec > 0L) {
+                            Text(
+                                text = com.example.util.formatDurationSeconds(post.videoDurationSec),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+
             // Likes & comments overlay bottom
             Row(
                 modifier = Modifier
@@ -979,7 +1020,7 @@ private fun InstagramPostGridTile(
                     color = if (bitmap != null) Color.White else SlateText
                 )
                 Text(
-                    text = post.postType.ifBlank { "منشور" },
+                    text = if (post.isReelVideo()) "ريلز" else post.postType.ifBlank { "منشور" },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (bitmap != null) Color.White.copy(alpha = 0.9f) else MutedSlate
                 )

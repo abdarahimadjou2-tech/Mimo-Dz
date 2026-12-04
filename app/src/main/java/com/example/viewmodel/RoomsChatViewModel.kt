@@ -48,6 +48,17 @@ class RoomsChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val publicRoomsState: StateFlow<UiState<List<PrivateRoom>>> = repository.observePublicRooms()
+        .map<List<PrivateRoom>, UiState<List<PrivateRoom>>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المجموعات العامة"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     val conversationsState: StateFlow<UiState<List<DirectConversation>>> = repository.observeMyConversations()
         .map<List<DirectConversation>, UiState<List<DirectConversation>>> { UiState.Success(it) }
         .catch { error ->
@@ -59,6 +70,7 @@ class RoomsChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    private var currentUserProfile: UserProfile? = null
     private val _activeCohortId = MutableStateFlow("3AS_SCI")
     val activeCohortId: StateFlow<String> = _activeCohortId.asStateFlow()
 
@@ -294,10 +306,15 @@ class RoomsChatViewModel(
         _statusMessage.value = null
     }
 
-    fun setCohortId(cohortId: String) {
-        if (cohortId.isNotBlank()) {
-            _activeCohortId.value = cohortId
+    fun setCohortId(cohortId: String, profileOverride: UserProfile? = currentUserProfile) {
+        if (cohortId.isBlank()) return
+        val profile = profileOverride
+        if (profile != null && !profile.isTeacherRole && profile.cohortKey.isNotBlank() && cohortId != profile.cohortKey) {
+            _activeCohortId.value = profile.cohortKey
+            _statusMessage.value = "لا يمكنك الدخول إلى مجموعة مستوى أو شعبة أخرى"
+            return
         }
+        _activeCohortId.value = cohortId
     }
 
     fun setTeacherGroup(subject: String, cycle: String) {
@@ -307,6 +324,10 @@ class RoomsChatViewModel(
     }
 
     fun syncTeacherGroupFromProfile(profile: UserProfile) {
+        currentUserProfile = profile
+        if (!profile.isTeacherRole && profile.cohortKey.isNotBlank()) {
+            _activeCohortId.value = profile.cohortKey
+        }
         if (profile.isTeacherRole) {
             val subject = profile.subject.ifBlank { AlgerianData.subjects.first() }
             lockedTeacherSubject = subject
@@ -466,16 +487,50 @@ class RoomsChatViewModel(
         title: String,
         subject: String,
         description: String,
+        publicRoom: Boolean = false,
         onCreated: (String) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.createRoom(teacher, title, subject, description)
+            val res = repository.createRoom(teacher, title, subject, description, publicRoom)
             res.onSuccess { id ->
-                _statusMessage.value = "تم إنشاء الغرفة بنجاح"
+                _statusMessage.value = if (publicRoom) {
+                    "تم إنشاء المجموعة العامة بنجاح، ويمكن للتلاميذ إيجادها في البحث"
+                } else {
+                    "تم إنشاء الغرفة الخاصة بنجاح"
+                }
                 onCreated(id)
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "تعذر إنشاء الغرفة"
+                _statusMessage.value = it.localizedMessage ?: "تعذر إنشاء المجموعة"
             }
+        }
+    }
+
+    fun joinPublicRoom(roomId: String, onJoined: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.joinPublicRoom(roomId)
+                .onSuccess {
+                    _statusMessage.value = "تم انضمامك إلى المجموعة بنجاح"
+                    onJoined()
+                }
+                .onFailure {
+                    _statusMessage.value = it.localizedMessage ?: "تعذر الانضمام إلى المجموعة"
+                }
+        }
+    }
+
+    fun toggleRoomVisibility(roomId: String, publicRoom: Boolean) {
+        viewModelScope.launch {
+            repository.updateRoomVisibility(roomId, publicRoom)
+                .onSuccess {
+                    _statusMessage.value = if (publicRoom) {
+                        "أصبحت المجموعة عامة وتظهر للتلاميذ في البحث"
+                    } else {
+                        "أصبحت المجموعة خاصة (بالدعوة فقط)"
+                    }
+                }
+                .onFailure {
+                    _statusMessage.value = it.localizedMessage ?: "تعذر تحديث حالة المجموعة"
+                }
         }
     }
 
@@ -606,6 +661,10 @@ class RoomsChatViewModel(
         onSent: () -> Unit
     ) {
         val cohortId = _activeCohortId.value
+        if (!author.isTeacherRole && cohortId != author.cohortKey) {
+            _statusMessage.value = "لا يمكنك الإرسال إلا في مجموعة مستواك وشعبتك"
+            return
+        }
         val cleanText = content.trim().take(1500)
         if (cleanText.isEmpty() && imageBase64.isEmpty()) return
         if (imageBase64.length > 220_000) {

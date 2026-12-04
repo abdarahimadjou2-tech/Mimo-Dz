@@ -579,18 +579,21 @@ private fun MainNavHost(
     )
 
     LaunchedEffect(
+        currentUser.role,
         currentUser.cohortKey,
         currentUser.wilayaCode,
         currentUser.subject,
         currentUser.level
     ) {
         feedVm.syncProfileFilters(currentUser)
-        roomsChatVm.setCohortId(currentUser.cohortKey)
+        roomsChatVm.setCohortId(currentUser.cohortKey, currentUser)
         roomsChatVm.syncTeacherGroupFromProfile(currentUser)
     }
 
     var selectedBottomTab by remember { mutableStateOf(MainBottomTab.HOME) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
+    var createPostAsReelMode by remember { mutableStateOf(false) }
+    var focusedReelPostId by remember { mutableStateOf<String?>(null) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
     var pendingReport by remember { mutableStateOf<PendingReportTarget?>(null) }
     var showAppealDialog by remember { mutableStateOf(false) }
@@ -601,6 +604,7 @@ private fun MainNavHost(
     val selectedSubjectFilter by feedVm.selectedSubjectFilter.collectAsStateWithLifecycle()
     val activeCohortFilter by feedVm.activeCohortFilter.collectAsStateWithLifecycle()
     val feedState by feedVm.feedPostsState.collectAsStateWithLifecycle()
+    val reelsState by feedVm.reelsPostsState.collectAsStateWithLifecycle()
     val likedPostIds by feedVm.likedPostIds.collectAsStateWithLifecycle()
     val bookmarkedPostIds by feedVm.bookmarkedPostIds.collectAsStateWithLifecycle()
     val followingIds by feedVm.followingIds.collectAsStateWithLifecycle()
@@ -608,6 +612,7 @@ private fun MainNavHost(
     val blockedByMeIds by feedVm.blockedByMeIds.collectAsStateWithLifecycle()
     val blockedMeIds by feedVm.blockedMeIds.collectAsStateWithLifecycle()
     val isPublishing by feedVm.isPublishing.collectAsStateWithLifecycle()
+    val uploadProgress by feedVm.uploadProgress.collectAsStateWithLifecycle()
     val selectedPostForComments by feedVm.selectedPostForComments.collectAsStateWithLifecycle()
     val commentsState by feedVm.commentsState.collectAsStateWithLifecycle()
     val isSendingComment by feedVm.isSendingComment.collectAsStateWithLifecycle()
@@ -628,12 +633,14 @@ private fun MainNavHost(
     }
 
     val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
+    val publicRoomsState by roomsChatVm.publicRoomsState.collectAsStateWithLifecycle()
     val conversationsState by roomsChatVm.conversationsState.collectAsStateWithLifecycle()
 
     LaunchedEffect(
         currentUser,
         feedState,
         roomsState,
+        publicRoomsState,
         blockedByMeIds,
         blockedMeIds
     ) {
@@ -641,6 +648,7 @@ private fun MainNavHost(
             profile = currentUser,
             feedPosts = (feedState as? UiState.Success)?.data.orEmpty(),
             rooms = (roomsState as? UiState.Success)?.data.orEmpty(),
+            publicRooms = (publicRoomsState as? UiState.Success)?.data.orEmpty(),
             blockedIds = blockedByMeIds + blockedMeIds
         )
     }
@@ -844,6 +852,9 @@ private fun MainNavHost(
                 selectedBottomTab = selectedBottomTab,
                 onSelectBottomTab = { tab ->
                     if (tab != selectedBottomTab) {
+                        if (tab == MainBottomTab.REELS) {
+                            focusedReelPostId = null
+                        }
                         selectedBottomTab = tab
                         maybeTriggerInterstitial()
                     }
@@ -876,7 +887,10 @@ private fun MainNavHost(
                         }
                     }
                 },
-                onOpenCreatePost = { showCreatePostSheet = true },
+                onOpenCreatePost = {
+                    createPostAsReelMode = false
+                    showCreatePostSheet = true
+                },
                 onOpenGeneralChat = {
                     navController.navigate(ROUTE_GENERAL_CHAT)
                     maybeTriggerInterstitial()
@@ -929,15 +943,23 @@ private fun MainNavHost(
                 onDeletePost = { postId -> feedVm.deletePost(postId) },
                 onLoadMorePosts = { feedVm.loadMorePosts() },
                 roomsState = roomsState,
+                publicRoomsState = publicRoomsState,
                 onOpenRoom = { roomId ->
                     roomsChatVm.openRoom(roomId)
                     navController.navigate("room_detail/$roomId")
                     maybeTriggerInterstitial()
                 },
-                onCreateRoom = { title, subject, desc ->
-                    roomsChatVm.createRoom(currentUser, title, subject, desc) { newRoomId ->
+                onCreateRoom = { title, subject, desc, publicRoom ->
+                    roomsChatVm.createRoom(currentUser, title, subject, desc, publicRoom) { newRoomId ->
                         roomsChatVm.openRoom(newRoomId)
                         navController.navigate("room_detail/$newRoomId")
+                    }
+                },
+                onJoinPublicRoom = { room ->
+                    roomsChatVm.joinPublicRoom(room.id) {
+                        roomsChatVm.openRoom(room.id)
+                        navController.navigate("room_detail/${room.id}")
+                        maybeTriggerInterstitial()
                     }
                 },
                 notificationsState = notificationsState,
@@ -974,7 +996,26 @@ private fun MainNavHost(
                 admobBannerEnabled = adSettings.admobEnabled && adSettings.admobBannerEnabled,
                 admobBannerUnitId = adSettings.effectiveBannerUnitId(),
                 admobNativeEnabled = adSettings.admobEnabled && adSettings.admobNativeEnabled,
-                admobNativeUnitId = adSettings.effectiveNativeUnitId()
+                admobNativeUnitId = adSettings.effectiveNativeUnitId(),
+                firestoreDb = feedVm.firestoreDb(),
+                reelsState = reelsState,
+                followingIds = followingIds,
+                focusedReelPostId = focusedReelPostId,
+                onConsumeFocusedReelPostId = { focusedReelPostId = null },
+                onOpenUploadReel = {
+                    createPostAsReelMode = true
+                    showCreatePostSheet = true
+                },
+                onOpenVideoInReels = { post ->
+                    focusedReelPostId = post.id
+                    selectedBottomTab = MainBottomTab.REELS
+                },
+                onDoubleTapLikeReel = { post ->
+                    if (post.id !in likedPostIds) {
+                        feedVm.toggleLike(post, currentUser)
+                    }
+                },
+                onToggleFollow = { targetUid -> feedVm.toggleFollow(currentUser, targetUid) }
             )
         }
 
@@ -1026,9 +1067,21 @@ private fun MainNavHost(
                     roomsChatVm.openRoom(roomId)
                     navController.navigate("room_detail/$roomId")
                 },
+                onJoinPublicRoom = { room ->
+                    roomsChatVm.joinPublicRoom(room.id) {
+                        roomsChatVm.openRoom(room.id)
+                        navController.navigate("room_detail/${room.id}")
+                    }
+                },
                 onOpenCohortChat = { cohortId ->
-                    roomsChatVm.setCohortId(cohortId)
-                    navController.navigate(ROUTE_GENERAL_CHAT)
+                    if (!currentUser.isTeacherRole && cohortId != currentUser.cohortKey) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("لا يمكنك الدخول إلى دردشة مستوى أو شعبة أخرى")
+                        }
+                    } else {
+                        roomsChatVm.setCohortId(cohortId, currentUser)
+                        navController.navigate(ROUTE_GENERAL_CHAT)
+                    }
                 },
                 onLikePost = { post -> feedVm.toggleLike(post, currentUser) },
                 onCommentPost = { post -> feedVm.openComments(post) },
@@ -1056,6 +1109,12 @@ private fun MainNavHost(
                         preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}",
                         imageBase64 = post.imageBase64
                     )
+                },
+                firestoreDb = feedVm.firestoreDb(),
+                onOpenVideoInReels = { post ->
+                    focusedReelPostId = post.id
+                    selectedBottomTab = MainBottomTab.REELS
+                    navController.popBackStack(ROUTE_MAIN, inclusive = false)
                 }
             )
         }
@@ -1139,7 +1198,13 @@ private fun MainNavHost(
                 },
                 hasMoreOlder = hasMoreOlderRoom,
                 isLoadingOlder = isLoadingOlderRoom,
-                onLoadOlder = { roomsChatVm.loadOlderRoomMessages(roomId) }
+                onLoadOlder = { roomsChatVm.loadOlderRoomMessages(roomId) },
+                onJoinPublicRoom = { room ->
+                    roomsChatVm.joinPublicRoom(room.id)
+                },
+                onToggleRoomVisibility = { room, makePublic ->
+                    roomsChatVm.toggleRoomVisibility(room.id, makePublic)
+                }
             )
         }
 
@@ -1149,12 +1214,18 @@ private fun MainNavHost(
             val hasMoreOlderCohort by roomsChatVm.hasMoreOlderCohort.collectAsStateWithLifecycle()
             val isLoadingOlderCohort by roomsChatVm.isLoadingOlderCohort.collectAsStateWithLifecycle()
 
+            LaunchedEffect(currentUser.role, currentUser.cohortKey, activeCohortId) {
+                if (!currentUser.isTeacherRole && currentUser.cohortKey.isNotBlank() && activeCohortId != currentUser.cohortKey) {
+                    roomsChatVm.setCohortId(currentUser.cohortKey, currentUser)
+                }
+            }
+
             GeneralChatScreen(
                 currentUser = currentUser,
                 activeCohortId = activeCohortId,
                 messagesState = cohortMessagesState,
                 onBack = { navController.popBackStack() },
-                onSelectCohort = { roomsChatVm.setCohortId(it) },
+                onSelectCohort = { roomsChatVm.setCohortId(it, currentUser) },
                 onSendMessage = { content, imageBase64, reply, onSent ->
                     roomsChatVm.sendCohortMessage(
                         author = currentUser,
@@ -1593,6 +1664,12 @@ private fun MainNavHost(
                                     preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}",
                                     imageBase64 = post.imageBase64
                                 )
+                            },
+                            firestoreDb = feedVm.firestoreDb(),
+                            onOpenVideoInReels = { post ->
+                                focusedReelPostId = post.id
+                                selectedBottomTab = MainBottomTab.REELS
+                                navController.popBackStack(ROUTE_MAIN, inclusive = false)
                             }
                         )
                     }
@@ -1717,9 +1794,14 @@ private fun MainNavHost(
         CreatePostSheet(
             currentUser = currentUser,
             isPublishing = isPublishing,
+            uploadProgress = uploadProgress,
             defaultGeneralAudience = selectedFeedTab == FeedTab.PUBLIC,
-            onDismiss = { showCreatePostSheet = false },
-            onPublish = { subjectTag, title, postType, content, imgs, targetCohortKey ->
+            defaultIsReelMode = createPostAsReelMode,
+            onDismiss = {
+                showCreatePostSheet = false
+                createPostAsReelMode = false
+            },
+            onPublish = { subjectTag, title, postType, content, imgs, targetCohortKey, videoResult, publishAsReel ->
                 feedVm.createPost(
                     author = currentUser,
                     subjectTag = subjectTag,
@@ -1727,9 +1809,15 @@ private fun MainNavHost(
                     postType = postType,
                     content = content,
                     imagesBase64 = imgs,
-                    targetCohortKey = targetCohortKey
+                    targetCohortKey = targetCohortKey,
+                    videoFile = videoResult?.outputFile,
+                    videoThumbnailBase64 = videoResult?.thumbnailBase64.orEmpty(),
+                    videoDurationSec = videoResult?.durationSec ?: 0L,
+                    videoSizeBytes = videoResult?.compressedBytes ?: 0L,
+                    reelPost = publishAsReel
                 ) {
                     showCreatePostSheet = false
+                    createPostAsReelMode = false
                 }
             }
         )

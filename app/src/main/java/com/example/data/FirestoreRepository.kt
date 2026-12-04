@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.content.Context
+import android.net.Uri
+import android.util.Base64
 import com.example.R
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
@@ -27,6 +29,7 @@ import com.example.model.TargetAudience
 import com.example.model.UploadedImageRecord
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.util.formatFileSizeAr
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -37,7 +40,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -48,13 +54,18 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.util.UUID
 import kotlin.random.Random
 
 class QueuedForModerationNotice(message: String) : Exception(message)
 
 data class DirectorySearchSnapshot(
     val users: List<UserProfile> = emptyList(),
-    val posts: List<Post> = emptyList()
+    val posts: List<Post> = emptyList(),
+    val publicRooms: List<PrivateRoom> = emptyList()
 )
 
 class FirestoreRepository(
@@ -64,6 +75,8 @@ class FirestoreRepository(
     private val moderationRepo = ModerationRepository(db, auth)
 
     fun moderation(): ModerationRepository = moderationRepo
+
+    fun firestoreDb(): FirebaseFirestore = db
 
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -435,6 +448,28 @@ class FirestoreRepository(
         )
     }
 
+    fun observeReelsPosts(limitCount: Long = 40L): Flow<List<Post>> = flow {
+        val uid = requireUserId()
+        val recentGlobalWindow = maxOf(limitCount * 3L, 120L).coerceAtMost(300L)
+        val recentVideos = observeRecentGlobalPosts(recentGlobalWindow)
+            .map { posts -> posts.filter { it.hasVideo() } }
+        val reelsScoped = db.collection("posts")
+            .whereEqualTo("reelPost", true)
+            .limit(limitCount)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    Post::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).filter { it.hasVideo() }
+            }
+        emitAll(
+            combine(recentVideos, reelsScoped) { recent, reels ->
+                sortPostsChronologically(recent + reels)
+            }.handleStreamErrors(OperationType.LIST, "posts", uid)
+        )
+    }
+
     fun observeUserPosts(authorUid: String): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
@@ -501,6 +536,115 @@ class FirestoreRepository(
         }
     }
 
+    suspend fun uploadCompressedVideo(
+        compressedFile: File,
+        isReel: Boolean,
+        onProgress: (Float) -> Unit
+    ): Result<String> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (!compressedFile.exists() || compressedFile.length() <= 0L) {
+            return Result.failure(IllegalArgumentException("ملف الفيديو المضغوط غير موجود"))
+        }
+        val targetId = "vid_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+        val scopeFolder = if (isReel) "reels" else "posts"
+
+        val storageAttempt = try {
+            val storageRef = FirebaseStorage.getInstance()
+                .reference
+                .child("videos/$scopeFolder/$uid/$targetId.mp4")
+            val metadata = StorageMetadata.Builder()
+                .setContentType("video/mp4")
+                .build()
+            val uploadTask = storageRef.putFile(Uri.fromFile(compressedFile), metadata)
+            uploadTask.addOnProgressListener { snap ->
+                val total = snap.totalByteCount
+                if (total > 0L) {
+                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.94f)
+                    onProgress(fraction)
+                }
+            }
+            uploadTask.await()
+            val downloadUrl = storageRef.downloadUrl.await().toString()
+            onProgress(1f)
+            Result.success(downloadUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+        if (storageAttempt.isSuccess) return storageAttempt
+
+        // Fallback to chunked Firestore video_blobs when Firebase Storage bucket is not yet enabled & compressed clip is <= 2.9 MB
+        val totalBytes = compressedFile.length()
+        if (totalBytes > 2_900_000L) {
+            val sizeLabel = formatFileSizeAr(totalBytes)
+            return Result.failure(
+                IllegalStateException(
+                    "حجم الفيديو ($sizeLabel) يتطلب تفعيل Firebase Storage من لوحة Firebase، أو استخدم خيار التوفير الذكي 480p لمقطع أقصر."
+                )
+            )
+        }
+
+        return try {
+            val blobRef = db.collection("video_blobs").document(targetId)
+            val chunkBinarySize = 500_000 // ~667 KB base64 (< 750 KB rules limit)
+            val chunks = withContext(Dispatchers.IO) {
+                val list = mutableListOf<String>()
+                FileInputStream(compressedFile).use { fis ->
+                    val buffer = ByteArray(chunkBinarySize)
+                    while (true) {
+                        val read = fis.read(buffer)
+                        if (read <= 0) break
+                        val slice = if (read == buffer.size) buffer else buffer.copyOf(read)
+                        list += Base64.encodeToString(slice, Base64.NO_WRAP)
+                    }
+                }
+                list
+            }
+            require(chunks.isNotEmpty() && chunks.size <= 8) {
+                "حجم الفيديو يتجاوز حد التخزين السريع (${chunks.size} أجزاء)"
+            }
+
+            onProgress(0.15f)
+            val batch = db.batch()
+            batch.set(
+                blobRef,
+                mapOf(
+                    "ownerUid" to uid,
+                    "totalChunks" to chunks.size.toLong(),
+                    "totalBytes" to totalBytes,
+                    "mimeType" to "video/mp4",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            chunks.forEachIndexed { idx, chunkB64 ->
+                batch.set(
+                    blobRef.collection("chunks").document(idx.toString()),
+                    mapOf(
+                        "ownerUid" to uid,
+                        "index" to idx.toLong(),
+                        "dataBase64" to chunkB64,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            onProgress(0.75f)
+            batch.commit().await()
+            onProgress(1f)
+            Result.success("firestore://video_blobs/$targetId")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "video_blobs/$targetId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun createPost(
         author: UserProfile,
         subjectTag: String,
@@ -509,7 +653,12 @@ class FirestoreRepository(
         content: String,
         imageBase64: String = "",
         imagesBase64: List<String> = emptyList(),
-        targetCohortKey: String = author.cohortKey
+        targetCohortKey: String = author.cohortKey,
+        videoUrl: String = "",
+        videoThumbnailBase64: String = "",
+        videoDurationSec: Long = 0L,
+        videoSizeBytes: Long = 0L,
+        reelPost: Boolean = false
     ): Result<Unit> {
         var docPath = "posts"
         return try {
@@ -518,8 +667,10 @@ class FirestoreRepository(
             val cleanTitle = title.trim().take(140)
             val cleanType = postType.trim().ifBlank { "ملخص" }.take(30)
             val cleanContent = content.trim().take(4000)
+            val cleanVideoUrl = videoUrl.trim().take(2048)
+            val cleanVideoThumb = videoThumbnailBase64.trim().take(180_000)
             val resolvedCohort = targetCohortKey.trim().ifBlank { author.cohortKey }
-            require(cleanContent.isNotEmpty()) { "لا يمكن نشر منشور فارغ" }
+            require(cleanContent.isNotEmpty() || cleanVideoUrl.isNotEmpty()) { "لا يمكن نشر منشور فارغ" }
 
             val normalizedImages = imagesBase64
                 .map { it.trim() }
@@ -574,6 +725,15 @@ class FirestoreRepository(
             }
             if (normalizedImages.isNotEmpty()) {
                 payload["imageListBase64"] = normalizedImages
+            }
+            if (cleanVideoUrl.isNotBlank()) {
+                payload["videoUrl"] = cleanVideoUrl
+                if (cleanVideoThumb.isNotBlank()) {
+                    payload["videoThumbnailBase64"] = cleanVideoThumb
+                }
+                payload["videoDurationSec"] = videoDurationSec.coerceIn(0L, 300L)
+                payload["videoSizeBytes"] = videoSizeBytes.coerceIn(0L, 60_000_000L)
+                payload["reelPost"] = reelPost
             }
 
             val batch = db.batch()
@@ -650,12 +810,16 @@ class FirestoreRepository(
         val path = "posts/$postId"
         return try {
             val uid = requireUserId()
+            val postRef = db.collection("posts").document(postId)
+            val postSnap = runCatching { postRef.get().await() }.getOrNull()
+            val videoUrl = postSnap?.getString("videoUrl").orEmpty()
+
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             val currentPostsCount = userSnap.getLong("postsCount") ?: 0L
 
             val batch = db.batch()
-            batch.delete(db.collection("posts").document(postId))
+            batch.delete(postRef)
             if (currentPostsCount > 0L) {
                 batch.update(
                     userRef,
@@ -666,6 +830,25 @@ class FirestoreRepository(
                 )
             }
             batch.commit().await()
+
+            // Best-effort cleanup of video asset
+            if (videoUrl.startsWith("firestore://video_blobs/")) {
+                val blobId = videoUrl.removePrefix("firestore://video_blobs/").trim()
+                if (blobId.isNotBlank()) {
+                    runCatching {
+                        val blobRef = db.collection("video_blobs").document(blobId)
+                        val chunks = blobRef.collection("chunks").get().await()
+                        val delBatch = db.batch()
+                        chunks.documents.forEach { delBatch.delete(it.reference) }
+                        delBatch.delete(blobRef)
+                        delBatch.commit().await()
+                    }
+                }
+            } else if (videoUrl.startsWith("https://", ignoreCase = true)) {
+                runCatching {
+                    FirebaseStorage.getInstance().getReferenceFromUrl(videoUrl).delete().await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -968,6 +1151,23 @@ class FirestoreRepository(
         )
     }
 
+    fun observePublicRooms(limitCount: Long = 80L): Flow<List<PrivateRoom>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("rooms")
+                .whereEqualTo("publicRoom", true)
+                .limit(limitCount.coerceIn(1L, 120L))
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        PrivateRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "rooms", uid)
+        )
+    }
+
     fun observeRoom(roomId: String): Flow<PrivateRoom?> = flow {
         val uid = requireUserId()
         val path = "rooms/$roomId"
@@ -990,7 +1190,8 @@ class FirestoreRepository(
         teacher: UserProfile,
         title: String,
         subject: String,
-        description: String
+        description: String,
+        publicRoom: Boolean = false
     ): Result<String> {
         var path = "rooms"
         return try {
@@ -1007,6 +1208,7 @@ class FirestoreRepository(
                     "title" to cleanTitle,
                     "subject" to lockedSubject,
                     "description" to description.trim().take(500),
+                    "publicRoom" to publicRoom,
                     "teacherId" to uid,
                     "teacherName" to teacher.fullName,
                     "memberIds" to listOf(uid),
@@ -1019,6 +1221,57 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinPublicRoom(roomId: String): Result<Unit> {
+        val path = "rooms/$roomId"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("rooms").document(roomId)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalArgumentException("لم يتم العثور على المجموعة"))
+            }
+            val isPublic = snap.getBoolean("publicRoom") == true
+            val currentMembers = (snap.get("memberIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            if (uid in currentMembers) {
+                return Result.success(Unit)
+            }
+            if (!isPublic) {
+                return Result.failure(IllegalStateException("هذه المجموعة خاصة ولا يمكن الانضمام إليها إلا بإضافة من الأستاذ"))
+            }
+            docRef.update(
+                mapOf(
+                    "memberIds" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateRoomVisibility(roomId: String, publicRoom: Boolean): Result<Unit> {
+        val path = "rooms/$roomId"
+        return try {
+            requireUserId()
+            db.collection("rooms").document(roomId).update(
+                mapOf(
+                    "publicRoom" to publicRoom,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1334,6 +1587,9 @@ class FirestoreRepository(
         val path = "cohort_chats/$cohortId/messages"
         return try {
             val uid = requireUserId()
+            if (!author.isTeacherRole && !cohortId.startsWith("TG_") && cohortId != author.cohortKey) {
+                return Result.failure(IllegalStateException("لا يمكنك إرسال رسائل خارج مجموعة مستواك وشعبتك"))
+            }
             val clean = content.trim().take(1500)
             require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
@@ -2739,12 +2995,30 @@ class FirestoreRepository(
                     }.getOrDefault(emptyList())
                 }
 
+                val publicRoomsDef = async {
+                    runCatching {
+                        db.collection("rooms")
+                            .whereEqualTo("publicRoom", true)
+                            .limit(80L)
+                            .get()
+                            .await()
+                            .toObjects(PrivateRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    }.getOrDefault(emptyList())
+                }
+
                 val mergedUsers = (teachersDef.await() + wilayaUsersDef.await() + recentUsersDef.await())
                     .filter { it.uid.isNotBlank() && !it.suspended }
                     .distinctBy { it.uid }
 
                 val mergedPosts = sortPostsChronologically(recentPostsDef.await())
-                Result.success(DirectorySearchSnapshot(users = mergedUsers, posts = mergedPosts))
+                Result.success(
+                    DirectorySearchSnapshot(
+                        users = mergedUsers,
+                        posts = mergedPosts,
+                        publicRooms = publicRoomsDef.await()
+                    )
+                )
             }
         } catch (e: CancellationException) {
             throw e

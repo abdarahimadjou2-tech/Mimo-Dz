@@ -113,6 +113,11 @@ data class Post(
     val content: String = "",
     val imageBase64: String = "",
     val imageListBase64: List<String> = emptyList(),
+    val videoUrl: String = "",
+    val videoThumbnailBase64: String = "",
+    val videoDurationSec: Long = 0L,
+    val videoSizeBytes: Long = 0L,
+    val reelPost: Boolean = false,
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -127,6 +132,10 @@ data class Post(
             if (single.isNotBlank()) listOf(single) else emptyList()
         }
     }
+
+    fun hasVideo(): Boolean = videoUrl.trim().isNotBlank()
+
+    fun isReelVideo(): Boolean = hasVideo() && reelPost
 }
 
 @Keep
@@ -149,12 +158,15 @@ data class PrivateRoom(
     val title: String = "",
     val subject: String = "",
     val description: String = "",
+    val publicRoom: Boolean = false,
     val teacherId: String = "",
     val teacherName: String = "",
     val memberIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isPublic(): Boolean = publicRoom
+}
 
 @Keep
 @IgnoreExtraProperties

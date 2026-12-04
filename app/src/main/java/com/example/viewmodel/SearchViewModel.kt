@@ -36,6 +36,7 @@ data class GlobalSearchUiState(
     val isRemoteSearching: Boolean = false,
     val recentSearches: List<String> = emptyList(),
     val suggestedUsers: List<UserProfile> = emptyList(),
+    val suggestedPublicRooms: List<PrivateRoom> = emptyList(),
     val matchedTeachers: List<UserProfile> = emptyList(),
     val matchedStudents: List<UserProfile> = emptyList(),
     val matchedPosts: List<Post> = emptyList(),
@@ -70,10 +71,12 @@ class SearchViewModel(
 
     private var directoryUsers: List<UserProfile> = emptyList()
     private var directoryPosts: List<Post> = emptyList()
+    private var directoryPublicRooms: List<PrivateRoom> = emptyList()
     private var liveExtraUsers: List<UserProfile> = emptyList()
     private var liveExtraPosts: List<Post> = emptyList()
     private var externalFeedPosts: List<Post> = emptyList()
     private var externalRooms: List<PrivateRoom> = emptyList()
+    private var livePublicRooms: List<PrivateRoom> = emptyList()
     private var blockedUidSet: Set<String> = emptySet()
     private var currentProfile: UserProfile? = null
     private var hasLoadedInitialDirectory = false
@@ -84,17 +87,20 @@ class SearchViewModel(
         profile: UserProfile,
         feedPosts: List<Post>,
         rooms: List<PrivateRoom>,
+        publicRooms: List<PrivateRoom> = emptyList(),
         blockedIds: Set<String>
     ) {
         val blockedChanged = blockedUidSet != blockedIds
-        val roomsChanged = externalRooms != rooms
+        val roomsChanged = externalRooms != rooms || livePublicRooms != publicRooms
         val postsChanged = externalFeedPosts != feedPosts
+        val profileChanged = currentProfile != profile
         currentProfile = profile
         blockedUidSet = blockedIds
         externalRooms = rooms
+        livePublicRooms = publicRooms
         externalFeedPosts = feedPosts
 
-        if (blockedChanged || roomsChanged || postsChanged) {
+        if (blockedChanged || roomsChanged || postsChanged || profileChanged) {
             recomputeResults()
         }
     }
@@ -110,6 +116,7 @@ class SearchViewModel(
                 hasLoadedInitialDirectory = true
                 directoryUsers = snapshot.users
                 directoryPosts = snapshot.posts
+                directoryPublicRooms = snapshot.publicRooms
                 _uiState.update { it.copy(isInitialLoading = false) }
                 recomputeResults()
             }.onFailure { err ->
@@ -196,6 +203,15 @@ class SearchViewModel(
             .filter { it.id.isNotBlank() && it.authorId !in blocked }
             .distinctBy { it.id }
 
+        val allSearchableRooms = (externalRooms + livePublicRooms + directoryPublicRooms)
+            .filter { it.id.isNotBlank() && it.teacherId !in blocked && (it.publicRoom || currentUserId in it.memberIds) }
+            .distinctBy { it.id }
+
+        val suggestedPublicRooms = allSearchableRooms
+            .filter { it.publicRoom }
+            .sortedByDescending { it.memberIds.size }
+            .take(10)
+
         val suggested = buildSuggestedUsers(allUsers, profile)
         val rawQuery = _uiState.value.query.trim()
 
@@ -203,6 +219,7 @@ class SearchViewModel(
             _uiState.update {
                 it.copy(
                     suggestedUsers = suggested,
+                    suggestedPublicRooms = suggestedPublicRooms,
                     matchedTeachers = emptyList(),
                     matchedStudents = emptyList(),
                     matchedPosts = emptyList(),
@@ -237,12 +254,21 @@ class SearchViewModel(
                 .thenByDescending { it.first.createdAt?.nanoseconds ?: 0 }
         ).map { it.first }
 
-        val matchedRooms = externalRooms.mapNotNull { room ->
+        val matchedRooms = allSearchableRooms.mapNotNull { room ->
             val score = scoreRoomMatch(room, normQuery, tokens)
             if (score > 0) room to score else null
-        }.sortedByDescending { it.second }.map { it.first }
+        }.sortedWith(
+            compareByDescending<Pair<PrivateRoom, Int>> { it.second }
+                .thenByDescending { it.first.memberIds.size }
+        ).map { it.first }
 
-        val matchedCohorts = AlgerianData.allChatCohorts.mapNotNull { cohort ->
+        // Strict student cohort isolation: students may ONLY see/enter their own cohortKey
+        val searchableCohorts = if (profile != null && !profile.isTeacherRole) {
+            AlgerianData.allChatCohorts.filter { it.id == profile.cohortKey }
+        } else {
+            AlgerianData.allChatCohorts
+        }
+        val matchedCohorts = searchableCohorts.mapNotNull { cohort ->
             val haystack = normalizeForSearch("${cohort.id} ${cohort.labelAr} دردشه عامه شعبه")
             val score = scoreGenericMatch(
                 primaryText = normalizeForSearch(cohort.labelAr),
@@ -256,6 +282,7 @@ class SearchViewModel(
         _uiState.update {
             it.copy(
                 suggestedUsers = suggested,
+                suggestedPublicRooms = suggestedPublicRooms,
                 matchedTeachers = teachers,
                 matchedStudents = students,
                 matchedPosts = matchedPosts,
