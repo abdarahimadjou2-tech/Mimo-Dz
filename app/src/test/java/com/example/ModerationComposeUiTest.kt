@@ -143,7 +143,7 @@ class ModerationComposeUiTest {
                     roomsState = UiState.Success(emptyList()),
                     onOpenRoom = {},
                     onOpenGeneralChat = {},
-                    onCreateRoom = { _, _, _ -> },
+                    onCreateRoom = { _, _, _, _ -> },
                     onOpenTeacherGroup = {}
                 )
             }
