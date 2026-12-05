@@ -85,7 +85,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import com.example.model.AlgerianData
 import com.example.model.NotificationType
-import com.example.service.BackgroundMediaUploadService
 import com.example.service.MediaUploadCoordinator
 import com.example.service.VideoPublishRequest
 import com.example.ui.components.SponsoredInterstitialAdDialog
@@ -1939,7 +1938,7 @@ private fun MainNavHost(
                 }
             },
             onStartBackgroundVideoPublish = { subjectTag, title, postType, content, targetCohortKey, sourceUri, preset, precompressedResult, publishAsReel, pollQuestion, pollOptions, pollCorrectIndex ->
-                BackgroundMediaUploadService.enqueueVideoPost(
+                MediaUploadCoordinator.enqueueVideoPost(
                     context = context,
                     request = VideoPublishRequest(
                         jobId = UUID.randomUUID().toString(),
