@@ -4,6 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -43,6 +49,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -68,6 +75,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,8 +114,11 @@ import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.VerifiedTeacherBadge
+import com.example.util.ImageCompressionPreset
+import com.example.util.compressImageWithStats
 import com.example.util.rememberAsyncBase64Bitmap
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(
@@ -142,13 +153,38 @@ fun ProfileScreen(
     onReportUser: () -> Unit = {},
     onReportPostImage: (Post) -> Unit = {},
     firestoreDb: FirebaseFirestore? = null,
-    onOpenVideoInReels: ((Post) -> Unit)? = null
+    onOpenVideoInReels: ((Post) -> Unit)? = null,
+    onUpdateAvatar: (String) -> Unit = {},
+    onOpenFollowers: () -> Unit = {},
+    onOpenFollowing: () -> Unit = {},
+    onShowLikersClick: (Post) -> Unit = {},
+    onVotePoll: (Post, Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) }
     var isGridView by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
+    var showAvatarOptionsDialog by remember { mutableStateOf(false) }
+    var isProcessingAvatar by remember { mutableStateOf(false) }
     var previewImagePost by remember { mutableStateOf<Post?>(null) }
+
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isProcessingAvatar = true
+            scope.launch {
+                val compressed = compressImageWithStats(context, uri, ImageCompressionPreset.AVATAR)
+                isProcessingAvatar = false
+                if (compressed != null) {
+                    onUpdateAvatar(compressed.base64)
+                } else {
+                    Toast.makeText(context, "تعذر معالجة الصورة، جرب صورة أخرى", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val totalLikesEarned = remember(userPosts) {
         userPosts.sumOf { it.likesCount }
@@ -231,8 +267,35 @@ fun ProfileScreen(
                                 UserAvatar(
                                     fullName = profile.fullName,
                                     isTeacher = profile.verifiedTeacher,
-                                    size = 74.dp
+                                    size = 74.dp,
+                                    avatarBase64 = profile.avatarBase64,
+                                    online = profile.isCurrentlyOnline(),
+                                    onClick = if (isOwnProfile) {
+                                        { showAvatarOptionsDialog = true }
+                                    } else null
                                 )
+                                if (isOwnProfile) {
+                                    Surface(
+                                        color = RoyalBlue,
+                                        shape = CircleShape,
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .size(26.dp)
+                                            .border(2.dp, CardWhite, CircleShape)
+                                            .clickable { showAvatarOptionsDialog = true }
+                                            .testTag("change_avatar_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CameraAlt,
+                                                contentDescription = "تغيير الصورة الشخصية",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             Row(
@@ -241,8 +304,18 @@ fun ProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 InstagramStatColumn(label = "منشور", count = effectivePostsCount)
-                                InstagramStatColumn(label = "متابِع", count = profile.followersCount)
-                                InstagramStatColumn(label = "أتابع", count = profile.followingCount)
+                                InstagramStatColumn(
+                                    label = "متابِع",
+                                    count = profile.followersCount,
+                                    onClick = onOpenFollowers,
+                                    modifier = Modifier.testTag("profile_followers_stat")
+                                )
+                                InstagramStatColumn(
+                                    label = "أتابع",
+                                    count = profile.followingCount,
+                                    onClick = onOpenFollowing,
+                                    modifier = Modifier.testTag("profile_following_stat")
+                                )
                             }
                         }
 
@@ -413,6 +486,14 @@ fun ProfileScreen(
                                 ProfileHighlightCircle(
                                     icon = Icons.Filled.WorkspacePremium,
                                     label = if (profile.isTeacherRole) "أستاذ" else "تلميذ",
+                                    tint = VerifiedGold,
+                                    bg = VerifiedGoldContainer
+                                )
+                            }
+                            item {
+                                ProfileHighlightCircle(
+                                    icon = Icons.Filled.Star,
+                                    label = "${profile.studyPoints} نقطة",
                                     tint = VerifiedGold,
                                     bg = VerifiedGoldContainer
                                 )
@@ -769,7 +850,9 @@ fun ProfileScreen(
                             { onReportPostImage(post) }
                         } else null,
                         firestoreDb = firestoreDb,
-                        onOpenVideoInReels = onOpenVideoInReels
+                        onOpenVideoInReels = onOpenVideoInReels,
+                        onShowLikersClick = { onShowLikersClick(post) },
+                        onVotePoll = { idx -> onVotePoll(post, idx) }
                     )
                 }
             }
@@ -829,6 +912,50 @@ fun ProfileScreen(
         )
     }
 
+    if (showAvatarOptionsDialog && isOwnProfile) {
+        AlertDialog(
+            onDismissRequest = { if (!isProcessingAvatar) showAvatarOptionsDialog = false },
+            title = { Text("صورة الملف الشخصي") },
+            text = {
+                Text(
+                    text = "اختر صورة مناسبة ولائقة بالمنصة التعليمية. يتم فحص الصور آلياً لحماية التلاميذ والأساتذة.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MutedSlate
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isProcessingAvatar,
+                    onClick = {
+                        showAvatarOptionsDialog = false
+                        avatarPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                ) {
+                    Text(if (isProcessingAvatar) "جاري الفحص..." else "اختيار صورة")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (profile.avatarBase64.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                showAvatarOptionsDialog = false
+                                onUpdateAvatar("")
+                            }
+                        ) {
+                            Text("حذف الصورة", color = DangerRed)
+                        }
+                    }
+                    TextButton(onClick = { showAvatarOptionsDialog = false }) {
+                        Text("إلغاء")
+                    }
+                }
+            }
+        )
+    }
+
     previewImagePost?.let { post ->
         if (post.imageBase64.isNotBlank()) {
             FullscreenImageViewerDialog(
@@ -845,8 +972,19 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun InstagramStatColumn(label: String, count: Long) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun InstagramStatColumn(
+    label: String,
+    count: Long,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
         Text(
             text = count.toString(),
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),

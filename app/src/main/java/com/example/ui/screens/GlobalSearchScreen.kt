@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
@@ -92,6 +93,7 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
 import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
+import com.example.ui.theme.VerifiedGoldContainer
 import com.example.viewmodel.GlobalSearchUiState
 import com.example.viewmodel.SearchCategory
 import com.google.firebase.firestore.FirebaseFirestore
@@ -125,7 +127,9 @@ fun GlobalSearchScreen(
     onDeletePost: (String) -> Unit,
     onReportPostImage: (Post) -> Unit,
     firestoreDb: FirebaseFirestore? = null,
-    onOpenVideoInReels: ((Post) -> Unit)? = null
+    onOpenVideoInReels: ((Post) -> Unit)? = null,
+    onShowLikersClick: (Post) -> Unit = {},
+    onVotePoll: (Post, Int) -> Unit = { _, _ -> }
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -230,7 +234,10 @@ fun GlobalSearchScreen(
                         )
                     }
 
-                    if (uiState.query.isNotBlank()) {
+                    if (uiState.query.isNotBlank() ||
+                        uiState.category == SearchCategory.LEADERBOARD ||
+                        uiState.topScholars.isNotEmpty()
+                    ) {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -243,6 +250,7 @@ fun GlobalSearchScreen(
                                     SearchCategory.STUDENTS -> uiState.matchedStudents.size
                                     SearchCategory.POSTS -> uiState.matchedPosts.size
                                     SearchCategory.ROOMS -> uiState.totalSpacesCount
+                                    SearchCategory.LEADERBOARD -> uiState.topScholars.size
                                 }
                                 val selected = uiState.category == category
                                 FilterChip(
@@ -251,12 +259,16 @@ fun GlobalSearchScreen(
                                     modifier = Modifier.testTag("search_category_${category.name}"),
                                     label = {
                                         Text(
-                                            text = if (count > 0) "${category.labelAr} ($count)" else category.labelAr,
+                                            text = if (count > 0 && (uiState.query.isNotBlank() || category == SearchCategory.LEADERBOARD)) {
+                                                "${category.labelAr} ($count)"
+                                            } else {
+                                                category.labelAr
+                                            },
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         )
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = RoyalBlue,
+                                        selectedContainerColor = if (category == SearchCategory.LEADERBOARD) VerifiedGold else RoyalBlue,
                                         selectedLabelColor = Color.White,
                                         containerColor = InputBackground,
                                         labelColor = SlateText
@@ -318,7 +330,78 @@ fun GlobalSearchScreen(
                 }
             }
 
-            if (uiState.query.isBlank()) {
+            if (uiState.category == SearchCategory.LEADERBOARD) {
+                val cleanQuery = uiState.query.trim()
+                val displayedScholars = if (cleanQuery.isBlank()) {
+                    uiState.topScholars
+                } else {
+                    uiState.topScholars.filter {
+                        it.fullName.contains(cleanQuery, ignoreCase = true) ||
+                            it.subject.contains(cleanQuery, ignoreCase = true) ||
+                            it.wilayaName.contains(cleanQuery, ignoreCase = true) ||
+                            it.level.contains(cleanQuery, ignoreCase = true)
+                    }
+                }
+                item(key = "leaderboard_header") {
+                    Surface(
+                        color = VerifiedGoldContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.EmojiEvents,
+                                contentDescription = null,
+                                tint = VerifiedGold,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "لوحة شرف المتفوقين — MIMO DZ",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText
+                                )
+                                Text(
+                                    text = "اجمع النقاط عبر نشر الدروس والتلخيصات والتصويت في الاختبارات السريعة.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedSlate
+                                )
+                            }
+                        }
+                    }
+                }
+                if (displayedScholars.isEmpty()) {
+                    item(key = "leaderboard_empty") {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = CardWhite),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                text = "لا توجد نتائج مطابقة في لوحة المتفوقين حالياً.",
+                                modifier = Modifier.padding(18.dp),
+                                color = MutedSlate
+                            )
+                        }
+                    }
+                } else {
+                    items(
+                        count = displayedScholars.size,
+                        key = { idx -> "leader_${displayedScholars[idx].uid}" }
+                    ) { idx ->
+                        val person = displayedScholars[idx]
+                        LeaderboardUserCard(
+                            rank = idx + 1,
+                            user = person,
+                            isCurrentUser = person.uid == currentUser.uid,
+                            onClick = { onUserClick(person.uid) }
+                        )
+                    }
+                }
+            } else if (uiState.query.isBlank()) {
                 // Discovery view (Recent Searches + Quick Chips + Suggested People)
                 if (uiState.recentSearches.isNotEmpty()) {
                     item(key = "recent_header") {
@@ -548,6 +631,7 @@ fun GlobalSearchScreen(
                     SearchCategory.STUDENTS -> uiState.matchedStudents.isNotEmpty()
                     SearchCategory.POSTS -> uiState.matchedPosts.isNotEmpty()
                     SearchCategory.ROOMS -> uiState.totalSpacesCount > 0
+                    SearchCategory.LEADERBOARD -> uiState.topScholars.isNotEmpty()
                 }
 
                 if (!hasVisibleResultsInCategory && !uiState.isInitialLoading && !uiState.isRemoteSearching) {
@@ -748,7 +832,9 @@ fun GlobalSearchScreen(
                             onEditClick = { onEditPost(post) },
                             onReportImageClick = { onReportPostImage(post) },
                             firestoreDb = firestoreDb,
-                            onOpenVideoInReels = onOpenVideoInReels
+                            onOpenVideoInReels = onOpenVideoInReels,
+                            onShowLikersClick = { onShowLikersClick(post) },
+                            onVotePoll = { idx -> onVotePoll(post, idx) }
                         )
                     }
                 }
@@ -784,7 +870,9 @@ private fun SearchUserCard(
             UserAvatar(
                 fullName = user.fullName,
                 isTeacher = user.isTeacherRole,
-                size = 46.dp
+                size = 46.dp,
+                avatarBase64 = user.avatarBase64,
+                online = user.isCurrentlyOnline()
             )
 
             Column(
@@ -964,6 +1052,19 @@ private fun SearchRoomCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                    if (room.broadcastOnly) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = VerifiedGoldContainer
+                        ) {
+                            Text(
+                                text = "قناة بث",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF92400E),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = "${room.subject} • الأستاذ ${room.teacherName} • ${room.memberIds.size} عضو",
@@ -1054,6 +1155,101 @@ private fun SearchCohortCard(
                         color = MutedSlate
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaderboardUserCard(
+    rank: Int,
+    user: UserProfile,
+    isCurrentUser: Boolean,
+    onClick: () -> Unit
+) {
+    val rankColor = when (rank) {
+        1 -> VerifiedGold
+        2 -> Color(0xFF94A3B8)
+        3 -> Color(0xFFB45309)
+        else -> RoyalBlue
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("leaderboard_user_${user.uid}"),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isCurrentUser) RoyalBlueContainer.copy(alpha = 0.45f) else CardWhite
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = rankColor.copy(alpha = 0.16f),
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "#$rank",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = rankColor
+                    )
+                }
+            }
+            UserAvatar(
+                fullName = user.fullName,
+                isTeacher = user.isTeacherRole,
+                size = 44.dp,
+                avatarBase64 = user.avatarBase64,
+                online = user.isCurrentlyOnline()
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = user.fullName.ifBlank { "عضو MIMO DZ" },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = SlateText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (user.verifiedTeacher) {
+                        Icon(
+                            imageVector = Icons.Filled.Verified,
+                            contentDescription = "أستاذ موثق",
+                            tint = VerifiedGold,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = user.subtitleLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSlate,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = EmeraldGreenContainer
+            ) {
+                Text(
+                    text = "${user.studyPoints} نقطة",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = EmeraldGreen,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
         }
     }

@@ -84,7 +84,12 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import com.example.model.AlgerianData
+import com.example.model.NotificationType
+import com.example.service.BackgroundMediaUploadService
+import com.example.service.MediaUploadCoordinator
+import com.example.service.VideoPublishRequest
 import com.example.ui.components.SponsoredInterstitialAdDialog
+import com.example.ui.components.UserListBottomSheet
 import com.example.ui.components.findActivity
 import com.example.ui.components.rememberAdMobInterstitialController
 import com.example.ui.screens.AboutAndPrivacyScreen
@@ -127,6 +132,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 const val ROUTE_MAIN = "main"
 const val ROUTE_SEARCH = "global_search"
@@ -148,6 +154,12 @@ private data class PendingReportTarget(
     val preview: String,
     val imageBase64: String = ""
 )
+
+private sealed interface UserListSheetMode {
+    data class Likers(val post: Post) : UserListSheetMode
+    data class Followers(val uid: String, val name: String) : UserListSheetMode
+    data class Following(val uid: String, val name: String) : UserListSheetMode
+}
 
 @Composable
 fun AppNavigation() {
@@ -598,6 +610,27 @@ private fun MainNavHost(
     var pendingReport by remember { mutableStateOf<PendingReportTarget?>(null) }
     var showAppealDialog by remember { mutableStateOf(false) }
     var bookmarkedPosts by remember { mutableStateOf<List<Post>>(emptyList()) }
+    val uploadState by MediaUploadCoordinator.state.collectAsStateWithLifecycle()
+    var userListMode by remember { mutableStateOf<UserListSheetMode?>(null) }
+    var userListUsers by remember { mutableStateOf<List<UserProfile>>(emptyList()) }
+    var userListLoading by remember { mutableStateOf(false) }
+    var peerProfilesMap by remember { mutableStateOf<Map<String, UserProfile>>(emptyMap()) }
+
+    LaunchedEffect(userListMode) {
+        val mode = userListMode
+        if (mode == null) {
+            userListUsers = emptyList()
+            userListLoading = false
+        } else {
+            userListLoading = true
+            userListUsers = when (mode) {
+                is UserListSheetMode.Likers -> feedVm.loadPostLikers(mode.post.id)
+                is UserListSheetMode.Followers -> feedVm.loadFollowersProfiles(mode.uid)
+                is UserListSheetMode.Following -> feedVm.loadFollowingProfiles(mode.uid)
+            }
+            userListLoading = false
+        }
+    }
 
     val selectedFeedTab by feedVm.selectedTab.collectAsStateWithLifecycle()
     val searchQuery by feedVm.searchQuery.collectAsStateWithLifecycle()
@@ -654,6 +687,18 @@ private fun MainNavHost(
     }
     val unreadMessagesCount = remember(conversationsState, currentUser.uid) {
         (conversationsState as? UiState.Success)?.data?.count { currentUser.uid in it.unreadBy } ?: 0
+    }
+    LaunchedEffect(conversationsState, currentUser.uid) {
+        val convs = (conversationsState as? UiState.Success)?.data.orEmpty()
+        val peerUids = convs.mapNotNull { c ->
+            c.participantIds.firstOrNull { it != currentUser.uid }
+        }.distinct()
+        peerUids.filter { it !in peerProfilesMap }.forEach { uid ->
+            val fetched = feedVm.loadUserProfile(uid)
+            if (fetched != null) {
+                peerProfilesMap = peerProfilesMap + (uid to fetched)
+            }
+        }
     }
     val notificationsState by sessionVm.notificationsState.collectAsStateWithLifecycle()
     val allAnnouncements by sessionVm.announcementsState.collectAsStateWithLifecycle()
@@ -949,8 +994,8 @@ private fun MainNavHost(
                     navController.navigate("room_detail/$roomId")
                     maybeTriggerInterstitial()
                 },
-                onCreateRoom = { title, subject, desc, publicRoom ->
-                    roomsChatVm.createRoom(currentUser, title, subject, desc, publicRoom) { newRoomId ->
+                onCreateRoom = { title, subject, desc, publicRoom, broadcastOnly ->
+                    roomsChatVm.createRoom(currentUser, title, subject, desc, publicRoom, broadcastOnly) { newRoomId ->
                         roomsChatVm.openRoom(newRoomId)
                         navController.navigate("room_detail/$newRoomId")
                     }
@@ -964,6 +1009,49 @@ private fun MainNavHost(
                 },
                 notificationsState = notificationsState,
                 onMarkAllNotificationsRead = { sessionVm.markAllNotificationsRead(it) },
+                onNotificationClick = { notif ->
+                    if (!notif.read) {
+                        sessionVm.markAllNotificationsRead(listOf(notif))
+                    }
+                    when (notif.type) {
+                        NotificationType.ROOM_INVITE.name -> {
+                            val roomId = notif.referenceId
+                            if (roomId.isNotBlank()) {
+                                roomsChatVm.openRoom(roomId)
+                                navController.navigate("room_detail/$roomId")
+                            }
+                        }
+                        NotificationType.LIKE.name, NotificationType.COMMENT.name -> {
+                            val postId = notif.referenceId
+                            val allLoadedPosts = (feedState as? UiState.Success)?.data.orEmpty() +
+                                (reelsState as? UiState.Success)?.data.orEmpty() +
+                                ownPosts
+                            val matchedPost = allLoadedPosts.firstOrNull { it.id == postId }
+                            if (matchedPost != null) {
+                                if (matchedPost.isReelVideo()) {
+                                    focusedReelPostId = matchedPost.id
+                                    selectedBottomTab = MainBottomTab.REELS
+                                } else {
+                                    feedVm.openComments(matchedPost)
+                                }
+                            } else if (notif.actorId.isNotBlank() && notif.actorId != currentUser.uid) {
+                                navController.navigate("peer_profile/${notif.actorId}")
+                            }
+                        }
+                        NotificationType.FOLLOW.name -> {
+                            if (notif.actorId == currentUser.uid) {
+                                selectedBottomTab = MainBottomTab.PROFILE
+                            } else if (notif.actorId.isNotBlank()) {
+                                navController.navigate("peer_profile/${notif.actorId}")
+                            }
+                        }
+                        else -> {
+                            if (notif.actorId.isNotBlank() && notif.actorId != currentUser.uid) {
+                                navController.navigate("peer_profile/${notif.actorId}")
+                            }
+                        }
+                    }
+                },
                 ownPosts = ownPosts,
                 bookmarkedPosts = bookmarkedPosts,
                 onLoadBookmarks = {
@@ -985,6 +1073,13 @@ private fun MainNavHost(
                         cohortKey = currentUser.cohortKey,
                         bio = bio
                     )
+                },
+                onUpdateAvatar = { avatarB64 -> sessionVm.updateProfileAvatar(avatarB64) },
+                onOpenFollowers = {
+                    userListMode = UserListSheetMode.Followers(currentUser.uid, currentUser.fullName)
+                },
+                onOpenFollowing = {
+                    userListMode = UserListSheetMode.Following(currentUser.uid, currentUser.fullName)
                 },
                 onSignOut = onSignOut,
                 announcements = matchingAnnouncements,
@@ -1015,7 +1110,12 @@ private fun MainNavHost(
                         feedVm.toggleLike(post, currentUser)
                     }
                 },
-                onToggleFollow = { targetUid -> feedVm.toggleFollow(currentUser, targetUid) }
+                onToggleFollow = { targetUid -> feedVm.toggleFollow(currentUser, targetUid) },
+                onShowLikersClick = { post -> userListMode = UserListSheetMode.Likers(post) },
+                onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) },
+                onPostViewed = { post -> feedVm.recordPostView(post.id) },
+                uploadState = uploadState,
+                onDismissUploadStatus = { MediaUploadCoordinator.dismissStatus() }
             )
         }
 
@@ -1115,7 +1215,9 @@ private fun MainNavHost(
                     focusedReelPostId = post.id
                     selectedBottomTab = MainBottomTab.REELS
                     navController.popBackStack(ROUTE_MAIN, inclusive = false)
-                }
+                },
+                onShowLikersClick = { post -> userListMode = UserListSheetMode.Likers(post) },
+                onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) }
             )
         }
 
@@ -1204,6 +1306,9 @@ private fun MainNavHost(
                 },
                 onToggleRoomVisibility = { room, makePublic ->
                     roomsChatVm.toggleRoomVisibility(room.id, makePublic)
+                },
+                onToggleBroadcastMode = { room, broadcastOnly ->
+                    roomsChatVm.toggleRoomBroadcastMode(room.id, broadcastOnly)
                 }
             )
         }
@@ -1424,7 +1529,8 @@ private fun MainNavHost(
                     }
                 },
                 onOpenTeacherGroup = { navController.navigate(ROUTE_TEACHER_GROUP) },
-                mutualFollowerIds = followingIds.intersect(followerIds)
+                mutualFollowerIds = followingIds.intersect(followerIds),
+                peerProfiles = peerProfilesMap
             )
         }
 
@@ -1549,7 +1655,8 @@ private fun MainNavHost(
                 hasMoreOlder = hasMoreOlderDirect,
                 isLoadingOlder = isLoadingOlderDirect,
                 onLoadOlder = { roomsChatVm.loadOlderDirectMessages(convId) },
-                fallbackPeerUid = peerUid
+                fallbackPeerUid = peerUid,
+                peerProfile = peerProfilesMap[peerUid]
             )
         }
 
@@ -1670,7 +1777,15 @@ private fun MainNavHost(
                                 focusedReelPostId = post.id
                                 selectedBottomTab = MainBottomTab.REELS
                                 navController.popBackStack(ROUTE_MAIN, inclusive = false)
-                            }
+                            },
+                            onOpenFollowers = {
+                                userListMode = UserListSheetMode.Followers(loaded.uid, loaded.fullName)
+                            },
+                            onOpenFollowing = {
+                                userListMode = UserListSheetMode.Following(loaded.uid, loaded.fullName)
+                            },
+                            onShowLikersClick = { post -> userListMode = UserListSheetMode.Likers(post) },
+                            onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) }
                         )
                     }
                 }
@@ -1801,7 +1916,7 @@ private fun MainNavHost(
                 showCreatePostSheet = false
                 createPostAsReelMode = false
             },
-            onPublish = { subjectTag, title, postType, content, imgs, targetCohortKey, videoResult, publishAsReel ->
+            onPublish = { subjectTag, title, postType, content, imgs, targetCohortKey, videoResult, publishAsReel, pollQuestion, pollOptions, pollCorrectIndex ->
                 feedVm.createPost(
                     author = currentUser,
                     subjectTag = subjectTag,
@@ -1814,11 +1929,37 @@ private fun MainNavHost(
                     videoThumbnailBase64 = videoResult?.thumbnailBase64.orEmpty(),
                     videoDurationSec = videoResult?.durationSec ?: 0L,
                     videoSizeBytes = videoResult?.compressedBytes ?: 0L,
-                    reelPost = publishAsReel
+                    reelPost = publishAsReel,
+                    pollQuestion = pollQuestion,
+                    pollOptions = pollOptions,
+                    pollCorrectIndex = pollCorrectIndex
                 ) {
                     showCreatePostSheet = false
                     createPostAsReelMode = false
                 }
+            },
+            onStartBackgroundVideoPublish = { subjectTag, title, postType, content, targetCohortKey, sourceUri, preset, precompressedResult, publishAsReel, pollQuestion, pollOptions, pollCorrectIndex ->
+                BackgroundMediaUploadService.enqueueVideoPost(
+                    context = context,
+                    request = VideoPublishRequest(
+                        jobId = UUID.randomUUID().toString(),
+                        author = currentUser,
+                        subjectTag = subjectTag,
+                        title = title,
+                        postType = postType,
+                        content = content,
+                        targetCohortKey = targetCohortKey,
+                        sourceUri = sourceUri,
+                        preset = preset,
+                        precompressedResult = precompressedResult,
+                        publishAsReel = publishAsReel,
+                        pollQuestion = pollQuestion,
+                        pollOptions = pollOptions,
+                        pollCorrectIndex = pollCorrectIndex
+                    )
+                )
+                showCreatePostSheet = false
+                createPostAsReelMode = false
             }
         )
     }
@@ -1843,7 +1984,47 @@ private fun MainNavHost(
                     targetAuthorName = comment.authorName,
                     preview = comment.content
                 )
+            },
+            onAuthorClick = { uid ->
+                feedVm.closeComments()
+                if (uid == currentUser.uid) {
+                    selectedBottomTab = MainBottomTab.PROFILE
+                    if (activeRoute != ROUTE_MAIN) {
+                        navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                    }
+                } else {
+                    navController.navigate("peer_profile/$uid")
+                }
             }
+        )
+    }
+
+    userListMode?.let { mode ->
+        val (sheetTitle, emptyMsg) = when (mode) {
+            is UserListSheetMode.Likers -> "المتفاعلون مع المنشور" to "لا يوجد متفاعلون بعد"
+            is UserListSheetMode.Followers -> "متابعو ${mode.name}" to "لا يوجد متابعون حتى الآن"
+            is UserListSheetMode.Following -> "يتابعهم ${mode.name}" to "لا يتابع أحداً حتى الآن"
+        }
+        UserListBottomSheet(
+            title = sheetTitle,
+            users = userListUsers,
+            isLoading = userListLoading,
+            currentUserId = currentUser.uid,
+            followingIds = followingIds,
+            emptyMessage = emptyMsg,
+            onDismiss = { userListMode = null },
+            onUserClick = { uid ->
+                userListMode = null
+                if (uid == currentUser.uid) {
+                    selectedBottomTab = MainBottomTab.PROFILE
+                    if (activeRoute != ROUTE_MAIN) {
+                        navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                    }
+                } else {
+                    navController.navigate("peer_profile/$uid")
+                }
+            },
+            onToggleFollow = { uid -> feedVm.toggleFollow(currentUser, uid) }
         )
     }
 

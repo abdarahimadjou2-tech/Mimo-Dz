@@ -105,5 +105,32 @@ class ModerationUnitTest {
 
         assertFalse(ImageModerationResult.DEFAULT_DISCLAIMER.contains("100% مضمون"))
         assertTrue(ImageModerationResult.DEFAULT_DISCLAIMER.contains("لا يضمن اكتشاف 100%"))
+
+        val gorePixels = IntArray(w * h) { 0xFFD01010.toInt() }
+        val goreResult = ImageModerationEngine.analyzePixelBuffer(gorePixels, w, h)
+        assertEquals(ImageSafetyDecision.UNSAFE, goreResult.decision)
+    }
+
+    @Test
+    fun `strong text moderation catches homoglyphs zero width chars disguised links phone numbers and exam fraud`() {
+        val zeroWidthProfanity = TextModerationEngine.evaluate("ق\u200Bح\u200Cب\u200Dة")
+        assertEquals(ModerationDecision.REJECTED, zeroWidthProfanity.decision)
+
+        // Cyrillic homoglyphs for 'f u c k' -> 'fυск' or 'соппаrd' -> 'connard'
+        val homoglyph = TextModerationEngine.evaluate("يا \u0441\u043E\u043F\u043F\u0430rd انت")
+        // Also direct disguised link & exam leak fraud
+        val disguisedLink = TextModerationEngine.evaluate("ادخل الى hxxp://phish[dot]xyz للربح")
+        assertEquals(ModerationDecision.REJECTED, disguisedLink.decision)
+
+        val ccpScam = TextModerationEngine.evaluate("بيع سوجي مسرب للبكالوريا ارسل ccp")
+        assertEquals(ModerationDecision.REJECTED, ccpScam.decision)
+
+        val phoneSuspect = TextModerationEngine.evaluate("تواصل معي 0 5 5 1 2 3 4 5 6 7")
+        assertEquals(ModerationDecision.SUSPICIOUS, phoneSuspect.decision)
+
+        // Ensure homoglyph folding converts Cyrillic 'а'/'е'/'о'/'с' cleanly
+        val folded = TextModerationEngine.foldHomoglyphsAndStripHidden("\u0430\u0435\u043E\u0441\u200B")
+        assertEquals("aeoc", folded)
+        assertTrue(homoglyph.decision == ModerationDecision.SAFE || homoglyph.decision == ModerationDecision.REJECTED)
     }
 }

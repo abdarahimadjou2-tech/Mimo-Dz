@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoCall
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -58,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -110,11 +112,15 @@ fun ReelsScreen(
     onBookmarkClick: (String) -> Unit,
     onToggleFollow: (String) -> Unit,
     onReportClick: (Post) -> Unit,
-    onDeleteClick: (String) -> Unit
+    onDeleteClick: (String) -> Unit,
+    onShowLikersClick: (Post) -> Unit = {},
+    onPostViewed: (Post) -> Unit = {}
 ) {
     val context = LocalContext.current
     var activeFilter by remember { mutableStateOf(ReelsFilter.ALL) }
     var isMuted by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
+    val trackedViews = remember { mutableSetOf<String>() }
 
     val allVideos = remember(reelsState) {
         (reelsState as? UiState.Success)?.data.orEmpty().filter { it.hasVideo() }
@@ -144,6 +150,13 @@ fun ReelsScreen(
                 pagerState.scrollToPage(idx)
                 onConsumeFocusedPostId()
             }
+        }
+    }
+
+    LaunchedEffect(pagerState.currentPage, displayedReels) {
+        val currentPost = displayedReels.getOrNull(pagerState.currentPage)
+        if (currentPost != null && trackedViews.add(currentPost.id)) {
+            onPostViewed(currentPost)
         }
     }
 
@@ -278,6 +291,7 @@ fun ReelsScreen(
                                 isMuted = isMuted,
                                 useZoomResize = true,
                                 showBottomScrubber = true,
+                                playbackSpeed = playbackSpeed,
                                 onDoubleTap = {
                                     showHeartBurst = true
                                     if (!isLiked) onDoubleTapLike(post)
@@ -330,6 +344,7 @@ fun ReelsScreen(
                                         fullName = post.authorName,
                                         isTeacher = post.authorVerifiedTeacher,
                                         size = 46.dp,
+                                        avatarBase64 = post.authorAvatarBase64,
                                         onClick = { onAuthorClick(post.authorId) }
                                     )
                                     if (post.authorId != currentUser.uid && !isFollowing) {
@@ -359,6 +374,22 @@ fun ReelsScreen(
                                     onClick = { onLikeClick(post) },
                                     testTag = "reel_like_${post.id}"
                                 )
+                                if (post.likesCount > 0L) {
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .clickable { onShowLikersClick(post) }
+                                            .testTag("reel_likers_${post.id}")
+                                    ) {
+                                        Text(
+                                            text = "المتفاعلون",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
 
                                 ReelRailButton(
                                     icon = Icons.Outlined.ChatBubbleOutline,
@@ -510,6 +541,28 @@ fun ReelsScreen(
                                             )
                                         }
                                     }
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Visibility,
+                                                contentDescription = "المشاهدات",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = "${post.viewsCount}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
                                 }
 
                                 if (post.title.isNotBlank()) {
@@ -587,6 +640,35 @@ fun ReelsScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val speedLabel = when (playbackSpeed) {
+                    1.25f -> "1.25x"
+                    1.5f -> "1.5x"
+                    2f -> "2x"
+                    else -> "1x"
+                }
+                Surface(
+                    color = Color.Black.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable {
+                            playbackSpeed = when (playbackSpeed) {
+                                1f -> 1.25f
+                                1.25f -> 1.5f
+                                1.5f -> 2f
+                                else -> 1f
+                            }
+                        }
+                        .testTag("reels_speed_button")
+                ) {
+                    Text(
+                        text = speedLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                    )
+                }
+
                 Surface(
                     color = Color.Black.copy(alpha = 0.5f),
                     shape = CircleShape

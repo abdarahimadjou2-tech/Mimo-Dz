@@ -112,6 +112,42 @@ object ImageModerationEngine {
     }
 
     /**
+     * فحص صارم لصور الملف الشخصي: يرفض الصور التالفة أو المشبوهة أو ذات التعرّي/العنف الدموي مباشرة (Fail-Closed).
+     */
+    fun analyzeAvatarBase64(imageBase64: String): ImageModerationResult {
+        if (imageBase64.isBlank()) {
+            return ImageModerationResult(
+                decision = ImageSafetyDecision.SAFE,
+                skinRatio = 0f,
+                centralSkinRatio = 0f,
+                reasonAr = ""
+            )
+        }
+        val base = analyzeBase64(imageBase64)
+        return when {
+            base.decision == ImageSafetyDecision.UNSAFE -> base
+            base.reasonAr.contains("تعذر تحليل") || base.reasonAr.contains("المراجعة") && base.skinRatio == 0f -> {
+                base.copy(
+                    decision = ImageSafetyDecision.UNSAFE,
+                    reasonAr = "تعذر التحقق الآمن من صورة الملف الشخصي، يرجى اختيار صورة واضحة ولائقة."
+                )
+            }
+            base.skinRatio >= 0.45f || base.centralSkinRatio >= 0.55f -> {
+                base.copy(
+                    decision = ImageSafetyDecision.UNSAFE,
+                    reasonAr = "عذراً، تم رفض صورة الملف الشخصي لأنها قد تخالف قواعد الاحتشام والسلامة المدرسية."
+                )
+            }
+            else -> ImageModerationResult(
+                decision = ImageSafetyDecision.SAFE,
+                skinRatio = base.skinRatio,
+                centralSkinRatio = base.centralSkinRatio,
+                reasonAr = ""
+            )
+        }
+    }
+
+    /**
      * خوارزمية خالصة لتحليل مصفوفة البكسلات ARGB (قابلة للاختبار مباشرة عبر JUnit و Robolectric).
      */
     fun analyzePixelBuffer(pixels: IntArray, width: Int, height: Int): ImageModerationResult {
@@ -127,8 +163,13 @@ object ImageModerationEngine {
         var skinCount = 0
         var centralCount = 0
         var centralSkinCount = 0
+        var goreRedCount = 0
         var highSaturationVarCount = 0
         var prevLuma = -1
+
+        // شبكة 4x4 لاكتشاف التجمعات الكثيفة للجلد في منطقة واحدة (Bounding Cluster)
+        val cellTotals = IntArray(16)
+        val cellSkins = IntArray(16)
 
         val cMinX = (width * 0.2f).toInt()
         val cMaxX = (width * 0.8f).toInt()
@@ -136,7 +177,12 @@ object ImageModerationEngine {
         val cMaxY = (height * 0.8f).toInt()
 
         for (y in 0 until height) {
+            val rowBlock = ((y * 4) / height).coerceIn(0, 3)
             for (x in 0 until width) {
+                val colBlock = ((x * 4) / width).coerceIn(0, 3)
+                val cellIdx = rowBlock * 4 + colBlock
+                cellTotals[cellIdx]++
+
                 val pixel = pixels[y * width + x]
                 val r = (pixel shr 16) and 0xFF
                 val g = (pixel shr 8) and 0xFF
@@ -153,7 +199,10 @@ object ImageModerationEngine {
 
                 if (isSkinPixel(r, g, b)) {
                     skinCount++
+                    cellSkins[cellIdx]++
                     if (inCenter) centralSkinCount++
+                } else if (isGoreBloodPixel(r, g, b)) {
+                    goreRedCount++
                 }
             }
         }
@@ -161,10 +210,29 @@ object ImageModerationEngine {
         val total = pixels.size.toFloat().coerceAtLeast(1f)
         val skinRatio = skinCount / total
         val centralSkinRatio = if (centralCount > 0) centralSkinCount / centralCount.toFloat() else 0f
+        val goreRatio = goreRedCount / total
         val detailVariance = highSaturationVarCount / total
 
+        var denseSkinCells = 0
+        for (i in 0 until 16) {
+            val cellTotal = cellTotals[i].coerceAtLeast(1)
+            if (cellSkins[i] / cellTotal.toFloat() >= 0.85f) {
+                denseSkinCells++
+            }
+        }
+
+        // كشف محتوى دموي أو عنف بصري كثيف
+        if (goreRatio >= 0.38f && detailVariance < 0.28f) {
+            return ImageModerationResult(
+                decision = ImageSafetyDecision.UNSAFE,
+                skinRatio = skinRatio,
+                centralSkinRatio = centralSkinRatio,
+                reasonAr = "عذراً، تم رفض الصورة لأنها تبدو ذات طابع عنيف أو دموي غير مناسب للمنصة التعليمية."
+            )
+        }
+
         // إذا كانت الصورة ذات تباين نصي/ورقي عالٍ ولا يغلب عليها لون الجلد المتصل، فهي آمنة
-        if (skinRatio < 0.28f && centralSkinRatio < 0.34f) {
+        if (skinRatio < 0.28f && centralSkinRatio < 0.34f && denseSkinCells < 4) {
             return ImageModerationResult(
                 decision = ImageSafetyDecision.SAFE,
                 skinRatio = skinRatio,
@@ -173,9 +241,10 @@ object ImageModerationEngine {
             )
         }
 
-        // كشف كثافة جلد عالية جداً ومتركزة في المنتصف (تعرٍ محتمل بدرجة عالية)
+        // كشف كثافة جلد عالية جداً ومتركزة في المنتصف أو عدة مربعات متلاصقة (تعرٍ محتمل بدرجة عالية)
         val looksExplicit = (skinRatio >= 0.56f && centralSkinRatio >= 0.62f && detailVariance < 0.25f) ||
-            (skinRatio >= 0.68f && centralSkinRatio >= 0.55f)
+            (skinRatio >= 0.68f && centralSkinRatio >= 0.55f) ||
+            (denseSkinCells >= 8 && skinRatio >= 0.48f && centralSkinRatio >= 0.48f)
 
         return if (looksExplicit) {
             ImageModerationResult(
@@ -192,6 +261,10 @@ object ImageModerationEngine {
                 reasonAr = "تم وضع الصورة قيد المراجعة الإدارية لأنها مصنفة كحالة غير مؤكدة، ولن تظهر للمستلم إلا بعد الموافقة."
             )
         }
+    }
+
+    private fun isGoreBloodPixel(r: Int, g: Int, b: Int): Boolean {
+        return r >= 155 && g <= 42 && b <= 42 && (r - max(g, b)) >= 105
     }
 
     private fun isSkinPixel(r: Int, g: Int, b: Int): Boolean {

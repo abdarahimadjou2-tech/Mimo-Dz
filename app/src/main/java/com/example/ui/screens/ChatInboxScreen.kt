@@ -95,7 +95,8 @@ fun ChatInboxScreen(
     onStartChatWithUser: (UserProfile) -> Unit,
     onStartChatByShortId: (String) -> Unit,
     onOpenTeacherGroup: () -> Unit = {},
-    mutualFollowerIds: Set<String> = emptySet()
+    mutualFollowerIds: Set<String> = emptySet(),
+    peerProfiles: Map<String, UserProfile> = emptyMap()
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showNewChatDialog by remember { mutableStateOf(false) }
@@ -381,7 +382,9 @@ fun ChatInboxScreen(
                                 UserAvatar(
                                     fullName = peer.fullName,
                                     isTeacher = peer.verifiedTeacher,
-                                    size = 54.dp
+                                    size = 54.dp,
+                                    avatarBase64 = peer.avatarBase64,
+                                    online = peer.isCurrentlyOnline()
                                 )
                             }
                             Text(
@@ -518,8 +521,10 @@ fun ChatInboxScreen(
                     } else {
                         items(filteredConversations, key = { it.id }) { conv ->
                             val peerUid = conv.participantIds.firstOrNull { it != currentUser.uid }.orEmpty()
-                            val peerName = conv.participantNames[peerUid].orEmpty().ifBlank { "مستخدم MIMO DZ" }
-                            val peerVerified = conv.participantVerified[peerUid] == true
+                            val peerProfile = peerProfiles[peerUid]
+                            val peerName = peerProfile?.fullName?.takeIf { it.isNotBlank() }
+                                ?: conv.participantNames[peerUid].orEmpty().ifBlank { "مستخدم MIMO DZ" }
+                            val peerVerified = peerProfile?.verifiedTeacher ?: (conv.participantVerified[peerUid] == true)
                             val isUnread = currentUser.uid in conv.unreadBy
 
                             Row(
@@ -535,7 +540,9 @@ fun ChatInboxScreen(
                                     UserAvatar(
                                         fullName = peerName,
                                         isTeacher = peerVerified,
-                                        size = 54.dp
+                                        size = 54.dp,
+                                        avatarBase64 = peerProfile?.avatarBase64.orEmpty(),
+                                        online = peerProfile?.isCurrentlyOnline() == true
                                     )
                                 }
 
@@ -648,7 +655,9 @@ fun ChatInboxScreen(
                                 UserAvatar(
                                     fullName = peer.fullName,
                                     isTeacher = peer.verifiedTeacher,
-                                    size = 34.dp
+                                    size = 34.dp,
+                                    avatarBase64 = peer.avatarBase64,
+                                    online = peer.isCurrentlyOnline()
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(

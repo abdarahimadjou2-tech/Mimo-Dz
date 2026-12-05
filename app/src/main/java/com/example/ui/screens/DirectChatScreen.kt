@@ -93,7 +93,8 @@ fun DirectChatScreen(
     hasMoreOlder: Boolean = false,
     isLoadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
-    fallbackPeerUid: String = ""
+    fallbackPeerUid: String = "",
+    peerProfile: UserProfile? = null
 ) {
     var messageText by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
@@ -133,10 +134,19 @@ fun DirectChatScreen(
             Column {
                 TopAppBar(
                     title = {
+                        val peerOnline = peerProfile?.isCurrentlyOnline() == true
+                        val statusLabel = when {
+                            peerOnline && peerVerified -> "أستاذ موثق • متصل الآن"
+                            peerOnline -> "متصل الآن"
+                            peerVerified -> "أستاذ موثق"
+                            else -> "محادثة خاصة"
+                        }
                         MessengerTopBarHeader(
-                            title = peerName,
-                            subtitle = if (peerVerified) "أستاذ موثق • نشط الآن" else "محادثة خاصة • نشط",
+                            title = peerProfile?.fullName?.takeIf { it.isNotBlank() } ?: peerName,
+                            subtitle = statusLabel,
                             avatarName = peerName,
+                            avatarBase64 = peerProfile?.avatarBase64.orEmpty(),
+                            isOnline = peerOnline,
                             isVerifiedTeacher = peerVerified,
                             onClick = if (peerUid.isNotBlank()) {
                                 { onPeerProfileClick(peerUid) }
@@ -319,7 +329,9 @@ fun DirectChatScreen(
                             UserAvatar(
                                 fullName = peerName,
                                 isTeacher = peerVerified,
-                                size = 76.dp
+                                size = 76.dp,
+                                avatarBase64 = peerProfile?.avatarBase64.orEmpty(),
+                                online = peerProfile?.isCurrentlyOnline() == true
                             )
                             Text(
                                 text = peerName,
@@ -397,6 +409,8 @@ fun DirectChatScreen(
                                     timestampLabel = formatChatTimeAr(msg.createdAt),
                                     isMine = isMine,
                                     showAvatarAndHeader = isLastInGroup,
+                                    authorAvatarBase64 = if (isMine) currentUser.avatarBase64 else peerProfile?.avatarBase64.orEmpty(),
+                                    isAuthorOnline = !isMine && peerProfile?.isCurrentlyOnline() == true,
                                     reportButtonTag = "report_dm_msg_${msg.id}",
                                     onAuthorClick = if (!isMine && peerUid.isNotBlank()) {
                                         { onPeerProfileClick(peerUid) }

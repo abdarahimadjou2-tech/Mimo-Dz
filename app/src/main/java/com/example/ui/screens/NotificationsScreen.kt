@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,7 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
+import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.WarningAmberBorder
@@ -76,7 +78,8 @@ import com.example.util.AppNotificationHelper
 fun NotificationsScreen(
     notificationsState: UiState<List<AppNotification>>,
     announcements: List<Announcement>,
-    onMarkAllRead: (List<AppNotification>) -> Unit
+    onMarkAllRead: (List<AppNotification>) -> Unit,
+    onNotificationClick: (AppNotification) -> Unit = {}
 ) {
     val context = LocalContext.current
     var hasPermission by remember {
@@ -325,7 +328,10 @@ fun NotificationsScreen(
                                 else -> Triple(Icons.Filled.PersonAdd, RoyalBlue, RoyalBlueContainer)
                             }
                             Card(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNotificationClick(notif) }
+                                    .testTag("notification_card_${notif.id}"),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (notif.read) CardWhite else Color(0xFFE7F3FF)
@@ -338,13 +344,29 @@ fun NotificationsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Surface(
-                                        color = bg,
-                                        shape = CircleShape,
-                                        modifier = Modifier.size(42.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                                    Box(modifier = Modifier.size(46.dp)) {
+                                        UserAvatar(
+                                            fullName = notif.actorName.ifBlank { "م" },
+                                            isTeacher = false,
+                                            size = 42.dp,
+                                            avatarBase64 = notif.actorAvatarBase64
+                                        )
+                                        Surface(
+                                            color = bg,
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .border(1.5.dp, CardWhite, CircleShape)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = null,
+                                                    tint = tint,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     Column(modifier = Modifier.weight(1f)) {

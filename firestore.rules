@@ -138,6 +138,10 @@ service cloud.firestore {
              (!('cycle' in data) || isValidString(data.cycle, 0, 30)) &&
              (!('subject' in data) || isValidString(data.subject, 0, 60)) &&
              (!('bio' in data) || isValidString(data.bio, 0, 300)) &&
+             (!('avatarBase64' in data) || isValidString(data.avatarBase64, 0, 160000)) &&
+             (!('online' in data) || data.online is bool) &&
+             (!('lastActiveAtMs' in data) || (data.lastActiveAtMs is int && data.lastActiveAtMs >= 0)) &&
+             (!('studyPoints' in data) || (data.studyPoints is int && data.studyPoints >= 0)) &&
              data.followersCount is int && data.followersCount >= 0 &&
              data.followingCount is int && data.followingCount >= 0 &&
              data.postsCount is int && data.postsCount >= 0 &&
@@ -161,6 +165,7 @@ service cloud.firestore {
              isValidString(data.authorName, 1, 90) &&
              isValidString(data.authorShortId, 4, 16) &&
              data.authorVerifiedTeacher is bool &&
+             (!('authorAvatarBase64' in data) || isValidString(data.authorAvatarBase64, 0, 160000)) &&
              (!('authorSubject' in data) || isValidString(data.authorSubject, 0, 60)) &&
              (!('authorWilaya' in data) || isValidString(data.authorWilaya, 0, 60)) &&
              (!('authorLevel' in data) || isValidString(data.authorLevel, 0, 40)) &&
@@ -187,6 +192,18 @@ service cloud.firestore {
              (!('reelPost' in data) || data.reelPost is bool) &&
              data.likesCount is int && data.likesCount >= 0 &&
              data.commentsCount is int && data.commentsCount >= 0 &&
+             (!('viewsCount' in data) || (data.viewsCount is int && data.viewsCount >= 0)) &&
+             (!('pollQuestion' in data) || isValidString(data.pollQuestion, 0, 240)) &&
+             (!('pollOptions' in data) || (
+               data.pollOptions is list &&
+               (data.pollOptions.size() == 0 || (data.pollOptions.size() >= 2 && data.pollOptions.size() <= 4)) &&
+               (data.pollOptions.size() < 1 || isValidString(data.pollOptions[0], 1, 100)) &&
+               (data.pollOptions.size() < 2 || isValidString(data.pollOptions[1], 1, 100)) &&
+               (data.pollOptions.size() < 3 || isValidString(data.pollOptions[2], 1, 100)) &&
+               (data.pollOptions.size() < 4 || isValidString(data.pollOptions[3], 1, 100))
+             )) &&
+             (!('pollCorrectIndex' in data) || (data.pollCorrectIndex is int && data.pollCorrectIndex >= -1 && data.pollCorrectIndex <= 3)) &&
+             (!('pollVotes' in data) || (data.pollVotes is map && data.pollVotes.size() <= 1000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -196,6 +213,7 @@ service cloud.firestore {
              isValidId(data.authorId) &&
              isValidString(data.authorName, 1, 90) &&
              data.authorVerifiedTeacher is bool &&
+             (!('authorAvatarBase64' in data) || isValidString(data.authorAvatarBase64, 0, 160000)) &&
              (!('authorSubject' in data) || isValidString(data.authorSubject, 0, 60)) &&
              isValidString(data.content, 1, 1500) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
@@ -223,6 +241,7 @@ service cloud.firestore {
       return isValidId(data.targetUserId) &&
              isValidId(data.actorId) &&
              isValidString(data.actorName, 1, 90) &&
+             (!('actorAvatarBase64' in data) || isValidString(data.actorAvatarBase64, 0, 160000)) &&
              data.type in ['LIKE', 'COMMENT', 'FOLLOW', 'ROOM_INVITE'] &&
              isValidString(data.message, 1, 300) &&
              (!('referenceId' in data) || isValidString(data.referenceId, 0, 128)) &&
@@ -235,6 +254,7 @@ service cloud.firestore {
              isValidString(data.subject, 1, 60) &&
              (!('description' in data) || isValidString(data.description, 0, 500)) &&
              (!('publicRoom' in data) || data.publicRoom is bool) &&
+             (!('broadcastOnly' in data) || data.broadcastOnly is bool) &&
              isValidId(data.teacherId) &&
              isValidString(data.teacherName, 1, 90) &&
              data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 1000 &&
@@ -505,14 +525,15 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().uid == userId &&
                        incoming().keys().hasAll(['uid', 'shortId', 'firstName', 'lastName', 'role', 'verifiedTeacher', 'wilayaCode', 'wilayaName', 'cohortKey', 'followersCount', 'followingCount', 'postsCount', 'suspended', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'shortId', 'firstName', 'lastName', 'role', 'verifiedTeacher', 'wilayaCode', 'wilayaName', 'level', 'stream', 'cycle', 'subject', 'cohortKey', 'bio', 'followersCount', 'followingCount', 'postsCount', 'suspended', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'shortId', 'firstName', 'lastName', 'role', 'verifiedTeacher', 'wilayaCode', 'wilayaName', 'level', 'stream', 'cycle', 'subject', 'cohortKey', 'bio', 'avatarBase64', 'online', 'lastActiveAtMs', 'studyPoints', 'followersCount', 'followingCount', 'postsCount', 'suspended', 'createdAt', 'updatedAt']) &&
                        incoming().verifiedTeacher == (incoming().role == 'TEACHER') &&
                        incoming().suspended == false &&
                        isValidUserProfile(incoming()) && (
                          (request.auth.uid == userId &&
                           incoming().followersCount == 0 &&
                           incoming().followingCount == 0 &&
-                          incoming().postsCount == 0) ||
+                          incoming().postsCount == 0 &&
+                          (!('studyPoints' in incoming()) || incoming().studyPoints == 0)) ||
                          (isBootstrappedAdmin() && userId.matches('^dz_comm_.*'))
                        );
 
@@ -522,20 +543,31 @@ service cloud.firestore {
                        incoming().uid == existing().uid &&
                        incoming().shortId == existing().shortId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Action 1: Owner updates profile details
+                         // Action 1: Owner updates profile details and/or avatar
                          (request.auth.uid == userId &&
                           existing().suspended == false &&
                           incoming().role == existing().role &&
                           incoming().verifiedTeacher == existing().verifiedTeacher &&
                           incoming().suspended == existing().suspended &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'wilayaCode', 'wilayaName', 'level', 'stream', 'cycle', 'subject', 'cohortKey', 'bio', 'updatedAt'])) ||
-                         // Action 2: Owner updates postsCount or followingCount
+                          incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'wilayaCode', 'wilayaName', 'level', 'stream', 'cycle', 'subject', 'cohortKey', 'bio', 'avatarBase64', 'updatedAt'])) ||
+                         // Action 2: Owner updates postsCount, followingCount, and/or bounded monotonic studyPoints
                          (request.auth.uid == userId &&
                           existing().suspended == false &&
                           incoming().role == existing().role &&
                           incoming().verifiedTeacher == existing().verifiedTeacher &&
                           incoming().suspended == existing().suspended &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['postsCount', 'followingCount', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['postsCount', 'followingCount', 'studyPoints', 'updatedAt']) &&
+                          (!('studyPoints' in incoming()) || (
+                            incoming().studyPoints >= (('studyPoints' in existing()) ? existing().studyPoints : 0) &&
+                            incoming().studyPoints <= (('studyPoints' in existing()) ? existing().studyPoints : 0) + 25
+                          ))) ||
+                         // Action 2b: Owner updates online presence heartbeat
+                         (request.auth.uid == userId &&
+                          existing().suspended == false &&
+                          incoming().role == existing().role &&
+                          incoming().verifiedTeacher == existing().verifiedTeacher &&
+                          incoming().suspended == existing().suspended &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['online', 'lastActiveAtMs', 'updatedAt'])) ||
                          // Action 3: Peer increments/decrements followersCount atomically with /follows doc
                          (incoming().diff(existing()).affectedKeys().hasOnly(['followersCount']) &&
                           incoming().role == existing().role &&
@@ -586,7 +618,7 @@ service cloud.firestore {
                          incoming().targetUserId == userId &&
                          incoming().read == false &&
                          incoming().keys().hasAll(['targetUserId', 'actorId', 'actorName', 'type', 'message', 'read', 'createdAt']) &&
-                         incoming().keys().hasOnly(['targetUserId', 'actorId', 'actorName', 'type', 'message', 'referenceId', 'read', 'createdAt']) &&
+                         incoming().keys().hasOnly(['targetUserId', 'actorId', 'actorName', 'actorAvatarBase64', 'type', 'message', 'referenceId', 'read', 'createdAt']) &&
                          isValidNotification(incoming());
         allow update: if isSignedIn() &&
                          request.auth.uid == userId &&
@@ -623,11 +655,13 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(postId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'cohortKey', 'wilayaCode', 'subjectTag', 'content', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'title', 'postType', 'content', 'imageBase64', 'imageListBase64', 'videoUrl', 'videoThumbnailBase64', 'videoDurationSec', 'videoSizeBytes', 'reelPost', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorShortId', 'authorVerifiedTeacher', 'authorAvatarBase64', 'authorSubject', 'authorWilaya', 'authorLevel', 'authorStream', 'cohortKey', 'wilayaCode', 'subjectTag', 'title', 'postType', 'content', 'imageBase64', 'imageListBase64', 'videoUrl', 'videoThumbnailBase64', 'videoDurationSec', 'videoSizeBytes', 'reelPost', 'likesCount', 'commentsCount', 'viewsCount', 'pollQuestion', 'pollOptions', 'pollCorrectIndex', 'pollVotes', 'createdAt', 'updatedAt']) &&
                        isValidPost(incoming()) && (
                          (incoming().authorId == request.auth.uid &&
                           incoming().likesCount == 0 &&
                           incoming().commentsCount == 0 &&
+                          (!('viewsCount' in incoming()) || incoming().viewsCount == 0) &&
+                          (!('pollVotes' in incoming()) || incoming().pollVotes.size() == 0) &&
                           isNotSuspended() &&
                           !isMessagingRestricted(request.auth.uid)) ||
                          (isBootstrappedAdmin() && postId.matches('^dz_post_.*')) ||
@@ -653,6 +687,24 @@ service cloud.firestore {
                          // Action 3: Authenticated user increments commentsCount by 1
                          (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount']) &&
                           incoming().commentsCount == existing().commentsCount + 1) ||
+                         // Action 3b: Authenticated user votes on post poll/quiz (own UID key only)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['pollVotes']) &&
+                          'pollOptions' in existing() &&
+                          existing().pollOptions is list &&
+                          existing().pollOptions.size() >= 2 &&
+                          incoming().pollVotes is map &&
+                          (
+                            (!('pollVotes' in existing()) && incoming().pollVotes.keys().hasOnly([request.auth.uid])) ||
+                            ('pollVotes' in existing() && incoming().pollVotes.diff(existing().pollVotes).affectedKeys().hasOnly([request.auth.uid]))
+                          ) &&
+                          incoming().pollVotes[request.auth.uid] is int &&
+                          incoming().pollVotes[request.auth.uid] >= 0 &&
+                          incoming().pollVotes[request.auth.uid] < existing().pollOptions.size()) ||
+                         // Action 3c: Authenticated user increments viewsCount by 1
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount']) && (
+                           (!('viewsCount' in existing()) && incoming().viewsCount == 1) ||
+                           ('viewsCount' in existing() && incoming().viewsCount == existing().viewsCount + 1)
+                         )) ||
                          // Action 4: Admin override
                          isAdmin()
                        );
@@ -665,7 +717,7 @@ service cloud.firestore {
                          isValidId(commentId) &&
                          incoming().postId == postId &&
                          incoming().keys().hasAll(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
-                         incoming().keys().hasOnly(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorSubject', 'content', 'createdAt']) &&
+                         incoming().keys().hasOnly(['postId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorAvatarBase64', 'authorSubject', 'content', 'createdAt']) &&
                          isValidComment(incoming()) && (
                            (incoming().authorId == request.auth.uid && isNotSuspended() && !isMessagingRestricted(request.auth.uid)) ||
                            isAdmin()
@@ -676,7 +728,10 @@ service cloud.firestore {
 
     match /post_likes/{likeId} {
       allow get: if isSignedIn() && isValidId(likeId);
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        (request.query.limit != null && request.query.limit <= 100)
+      );
       allow create: if isSignedIn() &&
                        isValidId(likeId) &&
                        likeId == (incoming().postId + '_' + request.auth.uid) &&
@@ -689,7 +744,11 @@ service cloud.firestore {
 
     match /follows/{followId} {
       allow get: if isSignedIn() && isValidId(followId);
-      allow list: if isSignedIn() && (resource.data.followerId == request.auth.uid || resource.data.targetId == request.auth.uid);
+      allow list: if isSignedIn() && (
+        resource.data.followerId == request.auth.uid ||
+        resource.data.targetId == request.auth.uid ||
+        (request.query.limit != null && request.query.limit <= 100)
+      );
       allow create: if isSignedIn() &&
                        isValidId(followId) &&
                        followId == (request.auth.uid + '_' + incoming().targetId) &&
@@ -733,7 +792,7 @@ service cloud.firestore {
                        incoming().teacherId == request.auth.uid &&
                        (request.auth.uid in incoming().memberIds) &&
                        incoming().keys().hasAll(['title', 'subject', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['title', 'subject', 'description', 'publicRoom', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'subject', 'description', 'publicRoom', 'broadcastOnly', 'teacherId', 'teacherName', 'memberIds', 'createdAt', 'updatedAt']) &&
                        isValidRoom(incoming()) &&
                        isNotSuspended() &&
                        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER' &&
@@ -746,9 +805,9 @@ service cloud.firestore {
                        isValidRoom(incoming()) &&
                        incoming().teacherId == existing().teacherId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Teacher or admin manages room (can edit details, toggle publicRoom, manage members)
+                         // Teacher or admin manages room (can edit details, toggle publicRoom/broadcastOnly, manage members)
                          ((request.auth.uid == existing().teacherId || isAdmin()) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'publicRoom', 'memberIds', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'publicRoom', 'broadcastOnly', 'memberIds', 'updatedAt'])) ||
                          // Student/user self-joins a PUBLIC room (adds ONLY self to memberIds)
                          (existing().publicRoom == true &&
                           isNotSuspended() &&
@@ -782,7 +841,12 @@ service cloud.firestore {
                             (request.auth.uid in incoming().memberIds) &&
                             isNotSuspended() &&
                             !isMessagingRestricted(request.auth.uid) &&
-                            isRoomMember(roomId)) ||
+                            isRoomMember(roomId) &&
+                            (
+                              !('broadcastOnly' in get(/databases/$(database)/documents/rooms/$(roomId)).data) ||
+                              get(/databases/$(database)/documents/rooms/$(roomId)).data.broadcastOnly == false ||
+                              get(/databases/$(database)/documents/rooms/$(roomId)).data.teacherId == request.auth.uid
+                            )) ||
                            isAdmin()
                          );
         allow update: if isSignedIn() &&
@@ -1110,15 +1174,15 @@ service cloud.firestore {
 
     function isValidVideoBlob(data) {
       return isValidId(data.ownerUid) &&
-             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 8 &&
-             data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 4000000 &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 24 &&
+             data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 12582912 &&
              (!('mimeType' in data) || isValidString(data.mimeType, 0, 60)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidVideoBlobChunk(data) {
       return isValidId(data.ownerUid) &&
-             data.index is int && data.index >= 0 && data.index < 8 &&
+             data.index is int && data.index >= 0 && data.index < 24 &&
              isValidString(data.dataBase64, 1, 750000) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }

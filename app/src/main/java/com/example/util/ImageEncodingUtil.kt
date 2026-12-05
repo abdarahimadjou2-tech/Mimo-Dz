@@ -80,6 +80,20 @@ enum class ImageCompressionPreset(
         targetBytes = 34_000,
         startQuality = 68,
         minQuality = 22
+    ),
+    AVATAR(
+        labelAr = "صورة ملف شخصي عالية الوضوح",
+        maxDimension = 420,
+        targetBytes = 42_000,
+        startQuality = 82,
+        minQuality = 30
+    ),
+    AD_HD(
+        labelAr = "جودة فائقة للإعلانات",
+        maxDimension = 1280,
+        targetBytes = 145_000,
+        startQuality = 88,
+        minQuality = 40
     )
 }
 
@@ -158,6 +172,12 @@ private fun compressBitmapToTarget(
 
     val baos = ByteArrayOutputStream()
     var b64 = ""
+    val maxB64Limit = when (preset) {
+        ImageCompressionPreset.MULTI_LIGHT -> 125_000
+        ImageCompressionPreset.AVATAR -> 95_000
+        ImageCompressionPreset.AD_HD -> 212_000
+        else -> 205_000
+    }
     for (attempt in 0..4) {
         var quality = preset.startQuality
         baos.reset()
@@ -170,7 +190,6 @@ private fun compressBitmapToTarget(
         }
         val bytes = baos.toByteArray()
         b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        val maxB64Limit = if (preset == ImageCompressionPreset.MULTI_LIGHT) 125_000 else 205_000
         if (b64.length <= maxB64Limit) {
             val estimatedOrig = if (originalBytesHint > 0L) originalBytesHint else (current.width * current.height * 3L)
             return CompressedImageResult(

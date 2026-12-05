@@ -219,6 +219,17 @@ class SessionViewModel(
         }
     }
 
+    fun updateProfileAvatar(avatarBase64: String) {
+        viewModelScope.launch {
+            val result = repository.updateProfileAvatar(avatarBase64)
+            _actionMessage.value = if (result.isSuccess) {
+                if (avatarBase64.isBlank()) "تم حذف صورة الملف الشخصي" else "تم تحديث صورة الملف الشخصي بنجاح"
+            } else {
+                result.exceptionOrNull()?.localizedMessage ?: "تعذر تحديث صورة الملف الشخصي"
+            }
+        }
+    }
+
     fun markAllNotificationsRead(notifications: List<AppNotification>) {
         val unreadIds = notifications.filter { !it.read }.map { it.id }
         if (unreadIds.isEmpty()) return

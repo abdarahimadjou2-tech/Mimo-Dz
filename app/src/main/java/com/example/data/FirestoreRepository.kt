@@ -29,6 +29,8 @@ import com.example.model.TargetAudience
 import com.example.model.UploadedImageRecord
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.moderation.ImageModerationEngine
+import com.example.moderation.ImageSafetyDecision
 import com.example.util.formatFileSizeAr
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -339,6 +341,140 @@ class FirestoreRepository(
         }
     }
 
+    suspend fun updateUserPresence(online: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val path = "users/$uid"
+        return try {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "online" to online,
+                    "lastActiveAtMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfileAvatar(avatarBase64: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}"
+        return try {
+            val currentUid = requireUserId()
+            val cleanAvatar = avatarBase64.trim()
+            if (cleanAvatar.isNotBlank()) {
+                require(cleanAvatar.length <= 160_000) {
+                    "حجم صورة الملف الشخصي كبير جداً، يرجى اختيار صورة أصغر."
+                }
+                val moderation = withContext(Dispatchers.Default) {
+                    ImageModerationEngine.analyzeAvatarBase64(cleanAvatar)
+                }
+                if (moderation.decision != ImageSafetyDecision.SAFE) {
+                    return Result.failure(
+                        IllegalStateException(
+                            moderation.reasonAr.ifBlank {
+                                "عذراً، تم رفض صورة الملف الشخصي لأنها لا تطابق معايير الأمان."
+                            }
+                        )
+                    )
+                }
+            }
+            db.collection("users").document(currentUid).update(
+                mapOf(
+                    "avatarBase64" to cleanAvatar,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun fetchUserProfilesByIds(userIds: List<String>): List<UserProfile> {
+        val distinctIds = userIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        return coroutineScope {
+            distinctIds.map { id ->
+                async {
+                    runCatching {
+                        val snap = db.collection("users").document(id).get().await()
+                        if (snap.exists()) {
+                            snap.toObject(
+                                UserProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        } else null
+                    }.getOrNull()
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    suspend fun fetchPostLikerProfiles(postId: String, limitCount: Long = 80L): Result<List<UserProfile>> {
+        return try {
+            requireUserId()
+            if (postId.isBlank()) return Result.success(emptyList())
+            val snap = db.collection("post_likes")
+                .whereEqualTo("postId", postId)
+                .limit(limitCount.coerceIn(1L, 100L))
+                .get()
+                .await()
+            val uids = snap.documents.mapNotNull { it.getString("userId") }
+            Result.success(fetchUserProfilesByIds(uids))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "post_likes")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchFollowersProfiles(targetUid: String, limitCount: Long = 80L): Result<List<UserProfile>> {
+        return try {
+            requireUserId()
+            if (targetUid.isBlank()) return Result.success(emptyList())
+            val snap = db.collection("follows")
+                .whereEqualTo("targetId", targetUid)
+                .limit(limitCount.coerceIn(1L, 100L))
+                .get()
+                .await()
+            val uids = snap.documents.mapNotNull { it.getString("followerId") }
+            Result.success(fetchUserProfilesByIds(uids))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "follows")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchFollowingProfiles(followerUid: String, limitCount: Long = 80L): Result<List<UserProfile>> {
+        return try {
+            requireUserId()
+            if (followerUid.isBlank()) return Result.success(emptyList())
+            val snap = db.collection("follows")
+                .whereEqualTo("followerId", followerUid)
+                .limit(limitCount.coerceIn(1L, 100L))
+                .get()
+                .await()
+            val uids = snap.documents.mapNotNull { it.getString("targetId") }
+            Result.success(fetchUserProfilesByIds(uids))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "follows")
+            Result.failure(e)
+        }
+    }
+
     suspend fun findUserByShortId(rawShortId: String): Result<ShortIdEntry?> {
         val normalized = rawShortId.trim().removePrefix("#").uppercase()
         val path = "short_ids/$normalized"
@@ -579,20 +715,20 @@ class FirestoreRepository(
 
         if (storageAttempt.isSuccess) return storageAttempt
 
-        // Fallback to chunked Firestore video_blobs when Firebase Storage bucket is not yet enabled & compressed clip is <= 2.9 MB
+        // Fallback to chunked Firestore video_blobs when Firebase Storage bucket is not yet enabled & compressed clip is <= 10.5 MB
         val totalBytes = compressedFile.length()
-        if (totalBytes > 2_900_000L) {
+        if (totalBytes > 10_500_000L) {
             val sizeLabel = formatFileSizeAr(totalBytes)
             return Result.failure(
                 IllegalStateException(
-                    "حجم الفيديو ($sizeLabel) يتطلب تفعيل Firebase Storage من لوحة Firebase، أو استخدم خيار التوفير الذكي 480p لمقطع أقصر."
+                    "حجم الفيديو ($sizeLabel) كبير جداً، استخدم خيار التوفير الذكي 480p أو مقطعاً أقصر."
                 )
             )
         }
 
         return try {
             val blobRef = db.collection("video_blobs").document(targetId)
-            val chunkBinarySize = 500_000 // ~667 KB base64 (< 750 KB rules limit)
+            val chunkBinarySize = 480_000 // ~640 KB base64 (< 750 KB rules limit)
             val chunks = withContext(Dispatchers.IO) {
                 val list = mutableListOf<String>()
                 FileInputStream(compressedFile).use { fis ->
@@ -606,35 +742,42 @@ class FirestoreRepository(
                 }
                 list
             }
-            require(chunks.isNotEmpty() && chunks.size <= 8) {
+            require(chunks.isNotEmpty() && chunks.size <= 24) {
                 "حجم الفيديو يتجاوز حد التخزين السريع (${chunks.size} أجزاء)"
             }
 
             onProgress(0.15f)
-            val batch = db.batch()
-            batch.set(
-                blobRef,
-                mapOf(
-                    "ownerUid" to uid,
-                    "totalChunks" to chunks.size.toLong(),
-                    "totalBytes" to totalBytes,
-                    "mimeType" to "video/mp4",
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-            chunks.forEachIndexed { idx, chunkB64 ->
-                batch.set(
-                    blobRef.collection("chunks").document(idx.toString()),
-                    mapOf(
-                        "ownerUid" to uid,
-                        "index" to idx.toLong(),
-                        "dataBase64" to chunkB64,
-                        "createdAt" to FieldValue.serverTimestamp()
+            val indexedChunks = chunks.withIndex().toList()
+            val chunkGroups = indexedChunks.chunked(4)
+            chunkGroups.forEachIndexed { groupIdx, group ->
+                val batch = db.batch()
+                if (groupIdx == 0) {
+                    batch.set(
+                        blobRef,
+                        mapOf(
+                            "ownerUid" to uid,
+                            "totalChunks" to chunks.size.toLong(),
+                            "totalBytes" to totalBytes,
+                            "mimeType" to "video/mp4",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
+                group.forEach { (idx, chunkB64) ->
+                    batch.set(
+                        blobRef.collection("chunks").document(idx.toString()),
+                        mapOf(
+                            "ownerUid" to uid,
+                            "index" to idx.toLong(),
+                            "dataBase64" to chunkB64,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+                val progressFrac = 0.15f + (0.80f * (groupIdx + 1).toFloat() / chunkGroups.size.coerceAtLeast(1))
+                onProgress(progressFrac.coerceIn(0.15f, 0.96f))
             }
-            onProgress(0.75f)
-            batch.commit().await()
             onProgress(1f)
             Result.success("firestore://video_blobs/$targetId")
         } catch (e: CancellationException) {
@@ -658,7 +801,10 @@ class FirestoreRepository(
         videoThumbnailBase64: String = "",
         videoDurationSec: Long = 0L,
         videoSizeBytes: Long = 0L,
-        reelPost: Boolean = false
+        reelPost: Boolean = false,
+        pollQuestion: String = "",
+        pollOptions: List<String> = emptyList(),
+        pollCorrectIndex: Int = -1
     ): Result<Unit> {
         var docPath = "posts"
         return try {
@@ -698,6 +844,10 @@ class FirestoreRepository(
                 ModerationGateOutcome.Approved -> Unit
             }
 
+            val cleanPollQuestion = pollQuestion.trim().take(240)
+            val cleanPollOptions = pollOptions.map { it.trim().take(100) }.filter { it.isNotBlank() }.take(4)
+            val hasValidPoll = cleanPollQuestion.isNotBlank() && cleanPollOptions.size >= 2
+
             val postRef = db.collection("posts").document()
             docPath = postRef.path
             val payload = mutableMapOf<String, Any>(
@@ -717,9 +867,13 @@ class FirestoreRepository(
                 "content" to cleanContent,
                 "likesCount" to 0L,
                 "commentsCount" to 0L,
+                "viewsCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 160_000) {
+                payload["authorAvatarBase64"] = author.avatarBase64
+            }
             if (primaryImage.isNotBlank()) {
                 payload["imageBase64"] = primaryImage
             }
@@ -734,6 +888,13 @@ class FirestoreRepository(
                 payload["videoDurationSec"] = videoDurationSec.coerceIn(0L, 300L)
                 payload["videoSizeBytes"] = videoSizeBytes.coerceIn(0L, 60_000_000L)
                 payload["reelPost"] = reelPost
+            }
+            if (hasValidPoll) {
+                payload["pollQuestion"] = cleanPollQuestion
+                payload["pollOptions"] = cleanPollOptions
+                val resolvedCorrect = if (pollCorrectIndex in cleanPollOptions.indices) pollCorrectIndex.toLong() else -1L
+                payload["pollCorrectIndex"] = resolvedCorrect
+                payload["pollVotes"] = emptyMap<String, Long>()
             }
 
             val batch = db.batch()
@@ -758,6 +919,7 @@ class FirestoreRepository(
                 db.collection("users").document(uid),
                 mapOf(
                     "postsCount" to FieldValue.increment(1L),
+                    "studyPoints" to FieldValue.increment(10L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -767,6 +929,50 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun voteOnPostPoll(postId: String, optionIndex: Int, awardPoints: Boolean = false): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            val uid = requireUserId()
+            require(optionIndex in 0..3)
+            val batch = db.batch()
+            batch.update(
+                db.collection("posts").document(postId),
+                mapOf("pollVotes.$uid" to optionIndex.toLong())
+            )
+            if (awardPoints) {
+                batch.update(
+                    db.collection("users").document(uid),
+                    mapOf(
+                        "studyPoints" to FieldValue.increment(3L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementPostView(postId: String): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            requireUserId()
+            db.collection("posts").document(postId)
+                .update("viewsCount", FieldValue.increment(1L))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -838,10 +1044,12 @@ class FirestoreRepository(
                     runCatching {
                         val blobRef = db.collection("video_blobs").document(blobId)
                         val chunks = blobRef.collection("chunks").get().await()
-                        val delBatch = db.batch()
-                        chunks.documents.forEach { delBatch.delete(it.reference) }
-                        delBatch.delete(blobRef)
-                        delBatch.commit().await()
+                        chunks.documents.chunked(400).forEach { group ->
+                            val delBatch = db.batch()
+                            group.forEach { delBatch.delete(it.reference) }
+                            delBatch.commit().await()
+                        }
+                        blobRef.delete().await()
                     }
                 }
             } else if (videoUrl.startsWith("https://", ignoreCase = true)) {
@@ -900,19 +1108,20 @@ class FirestoreRepository(
                 if (post.authorId != uid) {
                     val notifRef = db.collection("users").document(post.authorId)
                         .collection("notifications").document()
-                    batch.set(
-                        notifRef,
-                        mapOf(
-                            "targetUserId" to post.authorId,
-                            "actorId" to uid,
-                            "actorName" to actor.fullName,
-                            "type" to NotificationType.LIKE.name,
-                            "message" to "أعجب ${actor.fullName} بمنشورك في ${post.subjectTag}",
-                            "referenceId" to post.id,
-                            "read" to false,
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
+                    val notifPayload = mutableMapOf<String, Any>(
+                        "targetUserId" to post.authorId,
+                        "actorId" to uid,
+                        "actorName" to actor.fullName,
+                        "type" to NotificationType.LIKE.name,
+                        "message" to "أعجب ${actor.fullName} بمنشورك في ${post.subjectTag}",
+                        "referenceId" to post.id,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
+                    if (actor.avatarBase64.isNotBlank() && actor.avatarBase64.length <= 160_000) {
+                        notifPayload["actorAvatarBase64"] = actor.avatarBase64
+                    }
+                    batch.set(notifRef, notifPayload)
                 }
             }
             batch.commit().await()
@@ -1019,19 +1228,20 @@ class FirestoreRepository(
                     )
                 )
                 val notifRef = targetRef.collection("notifications").document()
-                batch.set(
-                    notifRef,
-                    mapOf(
-                        "targetUserId" to targetUid,
-                        "actorId" to uid,
-                        "actorName" to actor.fullName,
-                        "type" to NotificationType.FOLLOW.name,
-                        "message" to "بدأ ${actor.fullName} بمتابعتك",
-                        "referenceId" to uid,
-                        "read" to false,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
+                val notifPayload = mutableMapOf<String, Any>(
+                    "targetUserId" to targetUid,
+                    "actorId" to uid,
+                    "actorName" to actor.fullName,
+                    "type" to NotificationType.FOLLOW.name,
+                    "message" to "بدأ ${actor.fullName} بمتابعتك",
+                    "referenceId" to uid,
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
+                if (actor.avatarBase64.isNotBlank() && actor.avatarBase64.length <= 160_000) {
+                    notifPayload["actorAvatarBase64"] = actor.avatarBase64
+                }
+                batch.set(notifRef, notifPayload)
             }
             batch.commit().await()
             moderationRepo.clearDmPairCache(uid, targetUid)
@@ -1089,39 +1299,48 @@ class FirestoreRepository(
 
             val commentRef = db.collection("posts").document(post.id)
                 .collection("comments").document()
-            val batch = db.batch()
-            batch.set(
-                commentRef,
-                mapOf(
-                    "postId" to post.id,
-                    "authorId" to uid,
-                    "authorName" to author.fullName,
-                    "authorVerifiedTeacher" to author.verifiedTeacher,
-                    "authorSubject" to author.subject,
-                    "content" to clean,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
+            val commentPayload = mutableMapOf<String, Any>(
+                "postId" to post.id,
+                "authorId" to uid,
+                "authorName" to author.fullName,
+                "authorVerifiedTeacher" to author.verifiedTeacher,
+                "authorSubject" to author.subject,
+                "content" to clean,
+                "createdAt" to FieldValue.serverTimestamp()
             )
+            if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 160_000) {
+                commentPayload["authorAvatarBase64"] = author.avatarBase64
+            }
+            val batch = db.batch()
+            batch.set(commentRef, commentPayload)
             batch.update(
                 db.collection("posts").document(post.id),
                 mapOf("commentsCount" to FieldValue.increment(1L))
             )
+            batch.update(
+                db.collection("users").document(uid),
+                mapOf(
+                    "studyPoints" to FieldValue.increment(2L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             if (post.authorId != uid) {
                 val notifRef = db.collection("users").document(post.authorId)
                     .collection("notifications").document()
-                batch.set(
-                    notifRef,
-                    mapOf(
-                        "targetUserId" to post.authorId,
-                        "actorId" to uid,
-                        "actorName" to author.fullName,
-                        "type" to NotificationType.COMMENT.name,
-                        "message" to "علّق ${author.fullName} على منشورك: ${clean.take(40)}",
-                        "referenceId" to post.id,
-                        "read" to false,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
+                val notifPayload = mutableMapOf<String, Any>(
+                    "targetUserId" to post.authorId,
+                    "actorId" to uid,
+                    "actorName" to author.fullName,
+                    "type" to NotificationType.COMMENT.name,
+                    "message" to "علّق ${author.fullName} على منشورك: ${clean.take(40)}",
+                    "referenceId" to post.id,
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
+                if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 160_000) {
+                    notifPayload["actorAvatarBase64"] = author.avatarBase64
+                }
+                batch.set(notifRef, notifPayload)
             }
             batch.commit().await()
             Result.success(Unit)
@@ -1191,7 +1410,8 @@ class FirestoreRepository(
         title: String,
         subject: String,
         description: String,
-        publicRoom: Boolean = false
+        publicRoom: Boolean = false,
+        broadcastOnly: Boolean = false
     ): Result<String> {
         var path = "rooms"
         return try {
@@ -1209,6 +1429,7 @@ class FirestoreRepository(
                     "subject" to lockedSubject,
                     "description" to description.trim().take(500),
                     "publicRoom" to publicRoom,
+                    "broadcastOnly" to broadcastOnly,
                     "teacherId" to uid,
                     "teacherName" to teacher.fullName,
                     "memberIds" to listOf(uid),
@@ -1264,6 +1485,25 @@ class FirestoreRepository(
             db.collection("rooms").document(roomId).update(
                 mapOf(
                     "publicRoom" to publicRoom,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateRoomBroadcastMode(roomId: String, broadcastOnly: Boolean): Result<Unit> {
+        val path = "rooms/$roomId"
+        return try {
+            requireUserId()
+            db.collection("rooms").document(roomId).update(
+                mapOf(
+                    "broadcastOnly" to broadcastOnly,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1418,6 +1658,9 @@ class FirestoreRepository(
         val path = "rooms/${room.id}/messages"
         return try {
             val uid = requireUserId()
+            if (room.broadcastOnly && room.teacherId != uid) {
+                return Result.failure(IllegalStateException("هذه قناة بث للمالك فقط — النشر مقتصر على الأستاذ المنشئ."))
+            }
             val clean = content.trim().take(3000)
             require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
@@ -3147,6 +3390,29 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchTopScholarsLeaderboard(limitCount: Long = 80L): Result<List<UserProfile>> {
+        return try {
+            requireUserId()
+            val snap = db.collection("users")
+                .limit(limitCount.coerceIn(1L, 100L))
+                .get()
+                .await()
+            val scholars = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.uid.isNotBlank() && !it.suspended }
+                .sortedWith(
+                    compareByDescending<UserProfile> { it.studyPoints }
+                        .thenByDescending { it.postsCount }
+                        .thenByDescending { it.followersCount }
+                )
+            Result.success(scholars)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "users")
             Result.failure(e)
         }
     }

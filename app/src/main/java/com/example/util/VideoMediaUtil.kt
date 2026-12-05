@@ -194,6 +194,128 @@ suspend fun extractVideoThumbnail(
 }
 
 @OptIn(UnstableApi::class)
+private suspend fun runSingleMedia3Pass(
+    context: Context,
+    sourceUri: Uri,
+    meta: VideoMetadata,
+    preset: VideoCompressionPreset,
+    forceAacAudio: Boolean,
+    outputFile: File,
+    onProgress: (Float) -> Unit
+): Result<File> = withContext(Dispatchers.Main) {
+    if (outputFile.exists()) outputFile.delete()
+    suspendCancellableCoroutine<Result<File>> { cont ->
+        val mainHandler = Handler(Looper.getMainLooper())
+        val progressHolder = ProgressHolder()
+        var isStopped = false
+
+        val targetHeightPx: Int? = when {
+            meta.width <= 0 || meta.height <= 0 -> preset.shortSidePx
+            minOf(meta.width, meta.height) <= preset.shortSidePx -> null
+            meta.height > meta.width -> {
+                val scaledH = (meta.height.toLong() * preset.shortSidePx / meta.width.coerceAtLeast(1)).toInt()
+                (scaledH.coerceIn(preset.shortSidePx, 1920) and 1.inv())
+            }
+            else -> (preset.shortSidePx and 1.inv())
+        }
+        val videoEffects: List<Effect> = if (targetHeightPx != null) {
+            listOf(Presentation.createForHeight(targetHeightPx))
+        } else {
+            emptyList()
+        }
+
+        val editedItem = EditedMediaItem.Builder(MediaItem.fromUri(sourceUri))
+            .setEffects(Effects(emptyList(), videoEffects))
+            .build()
+
+        val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(
+                VideoEncoderSettings.Builder()
+                    .setBitrate(preset.targetBitrateBps)
+                    .build()
+            )
+            .setEnableFallback(true)
+            .build()
+
+        lateinit var transformer: Transformer
+        lateinit var pollRunnable: Runnable
+
+        pollRunnable = Runnable {
+            if (!isStopped && cont.isActive) {
+                val state = runCatching { transformer.getProgress(progressHolder) }
+                    .getOrDefault(Transformer.PROGRESS_STATE_NOT_STARTED)
+                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress((progressHolder.progress / 100f).coerceIn(0.02f, 0.99f))
+                }
+                mainHandler.postDelayed(pollRunnable, 200L)
+            }
+        }
+
+        val listener = object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                isStopped = true
+                mainHandler.removeCallbacks(pollRunnable)
+                onProgress(1f)
+                if (cont.isActive) {
+                    cont.resume(Result.success(outputFile))
+                }
+            }
+
+            override fun onError(
+                composition: Composition,
+                exportResult: ExportResult,
+                exportException: ExportException
+            ) {
+                isStopped = true
+                mainHandler.removeCallbacks(pollRunnable)
+                runCatching { outputFile.delete() }
+                if (cont.isActive) {
+                    cont.resume(
+                        Result.failure(
+                            IllegalStateException(
+                                exportException.localizedMessage
+                                    ?: "تعذر ضغط هذا الفيديو على جهازك، جرب اختيار مقطع آخر"
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
+        val builder = Transformer.Builder(context)
+            .setLooper(Looper.getMainLooper())
+            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            .setEncoderFactory(encoderFactory)
+            .addListener(listener)
+        if (forceAacAudio) {
+            builder.setAudioMimeType(MimeTypes.AUDIO_AAC)
+        }
+        transformer = builder.build()
+
+        cont.invokeOnCancellation {
+            isStopped = true
+            mainHandler.post {
+                mainHandler.removeCallbacks(pollRunnable)
+                runCatching { transformer.cancel() }
+                runCatching { outputFile.delete() }
+            }
+        }
+
+        try {
+            transformer.start(editedItem, outputFile.absolutePath)
+            mainHandler.postDelayed(pollRunnable, 200L)
+        } catch (e: Exception) {
+            isStopped = true
+            mainHandler.removeCallbacks(pollRunnable)
+            runCatching { outputFile.delete() }
+            if (cont.isActive) {
+                cont.resume(Result.failure(e))
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
 suspend fun compressVideoWithMedia3(
     context: Context,
     sourceUri: Uri,
@@ -217,116 +339,70 @@ suspend fun compressVideoWithMedia3(
             }
         }
     }
-    val outputFile = File(outputDir, "mimo_vid_${System.currentTimeMillis()}.mp4")
-    if (outputFile.exists()) outputFile.delete()
+    var activePreset = preset
+    var outputFile = File(outputDir, "mimo_vid_${System.currentTimeMillis()}.mp4")
+    var exportResult = runSingleMedia3Pass(
+        context = context,
+        sourceUri = sourceUri,
+        meta = meta,
+        preset = activePreset,
+        forceAacAudio = true,
+        outputFile = outputFile,
+        onProgress = onProgress
+    )
 
-    val exportResult = withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine<Result<File>> { cont ->
-            val mainHandler = Handler(Looper.getMainLooper())
-            val progressHolder = ProgressHolder()
-            var isStopped = false
+    // Retry pass without forcing audio mime type (handles silent/incompatible-audio clips)
+    if (exportResult.isFailure) {
+        outputFile = File(outputDir, "mimo_vid_${System.currentTimeMillis()}_na.mp4")
+        exportResult = runSingleMedia3Pass(
+            context = context,
+            sourceUri = sourceUri,
+            meta = meta,
+            preset = activePreset,
+            forceAacAudio = false,
+            outputFile = outputFile,
+            onProgress = onProgress
+        )
+    }
 
-            val targetHeightPx: Int? = when {
-                meta.width <= 0 || meta.height <= 0 -> preset.shortSidePx
-                minOf(meta.width, meta.height) <= preset.shortSidePx -> null
-                meta.height > meta.width -> {
-                    val scaledH = (meta.height.toLong() * preset.shortSidePx / meta.width.coerceAtLeast(1)).toInt()
-                    (scaledH.coerceIn(preset.shortSidePx, 1920) and 1.inv())
-                }
-                else -> (preset.shortSidePx and 1.inv())
-            }
-            val videoEffects: List<Effect> = if (targetHeightPx != null) {
-                listOf(Presentation.createForHeight(targetHeightPx))
-            } else {
-                emptyList()
-            }
+    // Auto-downgrade HD_LESSON -> DATA_SAVER if compressed output exceeds safe Firestore chunk ceiling
+    if (exportResult.isSuccess &&
+        outputFile.length() > 10_400_000L &&
+        activePreset == VideoCompressionPreset.HD_LESSON
+    ) {
+        runCatching { outputFile.delete() }
+        activePreset = VideoCompressionPreset.DATA_SAVER
+        outputFile = File(outputDir, "mimo_vid_${System.currentTimeMillis()}_ds.mp4")
+        exportResult = runSingleMedia3Pass(
+            context = context,
+            sourceUri = sourceUri,
+            meta = meta,
+            preset = activePreset,
+            forceAacAudio = false,
+            outputFile = outputFile,
+            onProgress = onProgress
+        )
+    }
 
-            val editedItem = EditedMediaItem.Builder(MediaItem.fromUri(sourceUri))
-                .setEffects(Effects(emptyList(), videoEffects))
-                .build()
-
-            val encoderFactory = DefaultEncoderFactory.Builder(context)
-                .setRequestedVideoEncoderSettings(
-                    VideoEncoderSettings.Builder()
-                        .setBitrate(preset.targetBitrateBps)
-                        .build()
-                )
-                .setEnableFallback(true)
-                .build()
-
-            lateinit var transformer: Transformer
-            lateinit var pollRunnable: Runnable
-
-            pollRunnable = Runnable {
-                if (!isStopped && cont.isActive) {
-                    val state = runCatching { transformer.getProgress(progressHolder) }
-                        .getOrDefault(Transformer.PROGRESS_STATE_NOT_STARTED)
-                    if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        onProgress((progressHolder.progress / 100f).coerceIn(0.02f, 0.99f))
-                    }
-                    mainHandler.postDelayed(pollRunnable, 200L)
-                }
-            }
-
-            val listener = object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    isStopped = true
-                    mainHandler.removeCallbacks(pollRunnable)
-                    onProgress(1f)
-                    if (cont.isActive) {
-                        cont.resume(Result.success(outputFile))
+    // Fallback: direct stream copy if Media3 failed on device & source is already compact <= 10.4 MB
+    if (exportResult.isFailure && meta.originalBytes in 1L..10_400_000L) {
+        val fallbackFile = File(outputDir, "mimo_vid_${System.currentTimeMillis()}_raw.mp4")
+        val copied = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    FileOutputStream(fallbackFile).use { output ->
+                        input.copyTo(output)
                     }
                 }
-
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException
-                ) {
-                    isStopped = true
-                    mainHandler.removeCallbacks(pollRunnable)
-                    runCatching { outputFile.delete() }
-                    if (cont.isActive) {
-                        cont.resume(
-                            Result.failure(
-                                IllegalStateException(
-                                    exportException.localizedMessage
-                                        ?: "تعذر ضغط هذا الفيديو على جهازك، جرب اختيار مقطع آخر"
-                                )
-                            )
-                        )
-                    }
-                }
-            }
-
-            transformer = Transformer.Builder(context)
-                .setLooper(Looper.getMainLooper())
-                .setVideoMimeType(MimeTypes.VIDEO_H264)
-                .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .setEncoderFactory(encoderFactory)
-                .addListener(listener)
-                .build()
-
-            cont.invokeOnCancellation {
-                isStopped = true
-                mainHandler.post {
-                    mainHandler.removeCallbacks(pollRunnable)
-                    runCatching { transformer.cancel() }
-                    runCatching { outputFile.delete() }
-                }
-            }
-
-            try {
-                transformer.start(editedItem, outputFile.absolutePath)
-                mainHandler.postDelayed(pollRunnable, 200L)
-            } catch (e: Exception) {
-                isStopped = true
-                mainHandler.removeCallbacks(pollRunnable)
-                runCatching { outputFile.delete() }
-                if (cont.isActive) {
-                    cont.resume(Result.failure(e))
-                }
-            }
+                fallbackFile.exists() && fallbackFile.length() > 0L
+            }.getOrDefault(false)
+        }
+        if (copied) {
+            onProgress(1f)
+            outputFile = fallbackFile
+            exportResult = Result.success(fallbackFile)
+        } else {
+            runCatching { fallbackFile.delete() }
         }
     }
 
@@ -357,7 +433,7 @@ suspend fun compressVideoWithMedia3(
             compressedBytes = compressedBytes,
             width = outMeta.second,
             height = outMeta.third,
-            preset = preset
+            preset = activePreset
         )
     }
 }

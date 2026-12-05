@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,7 +72,8 @@ fun CommentsBottomSheet(
     onClearFeedback: () -> Unit = {},
     onDismiss: () -> Unit,
     onAddComment: (String, () -> Unit) -> Unit,
-    onReportComment: (Comment) -> Unit
+    onReportComment: (Comment) -> Unit,
+    onAuthorClick: (String) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var commentText by remember { mutableStateOf("") }
@@ -156,6 +158,7 @@ fun CommentsBottomSheet(
                                     CommentItemRow(
                                         comment = comment,
                                         isPending = isPending,
+                                        onAuthorClick = { onAuthorClick(comment.authorId) },
                                         onReport = { onReportComment(comment) }
                                     )
                                 }
@@ -251,6 +254,7 @@ fun CommentsBottomSheet(
 private fun CommentItemRow(
     comment: Comment,
     isPending: Boolean,
+    onAuthorClick: () -> Unit,
     onReport: () -> Unit
 ) {
     Row(
@@ -260,7 +264,9 @@ private fun CommentItemRow(
         UserAvatar(
             fullName = comment.authorName,
             isTeacher = comment.authorVerifiedTeacher,
-            size = 34.dp
+            size = 34.dp,
+            avatarBase64 = comment.authorAvatarBase64,
+            onClick = onAuthorClick
         )
         Spacer(modifier = Modifier.width(8.dp))
         Surface(
@@ -278,7 +284,10 @@ private fun CommentItemRow(
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold
                         ),
-                        color = SlateText
+                        color = SlateText,
+                        modifier = Modifier
+                            .clickable(onClick = onAuthorClick)
+                            .testTag("comment_author_${comment.id}")
                     )
                     if (comment.authorVerifiedTeacher) {
                         VerifiedTeacherBadge(subject = comment.authorSubject)

@@ -58,6 +58,10 @@ data class UserProfile(
     val subject: String = "",
     val cohortKey: String = "3AS_SCI",
     val bio: String = "",
+    val avatarBase64: String = "",
+    val online: Boolean = false,
+    val lastActiveAtMs: Long = 0L,
+    val studyPoints: Long = 0L,
     val followersCount: Long = 0L,
     val followingCount: Long = 0L,
     val postsCount: Long = 0L,
@@ -70,6 +74,10 @@ data class UserProfile(
 
     val isTeacherRole: Boolean
         get() = role == UserRole.TEACHER.name
+
+    fun isCurrentlyOnline(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return online && (lastActiveAtMs == 0L || (nowMs - lastActiveAtMs) <= 180_000L)
+    }
 
     val subtitleLabel: String
         get() = if (isTeacherRole) {
@@ -101,6 +109,7 @@ data class Post(
     val authorName: String = "",
     val authorShortId: String = "",
     val authorVerifiedTeacher: Boolean = false,
+    val authorAvatarBase64: String = "",
     val authorSubject: String = "",
     val authorWilaya: String = "",
     val authorLevel: String = "",
@@ -120,6 +129,11 @@ data class Post(
     val reelPost: Boolean = false,
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,
+    val viewsCount: Long = 0L,
+    val pollQuestion: String = "",
+    val pollOptions: List<String> = emptyList(),
+    val pollCorrectIndex: Long = -1L,
+    val pollVotes: Map<String, Long> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -136,6 +150,10 @@ data class Post(
     fun hasVideo(): Boolean = videoUrl.trim().isNotBlank()
 
     fun isReelVideo(): Boolean = hasVideo() && reelPost
+
+    fun hasPoll(): Boolean = pollQuestion.isNotBlank() && pollOptions.size >= 2
+
+    fun totalPollVotes(): Int = pollVotes.size
 }
 
 @Keep
@@ -146,6 +164,7 @@ data class Comment(
     val authorId: String = "",
     val authorName: String = "",
     val authorVerifiedTeacher: Boolean = false,
+    val authorAvatarBase64: String = "",
     val authorSubject: String = "",
     val content: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -159,6 +178,7 @@ data class PrivateRoom(
     val subject: String = "",
     val description: String = "",
     val publicRoom: Boolean = false,
+    val broadcastOnly: Boolean = false,
     val teacherId: String = "",
     val teacherName: String = "",
     val memberIds: List<String> = emptyList(),
@@ -166,6 +186,8 @@ data class PrivateRoom(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun isPublic(): Boolean = publicRoom
+
+    fun isBroadcastChannel(): Boolean = broadcastOnly
 }
 
 @Keep
@@ -243,6 +265,7 @@ data class AppNotification(
     val targetUserId: String = "",
     val actorId: String = "",
     val actorName: String = "",
+    val actorAvatarBase64: String = "",
     val type: String = NotificationType.LIKE.name,
     val message: String = "",
     val referenceId: String = "",

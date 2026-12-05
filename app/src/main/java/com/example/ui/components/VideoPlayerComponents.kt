@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -89,6 +90,7 @@ fun ReelVideoPlayerSurface(
     modifier: Modifier = Modifier,
     useZoomResize: Boolean = true,
     showBottomScrubber: Boolean = true,
+    playbackSpeed: Float = 1f,
     onSingleTapOverlay: (() -> Unit)? = null,
     onDoubleTap: () -> Unit = {}
 ) {
@@ -181,6 +183,10 @@ fun ReelVideoPlayerSurface(
 
     LaunchedEffect(isMuted) {
         exoPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    LaunchedEffect(playbackSpeed) {
+        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.5f, 2.5f))
     }
 
     LaunchedEffect(isActive, isLifecycleResumed, userPaused, resolvedUri) {

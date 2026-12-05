@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
@@ -69,6 +71,8 @@ import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
+import com.example.ui.theme.VerifiedGold
+import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.theme.formatChatTimeAr
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -95,7 +99,8 @@ fun RoomDetailScreen(
     isLoadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
     onJoinPublicRoom: (PrivateRoom) -> Unit = {},
-    onToggleRoomVisibility: (PrivateRoom, Boolean) -> Unit = { _, _ -> }
+    onToggleRoomVisibility: (PrivateRoom, Boolean) -> Unit = { _, _ -> },
+    onToggleBroadcastMode: (PrivateRoom, Boolean) -> Unit = { _, _ -> }
 ) {
     var messageInput by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
@@ -138,9 +143,14 @@ fun RoomDetailScreen(
                             title = room?.title ?: "مجموعة الأستاذ",
                             subtitle = if (room != null) {
                                 val kind = if (room.publicRoom) "عامة" else "خاصة"
-                                "${room.subject} • $kind • ${room.memberIds.size} أعضاء"
+                                val mode = if (room.broadcastOnly) "قناة بث" else "دردشة"
+                                "${room.subject} • $mode ($kind) • ${room.memberIds.size} أعضاء"
                             } else "مجموعة الأستاذ",
-                            icon = if (room?.publicRoom == true) Icons.Filled.Public else Icons.Filled.Groups
+                            icon = when {
+                                room?.broadcastOnly == true -> Icons.Filled.Campaign
+                                room?.publicRoom == true -> Icons.Filled.Public
+                                else -> Icons.Filled.Groups
+                            }
                         )
                     },
                     navigationIcon = {
@@ -154,27 +164,6 @@ fun RoomDetailScreen(
                     },
                     actions = {
                         if (room != null && room.teacherId == currentUser.uid) {
-                            OutlinedButton(
-                                onClick = { onToggleRoomVisibility(room, !room.publicRoom) },
-                                modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .testTag("toggle_room_visibility_button"),
-                                shape = RoundedCornerShape(20.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (room.publicRoom) Icons.Filled.Public else Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = if (room.publicRoom) RoyalBlue else EmeraldGreen,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = if (room.publicRoom) "عامة" else "خاصة",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (room.publicRoom) RoyalBlue else EmeraldGreen
-                                )
-                            }
                             OutlinedButton(
                                 onClick = { showAddStudentDialog = true },
                                 modifier = Modifier
@@ -211,15 +200,95 @@ fun RoomDetailScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
                 )
+                if (room != null && room.teacherId == currentUser.uid) {
+                    HorizontalDivider(color = DividerGray)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { onToggleRoomVisibility(room, !room.publicRoom) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("toggle_room_visibility_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (room.publicRoom) Icons.Filled.Public else Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = if (room.publicRoom) RoyalBlue else EmeraldGreen,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (room.publicRoom) "عامة (بالبحث)" else "خاصة (بالدعوة)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (room.publicRoom) RoyalBlue else EmeraldGreen,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onToggleBroadcastMode(room, !room.broadcastOnly) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("toggle_room_broadcast_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (room.broadcastOnly) Icons.Filled.Campaign else Icons.Filled.Forum,
+                                contentDescription = null,
+                                tint = if (room.broadcastOnly) VerifiedGold else EmeraldGreen,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (room.broadcastOnly) "قناة بث (المالك فقط)" else "دردشة مفتوحة",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (room.broadcastOnly) Color(0xFF92400E) else EmeraldGreen,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
                 HorizontalDivider(color = DividerGray)
             }
         },
         bottomBar = {
-            if (room != null && isMember && !isRestricted) {
+            if (room != null && isMember && room.broadcastOnly && room.teacherId != currentUser.uid) {
+                Surface(
+                    color = RoyalBlueContainer,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .testTag("room_broadcast_readonly_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Campaign, contentDescription = null, tint = RoyalBlue)
+                        Text(
+                            text = "قناة بث تعليمية — النشر مقتصر على الأستاذ المنشئ فقط",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = SlateText,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            } else if (room != null && isMember && !isRestricted) {
                 MessengerChatComposer(
                     value = messageInput,
                     onValueChange = { if (it.length <= 3000) messageInput = it },
-                    placeholder = "اكتب درساً، ملخصاً، أو رسالة...",
+                    placeholder = if (room.broadcastOnly) "انشر درساً أو إعلاناً في القناة..." else "اكتب درساً، ملخصاً، أو رسالة...",
                     inputTag = "room_message_input",
                     sendButtonTag = "send_room_message_button",
                     selectedImageBase64 = attachedImageBase64,

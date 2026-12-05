@@ -78,6 +78,8 @@ class FeedViewModel(
     private val _uploadProgress = MutableStateFlow<Float?>(null)
     val uploadProgress: StateFlow<Float?> = _uploadProgress.asStateFlow()
 
+    private val viewedPostIdsInSession = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     fun firestoreDb(): FirebaseFirestore = repository.firestoreDb()
 
     private val _pendingComments = MutableStateFlow<Map<String, List<Comment>>>(emptyMap())
@@ -322,6 +324,9 @@ class FeedViewModel(
         videoDurationSec: Long = 0L,
         videoSizeBytes: Long = 0L,
         reelPost: Boolean = false,
+        pollQuestion: String = "",
+        pollOptions: List<String> = emptyList(),
+        pollCorrectIndex: Int = -1,
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
@@ -357,7 +362,10 @@ class FeedViewModel(
                     videoThumbnailBase64 = videoThumbnailBase64,
                     videoDurationSec = videoDurationSec,
                     videoSizeBytes = videoSizeBytes,
-                    reelPost = reelPost
+                    reelPost = reelPost,
+                    pollQuestion = pollQuestion,
+                    pollOptions = pollOptions,
+                    pollCorrectIndex = pollCorrectIndex
                 )
                 res.onSuccess {
                     _actionMessage.value = if (reelPost && uploadedVideoUrl.isNotBlank()) {
@@ -387,6 +395,23 @@ class FeedViewModel(
         viewModelScope.launch {
             repository.toggleLike(post, actor, currentlyLiked)
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث الإعجاب" }
+        }
+    }
+
+    fun voteOnPoll(post: Post, optionIndex: Int) {
+        val firstVote = currentUserId !in post.pollVotes.keys
+        viewModelScope.launch {
+            repository.voteOnPostPoll(post.id, optionIndex, awardPoints = firstVote)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تسجيل التصويت" }
+        }
+    }
+
+    fun recordPostView(postId: String) {
+        if (postId.isBlank()) return
+        if (viewedPostIdsInSession.add(postId)) {
+            viewModelScope.launch {
+                repository.incrementPostView(postId)
+            }
         }
     }
 
@@ -553,6 +578,18 @@ class FeedViewModel(
         ids.take(40).map { uid ->
             async { repository.getUserProfile(uid).getOrNull() }
         }.awaitAll().filterNotNull()
+    }
+
+    suspend fun loadPostLikers(postId: String): List<UserProfile> {
+        return repository.fetchPostLikerProfiles(postId).getOrDefault(emptyList())
+    }
+
+    suspend fun loadFollowersProfiles(targetUid: String): List<UserProfile> {
+        return repository.fetchFollowersProfiles(targetUid).getOrDefault(emptyList())
+    }
+
+    suspend fun loadFollowingProfiles(targetUid: String): List<UserProfile> {
+        return repository.fetchFollowingProfiles(targetUid).getOrDefault(emptyList())
     }
 }
 

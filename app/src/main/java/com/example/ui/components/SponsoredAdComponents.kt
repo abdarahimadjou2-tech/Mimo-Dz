@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,6 +98,7 @@ fun SponsoredNativeAdCard(
     val context = LocalContext.current
     val bitmap = rememberAsyncBase64Bitmap(ad.imageBase64)
     val hasUrl = ad.hasTargetUrl
+    var showFullscreenImage by remember(ad.id) { mutableStateOf(false) }
     val subtitleLabel = remember(ad.targetUrl, hasUrl) {
         if (!hasUrl) {
             "إعلان عرض مباشر • MIMO DZ"
@@ -195,14 +198,28 @@ fun SponsoredNativeAdCard(
 
             // Creative Banner
             if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = ad.title,
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(176.dp)
-                )
+                        .background(Color(0xFF0F172A))
+                        .clickable {
+                            if (hasUrl) {
+                                onAdClick(ad)
+                                openSafeExternalAdUrl(context, ad.targetUrl)
+                            } else {
+                                showFullscreenImage = true
+                            }
+                        }
+                ) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = ad.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 140.dp, max = 240.dp)
+                    )
+                }
             } else {
                 Box(
                     modifier = Modifier
@@ -301,6 +318,15 @@ fun SponsoredNativeAdCard(
                 }
             }
         }
+    }
+
+    if (showFullscreenImage && ad.imageBase64.isNotBlank()) {
+        FullscreenImageViewerDialog(
+            imageBase64 = ad.imageBase64,
+            title = ad.title.ifBlank { ad.advertiserName },
+            onReportImage = null,
+            onDismiss = { showFullscreenImage = false }
+        )
     }
 }
 
@@ -537,14 +563,20 @@ fun SponsoredInterstitialAdDialog(
 
                     // Interstitial Visual Creative
                     if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = ad.title,
-                            contentScale = ContentScale.Crop,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(230.dp)
-                        )
+                                .background(Color(0xFF0F172A))
+                        ) {
+                            Image(
+                                bitmap = bitmap,
+                                contentDescription = ad.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 160.dp, max = 260.dp)
+                            )
+                        }
                     } else {
                         Box(
                             modifier = Modifier

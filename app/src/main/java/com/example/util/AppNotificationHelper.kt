@@ -17,6 +17,9 @@ import com.example.R
 object AppNotificationHelper {
     private const val CHANNEL_ANNOUNCEMENTS = "mimo_dz_announcements"
     private const val CHANNEL_ACTIVITY = "mimo_dz_activity"
+    const val CHANNEL_UPLOADS = "mimo_dz_uploads"
+    const val UPLOAD_PROGRESS_NOTIF_ID = 4401
+    const val UPLOAD_DONE_NOTIF_ID = 4402
     private const val PREFS_NAME = "mimo_dz_notif_prefs"
     private const val KEY_DELIVERED_IDS = "delivered_notif_ids"
 
@@ -52,8 +55,17 @@ object AppNotificationHelper {
                 description = "الإعجابات والتعليقات والمتابعات ودعوات الغرف"
             }
 
+            val uploadsChannel = NotificationChannel(
+                CHANNEL_UPLOADS,
+                "رفع الفيديوهات والريلز",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "إشعارات تقدم ضغط ورفع الفيديوهات في الخلفية"
+            }
+
             manager.createNotificationChannel(announcementsChannel)
             manager.createNotificationChannel(activityChannel)
+            manager.createNotificationChannel(uploadsChannel)
         }
     }
 
@@ -107,6 +119,71 @@ object AppNotificationHelper {
                     delivered
                 }
                 prefs.edit().putStringSet(KEY_DELIVERED_IDS, trimmed).apply()
+            }
+        }
+    }
+
+    fun buildUploadProgressNotification(
+        context: Context,
+        title: String,
+        body: String,
+        progressPct: Int,
+        indeterminate: Boolean
+    ): android.app.Notification {
+        ensureChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            UPLOAD_PROGRESS_NOTIF_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_UPLOADS)
+            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setProgress(100, progressPct.coerceIn(0, 100), indeterminate)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    fun showUploadFinishedNotification(
+        context: Context,
+        title: String,
+        body: String,
+        isError: Boolean
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            UPLOAD_DONE_NOTIF_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ACTIVITY)
+            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setPriority(if (isError) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            ) {
+                NotificationManagerCompat.from(context).notify(UPLOAD_DONE_NOTIF_ID, notification)
             }
         }
     }

@@ -121,7 +121,9 @@ fun FeedScreen(
     admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID,
     firestoreDb: FirebaseFirestore? = null,
     onOpenVideoInReels: (Post) -> Unit = {},
-    onOpenCreateReel: () -> Unit = onOpenCreatePost
+    onOpenCreateReel: () -> Unit = onOpenCreatePost,
+    onShowLikersClick: (Post) -> Unit = {},
+    onVotePoll: (Post, Int) -> Unit = { _, _ -> }
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
@@ -431,6 +433,8 @@ fun FeedScreen(
                             fullName = currentUser.fullName,
                             isTeacher = currentUser.verifiedTeacher,
                             size = 40.dp,
+                            avatarBase64 = currentUser.avatarBase64,
+                            online = true,
                             onClick = { onAuthorClick(currentUser.uid) }
                         )
                         Surface(
@@ -672,7 +676,9 @@ fun FeedScreen(
                                         { onReportPostImage(post) }
                                     } else null,
                                     firestoreDb = firestoreDb,
-                                    onOpenVideoInReels = onOpenVideoInReels
+                                    onOpenVideoInReels = onOpenVideoInReels,
+                                    onShowLikersClick = { onShowLikersClick(post) },
+                                    onVotePoll = { idx -> onVotePoll(post, idx) }
                                 )
                             }
 

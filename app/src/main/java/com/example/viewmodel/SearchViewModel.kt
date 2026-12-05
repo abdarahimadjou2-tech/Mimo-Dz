@@ -26,7 +26,8 @@ enum class SearchCategory(val labelAr: String) {
     TEACHERS("الأساتذة"),
     STUDENTS("التلاميذ"),
     POSTS("المنشورات"),
-    ROOMS("الغرف والأقسام")
+    ROOMS("الغرف والأقسام"),
+    LEADERBOARD("المتفوقون")
 }
 
 data class GlobalSearchUiState(
@@ -37,6 +38,7 @@ data class GlobalSearchUiState(
     val recentSearches: List<String> = emptyList(),
     val suggestedUsers: List<UserProfile> = emptyList(),
     val suggestedPublicRooms: List<PrivateRoom> = emptyList(),
+    val topScholars: List<UserProfile> = emptyList(),
     val matchedTeachers: List<UserProfile> = emptyList(),
     val matchedStudents: List<UserProfile> = emptyList(),
     val matchedPosts: List<Post> = emptyList(),
@@ -72,6 +74,7 @@ class SearchViewModel(
     private var directoryUsers: List<UserProfile> = emptyList()
     private var directoryPosts: List<Post> = emptyList()
     private var directoryPublicRooms: List<PrivateRoom> = emptyList()
+    private var directoryScholars: List<UserProfile> = emptyList()
     private var liveExtraUsers: List<UserProfile> = emptyList()
     private var liveExtraPosts: List<Post> = emptyList()
     private var externalFeedPosts: List<Post> = emptyList()
@@ -111,7 +114,14 @@ class SearchViewModel(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isInitialLoading = true, errorMessage = null) }
-            val result = repository.fetchDirectorySnapshot(profile.wilayaCode)
+            val (result, scholarsResult) = coroutineScope {
+                val snapshotDef = async { repository.fetchDirectorySnapshot(profile.wilayaCode) }
+                val scholarsDef = async { repository.fetchTopScholarsLeaderboard(80L) }
+                snapshotDef.await() to scholarsDef.await()
+            }
+            scholarsResult.onSuccess { scholars ->
+                directoryScholars = scholars
+            }
             result.onSuccess { snapshot ->
                 hasLoadedInitialDirectory = true
                 directoryUsers = snapshot.users
@@ -212,6 +222,16 @@ class SearchViewModel(
             .sortedByDescending { it.memberIds.size }
             .take(10)
 
+        val topScholars = (directoryScholars + allUsers + listOfNotNull(profile))
+            .filter { it.uid.isNotBlank() && it.uid !in blocked && !it.suspended }
+            .distinctBy { it.uid }
+            .sortedWith(
+                compareByDescending<UserProfile> { it.studyPoints }
+                    .thenByDescending { it.postsCount }
+                    .thenByDescending { it.followersCount }
+            )
+            .take(30)
+
         val suggested = buildSuggestedUsers(allUsers, profile)
         val rawQuery = _uiState.value.query.trim()
 
@@ -220,6 +240,7 @@ class SearchViewModel(
                 it.copy(
                     suggestedUsers = suggested,
                     suggestedPublicRooms = suggestedPublicRooms,
+                    topScholars = topScholars,
                     matchedTeachers = emptyList(),
                     matchedStudents = emptyList(),
                     matchedPosts = emptyList(),
@@ -283,6 +304,7 @@ class SearchViewModel(
             it.copy(
                 suggestedUsers = suggested,
                 suggestedPublicRooms = suggestedPublicRooms,
+                topScholars = topScholars,
                 matchedTeachers = teachers,
                 matchedStudents = students,
                 matchedPosts = matchedPosts,

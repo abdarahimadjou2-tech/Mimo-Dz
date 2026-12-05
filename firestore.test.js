@@ -1987,3 +1987,179 @@ test("Strict student cohort isolation and teacher public vs private groups with 
   );
 });
 
+test("Broadcast channels vs chat groups, online presence, profile avatar, studyPoints, polls, views, and bounded liker/follower queries", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const created = pastDate(5000);
+
+  // 1. Broadcast Channel (broadcastOnly: true) -> teacher can publish, student members CANNOT send messages
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("channel_math").set({
+      title: "قناة أستاذة الرياضيات",
+      subject: "رياضيات",
+      description: "ملخصات وتنبيهات فقط",
+      publicRoom: true,
+      broadcastOnly: true,
+      teacherId: TEACHER_UID,
+      teacherName: "أمينة أستاذة",
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("channel_math").collection("messages").doc("ch_msg_1").set({
+      roomId: "channel_math",
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorVerifiedTeacher: true,
+      content: "ملف الدرس الأول متاح الآن",
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      createdAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    aliDb.collection("rooms").doc("channel_math").collection("messages").doc("ch_msg_stu").set({
+      roomId: "channel_math",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "محاولة نشر داخل قناة بث",
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      createdAt: pastDate(1500),
+    })
+  );
+  // Teacher toggles broadcastOnly to false -> student can now send messages
+  await assertSucceeds(
+    teacherDb.collection("rooms").doc("channel_math").update({
+      broadcastOnly: false,
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("rooms").doc("channel_math").collection("messages").doc("ch_msg_stu_ok").set({
+      roomId: "channel_math",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "شكراً أستاذة الآن المجموعة مفتوحة للنقاش",
+      memberIds: [TEACHER_UID, STUDENT_UID],
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // 2. Presence, avatarBase64, and bounded monotonic studyPoints
+  await assertSucceeds(
+    aliDb.collection("users").doc(STUDENT_UID).update({
+      online: true,
+      lastActiveAtMs: Date.now(),
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("users").doc(STUDENT_UID).update({
+      avatarBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("users").doc(STUDENT_UID).update({
+      studyPoints: 10,
+      updatedAt: pastDate(700),
+    })
+  );
+  await assertFails(
+    aliDb.collection("users").doc(STUDENT_UID).update({
+      studyPoints: 5000,
+      updatedAt: pastDate(600),
+    })
+  );
+
+  // 3. Interactive post quiz/poll + view increment + bounded likers/followers queries
+  await assertSucceeds(
+    teacherDb.collection("posts").doc("quiz_post_1").set({
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorShortId: "DZ-1001",
+      authorVerifiedTeacher: true,
+      authorAvatarBase64: "",
+      cohortKey: "3AS_SCI",
+      wilayaCode: 16,
+      subjectTag: "رياضيات",
+      title: "سؤال سريع في الدوال",
+      postType: "سؤال",
+      content: "ما هي مشتقة ln(x)؟",
+      likesCount: 0,
+      commentsCount: 0,
+      viewsCount: 0,
+      pollQuestion: "مشتقة ln(x) هي:",
+      pollOptions: ["1/x", "x", "e^x"],
+      pollCorrectIndex: 0,
+      pollVotes: {},
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Ali votes option 0 -> succeeds; hijacking Karim's UID or out-of-range index fails
+  await assertSucceeds(
+    aliDb.collection("posts").doc("quiz_post_1").update({
+      pollVotes: { [STUDENT_UID]: 0 },
+    })
+  );
+  await assertFails(
+    aliDb.collection("posts").doc("quiz_post_1").update({
+      pollVotes: { [STUDENT_UID]: 0, [OTHER_UID]: 2 },
+    })
+  );
+  await assertFails(
+    karimDb.collection("posts").doc("quiz_post_1").update({
+      pollVotes: { [STUDENT_UID]: 0, [OTHER_UID]: 5 },
+    })
+  );
+
+  // View counter increments atomically by +1 only
+  await assertSucceeds(
+    aliDb.collection("posts").doc("quiz_post_1").update({
+      viewsCount: 1,
+    })
+  );
+  await assertFails(
+    karimDb.collection("posts").doc("quiz_post_1").update({
+      viewsCount: 99,
+    })
+  );
+
+  // Bounded post_likes & follows list queries succeed (limit <= 100), unbounded rejected
+  await assertSucceeds(
+    aliDb.collection("post_likes").where("postId", "==", "quiz_post_1").limit(50).get()
+  );
+  await assertFails(aliDb.collection("post_likes").get());
+  await assertSucceeds(
+    aliDb.collection("follows").where("targetId", "==", TEACHER_UID).limit(50).get()
+  );
+  await assertFails(aliDb.collection("follows").get());
+
+  // 4. Expanded video_blobs chunk index (e.g. chunk 12 out of 14, up to 12 MB) succeeds
+  await assertSucceeds(
+    aliDb.collection("video_blobs").doc("blob_hd_1").set({
+      ownerUid: STUDENT_UID,
+      totalChunks: 14,
+      totalBytes: 7500000,
+      mimeType: "video/mp4",
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("video_blobs").doc("blob_hd_1").collection("chunks").doc("12").set({
+      ownerUid: STUDENT_UID,
+      index: 12,
+      dataBase64: "AAAAIGZ0eXBpc29t",
+      createdAt: created,
+    })
+  );
+});
+
+

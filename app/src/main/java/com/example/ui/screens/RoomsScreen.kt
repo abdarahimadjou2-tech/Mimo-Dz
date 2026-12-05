@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
@@ -63,6 +64,8 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
+import com.example.ui.theme.VerifiedGold
+import com.example.ui.theme.VerifiedGoldContainer
 
 @Composable
 fun RoomsScreen(
@@ -71,7 +74,7 @@ fun RoomsScreen(
     publicRoomsState: UiState<List<PrivateRoom>> = UiState.Success(emptyList()),
     onOpenRoom: (String) -> Unit,
     onOpenGeneralChat: () -> Unit,
-    onCreateRoom: (title: String, subject: String, description: String, publicRoom: Boolean) -> Unit,
+    onCreateRoom: (title: String, subject: String, description: String, publicRoom: Boolean, broadcastOnly: Boolean) -> Unit,
     onJoinPublicRoom: (PrivateRoom) -> Unit = {},
     onOpenTeacherGroup: () -> Unit = {}
 ) {
@@ -370,6 +373,19 @@ fun RoomsScreen(
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }
+                                                if (room.broadcastOnly) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = VerifiedGoldContainer
+                                                    ) {
+                                                        Text(
+                                                            text = "قناة بث",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = Color(0xFF92400E),
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                             Text(
                                                 text = "${room.subject} • الأستاذ ${room.teacherName}",
@@ -452,13 +468,32 @@ fun RoomsScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text(
-                                    text = room.title,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = SlateText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = room.title,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = SlateText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (room.broadcastOnly) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = VerifiedGoldContainer
+                                        ) {
+                                            Text(
+                                                text = "قناة بث",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF92400E),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = "${room.subject} • الأستاذ ${room.teacherName} • ${room.memberIds.size} أعضاء",
                                     style = MaterialTheme.typography.bodySmall,
@@ -500,10 +535,11 @@ fun RoomsScreen(
         }
         var description by remember { mutableStateOf("") }
         var isPublicRoom by remember { mutableStateOf(true) }
+        var isBroadcastOnly by remember { mutableStateOf(false) }
 
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("إنشاء مجموعة أستاذ جديدة", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("إنشاء مجموعة أو قناة أستاذ", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -625,6 +661,95 @@ fun RoomsScreen(
                         }
                     }
 
+                    Text(
+                        text = "نمط النشر والتفاعل:",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = SlateText
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = { isBroadcastOnly = false },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (!isBroadcastOnly) EmeraldGreenContainer else CardWhite,
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (!isBroadcastOnly) EmeraldGreen else DividerGray
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("room_mode_chat")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Forum,
+                                        contentDescription = null,
+                                        tint = if (!isBroadcastOnly) EmeraldGreen else MutedSlate,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "مجموعة دردشة",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (!isBroadcastOnly) EmeraldGreen else SlateText
+                                    )
+                                }
+                                Text(
+                                    text = "يتواصل التلاميذ والأستاذ بحرية",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSlate
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { isBroadcastOnly = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isBroadcastOnly) VerifiedGoldContainer else CardWhite,
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (isBroadcastOnly) VerifiedGold else DividerGray
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("room_mode_broadcast")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Campaign,
+                                        contentDescription = null,
+                                        tint = if (isBroadcastOnly) VerifiedGold else MutedSlate,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "قناة بث",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isBroadcastOnly) Color(0xFF92400E) else SlateText
+                                    )
+                                }
+                                Text(
+                                    text = "المالك فقط ينشر الدروس والتنبيهات",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSlate
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = description,
                         onValueChange = { if (it.length <= 300) description = it },
@@ -638,7 +763,7 @@ fun RoomsScreen(
                 Button(
                     onClick = {
                         if (title.trim().length >= 2) {
-                            onCreateRoom(title, subject, description, isPublicRoom)
+                            onCreateRoom(title, subject, description, isPublicRoom, isBroadcastOnly)
                             showCreateDialog = false
                         }
                     },
@@ -646,7 +771,14 @@ fun RoomsScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen),
                     modifier = Modifier.testTag("confirm_create_room_button")
                 ) {
-                    Text(if (isPublicRoom) "إنشاء مجموعة عامة" else "إنشاء غرفة خاصة")
+                    Text(
+                        when {
+                            isPublicRoom && isBroadcastOnly -> "إنشاء قناة عامة"
+                            isPublicRoom -> "إنشاء مجموعة عامة"
+                            isBroadcastOnly -> "إنشاء قناة خاصة"
+                            else -> "إنشاء غرفة خاصة"
+                        }
+                    )
                 }
             },
             dismissButton = {

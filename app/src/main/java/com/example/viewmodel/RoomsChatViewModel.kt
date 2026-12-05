@@ -488,15 +488,17 @@ class RoomsChatViewModel(
         subject: String,
         description: String,
         publicRoom: Boolean = false,
+        broadcastOnly: Boolean = false,
         onCreated: (String) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.createRoom(teacher, title, subject, description, publicRoom)
+            val res = repository.createRoom(teacher, title, subject, description, publicRoom, broadcastOnly)
             res.onSuccess { id ->
-                _statusMessage.value = if (publicRoom) {
-                    "تم إنشاء المجموعة العامة بنجاح، ويمكن للتلاميذ إيجادها في البحث"
-                } else {
-                    "تم إنشاء الغرفة الخاصة بنجاح"
+                _statusMessage.value = when {
+                    publicRoom && broadcastOnly -> "تم إنشاء القناة التعليمية العامة بنجاح، ويمكن للتلاميذ إيجادها في البحث"
+                    publicRoom -> "تم إنشاء المجموعة العامة بنجاح، ويمكن للتلاميذ إيجادها في البحث"
+                    broadcastOnly -> "تم إنشاء القناة الخاصة بنجاح"
+                    else -> "تم إنشاء الغرفة الخاصة بنجاح"
                 }
                 onCreated(id)
             }.onFailure {
@@ -530,6 +532,22 @@ class RoomsChatViewModel(
                 }
                 .onFailure {
                     _statusMessage.value = it.localizedMessage ?: "تعذر تحديث حالة المجموعة"
+                }
+        }
+    }
+
+    fun toggleRoomBroadcastMode(roomId: String, broadcastOnly: Boolean) {
+        viewModelScope.launch {
+            repository.updateRoomBroadcastMode(roomId, broadcastOnly)
+                .onSuccess {
+                    _statusMessage.value = if (broadcastOnly) {
+                        "تحولت إلى قناة بث (الأستاذ فقط ينشر)"
+                    } else {
+                        "تحولت إلى مجموعة دردشة (يمكن للتلاميذ التفاعل)"
+                    }
+                }
+                .onFailure {
+                    _statusMessage.value = it.localizedMessage ?: "تعذر تغيير نمط القناة"
                 }
         }
     }

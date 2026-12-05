@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -92,6 +94,8 @@ fun PostCard(
     onReportImageClick: (() -> Unit)? = null,
     firestoreDb: FirebaseFirestore? = null,
     onOpenVideoInReels: ((Post) -> Unit)? = null,
+    onShowLikersClick: () -> Unit = {},
+    onVotePoll: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -135,6 +139,7 @@ fun PostCard(
                     fullName = post.authorName,
                     isTeacher = post.authorVerifiedTeacher,
                     size = 44.dp,
+                    avatarBase64 = post.authorAvatarBase64,
                     onClick = { onAuthorClick(post.authorId) }
                 )
                 Spacer(modifier = Modifier.width(10.dp))
@@ -324,6 +329,132 @@ fun PostCard(
                 )
             }
 
+            // Interactive Poll / Educational Quiz card
+            if (post.hasPoll()) {
+                val totalVotes = post.totalPollVotes()
+                val myVoteIdx = post.pollVotes[currentUserId]
+                val revealResults = myVoteIdx != null || post.authorId == currentUserId
+                Surface(
+                    color = InputBackground,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DividerGray),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag("post_poll_card_${post.id}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Poll,
+                                    contentDescription = null,
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = post.pollQuestion.ifBlank { "سؤال تفاعلي" },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText
+                                )
+                            }
+                            Text(
+                                text = "$totalVotes صوت",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MutedSlate
+                            )
+                        }
+
+                        post.pollOptions.forEachIndexed { idx, optionLabel ->
+                            val idxLong = idx.toLong()
+                            val count = post.pollVotes.values.count { it == idxLong }
+                            val fraction = if (totalVotes > 0) count.toFloat() / totalVotes.toFloat() else 0f
+                            val pct = (fraction * 100f).toInt()
+                            val isSelected = myVoteIdx == idxLong
+                            val isCorrect = revealResults && post.pollCorrectIndex == idxLong
+
+                            Surface(
+                                onClick = { onVotePoll(idx) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = CardWhite,
+                                border = BorderStroke(
+                                    width = if (isSelected || isCorrect) 1.5.dp else 1.dp,
+                                    color = when {
+                                        isCorrect -> EmeraldGreen
+                                        isSelected -> RoyalBlue
+                                        else -> DividerGray
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("poll_option_${post.id}_$idx")
+                            ) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (revealResults && fraction > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                                                .height(42.dp)
+                                                .background(
+                                                    if (isCorrect) EmeraldGreen.copy(alpha = 0.16f)
+                                                    else RoyalBlue.copy(alpha = 0.12f)
+                                                )
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            if (isCorrect || isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = if (isCorrect) EmeraldGreen else RoyalBlue,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = optionLabel,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (isSelected || isCorrect) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = SlateText
+                                            )
+                                        }
+                                        if (revealResults) {
+                                            Text(
+                                                text = "$pct%",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isCorrect) EmeraldGreen else RoyalBlue
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Facebook-style reaction & comment count summary bar
             if (post.likesCount > 0L || post.commentsCount > 0L) {
                 Row(
@@ -335,9 +466,12 @@ fun PostCard(
                 ) {
                     if (post.likesCount > 0L) {
                         Text(
-                            text = "👍❤️ ${post.likesCount}",
+                            text = "👍❤️ ${post.likesCount} • عرض المتفاعلين",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MutedSlate
+                            color = RoyalBlue,
+                            modifier = Modifier
+                                .clickable(onClick = onShowLikersClick)
+                                .testTag("post_likers_trigger_${post.id}")
                         )
                     } else {
                         Spacer(modifier = Modifier.width(1.dp))

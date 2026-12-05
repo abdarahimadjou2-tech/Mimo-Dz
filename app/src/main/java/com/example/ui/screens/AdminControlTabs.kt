@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -829,7 +830,7 @@ fun AdminSponsoredAdsTab(
         if (uri != null) {
             isEncodingImage = true
             scope.launch {
-                val compressed = compressImageWithStats(context, uri, ImageCompressionPreset.BALANCED)
+                val compressed = compressImageWithStats(context, uri, ImageCompressionPreset.AD_HD)
                 isEncodingImage = false
                 if (compressed != null) {
                     imageBase64 = compressed.base64
@@ -1248,15 +1249,19 @@ fun AdminSponsoredAdsTab(
 
                     if (imageBitmap != null) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF0F172A))
+                            ) {
                                 Image(
                                     bitmap = imageBitmap!!.asImageBitmap(),
                                     contentDescription = "صورة الإعلان",
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(140.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .heightIn(min = 120.dp, max = 210.dp)
                                 )
                                 Surface(
                                     color = Color.Black.copy(alpha = 0.6f),

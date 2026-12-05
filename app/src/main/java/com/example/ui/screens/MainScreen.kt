@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Close
@@ -35,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -72,15 +74,18 @@ import com.example.model.PrivateRoom
 import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.service.BackgroundUploadState
 import com.example.ui.components.AdMobBannerStrip
 import com.example.ui.components.SponsoredBannerAdStrip
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.EmeraldGreenContainer
 import com.example.ui.theme.MimoDzLogo
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
+import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
 import com.example.viewmodel.FeedTab
 import com.google.firebase.firestore.FirebaseFirestore
@@ -139,17 +144,21 @@ fun MainScreen(
     roomsState: UiState<List<PrivateRoom>>,
     publicRoomsState: UiState<List<PrivateRoom>> = UiState.Success(emptyList()),
     onOpenRoom: (String) -> Unit,
-    onCreateRoom: (String, String, String, Boolean) -> Unit,
+    onCreateRoom: (String, String, String, Boolean, Boolean) -> Unit,
     onJoinPublicRoom: (PrivateRoom) -> Unit = {},
     // Notifications props
     notificationsState: UiState<List<AppNotification>>,
     onMarkAllNotificationsRead: (List<AppNotification>) -> Unit,
+    onNotificationClick: (AppNotification) -> Unit = {},
     // Profile props
     ownPosts: List<Post>,
     bookmarkedPosts: List<Post>,
     onLoadBookmarks: () -> Unit,
     onCopyIdFeedback: (String) -> Unit,
     onUpdateBioAndName: (String, String, String) -> Unit,
+    onUpdateAvatar: (String) -> Unit = {},
+    onOpenFollowers: () -> Unit = {},
+    onOpenFollowing: () -> Unit = {},
     onSignOut: () -> Unit,
     // Announcements & Ads props
     announcements: List<Announcement> = emptyList(),
@@ -171,7 +180,12 @@ fun MainScreen(
     onOpenUploadReel: () -> Unit = onOpenCreatePost,
     onOpenVideoInReels: (Post) -> Unit = {},
     onDoubleTapLikeReel: (Post) -> Unit = onLikeClick,
-    onToggleFollow: (String) -> Unit = {}
+    onToggleFollow: (String) -> Unit = {},
+    onShowLikersClick: (Post) -> Unit = {},
+    onVotePoll: (Post, Int) -> Unit = { _, _ -> },
+    onPostViewed: (Post) -> Unit = {},
+    uploadState: BackgroundUploadState? = null,
+    onDismissUploadStatus: () -> Unit = {}
 ) {
     var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
 
@@ -401,7 +415,9 @@ fun MainScreen(
                         admobNativeUnitId = admobNativeUnitId,
                         firestoreDb = firestoreDb,
                         onOpenVideoInReels = onOpenVideoInReels,
-                        onOpenCreateReel = onOpenUploadReel
+                        onOpenCreateReel = onOpenUploadReel,
+                        onShowLikersClick = onShowLikersClick,
+                        onVotePoll = onVotePoll
                     )
                 }
 
@@ -425,7 +441,9 @@ fun MainScreen(
                             onBookmarkClick = onBookmarkClick,
                             onToggleFollow = onToggleFollow,
                             onReportClick = onReportPost,
-                            onDeleteClick = onDeletePost
+                            onDeleteClick = onDeletePost,
+                            onShowLikersClick = onShowLikersClick,
+                            onPostViewed = onPostViewed
                         )
                     }
                 }
@@ -447,7 +465,8 @@ fun MainScreen(
                     NotificationsScreen(
                         notificationsState = notificationsState,
                         announcements = announcements,
-                        onMarkAllRead = onMarkAllNotificationsRead
+                        onMarkAllRead = onMarkAllNotificationsRead,
+                        onNotificationClick = onNotificationClick
                     )
                 }
 
@@ -478,8 +497,96 @@ fun MainScreen(
                         onLoadBookmarks = onLoadBookmarks,
                         onReportPostImage = onReportPostImage,
                         firestoreDb = firestoreDb,
-                        onOpenVideoInReels = onOpenVideoInReels
+                        onOpenVideoInReels = onOpenVideoInReels,
+                        onUpdateAvatar = onUpdateAvatar,
+                        onOpenFollowers = onOpenFollowers,
+                        onOpenFollowing = onOpenFollowing,
+                        onShowLikersClick = onShowLikersClick,
+                        onVotePoll = onVotePoll
                     )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = uploadState != null,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                uploadState?.let { state ->
+                    val bannerBg = when {
+                        state.errorMessage != null -> Color(0xFFFEF2F2)
+                        state.completedSuccess -> EmeraldGreenContainer
+                        else -> CardWhite
+                    }
+                    val accent = when {
+                        state.errorMessage != null -> DangerRed
+                        state.completedSuccess -> EmeraldGreen
+                        else -> RoyalBlue
+                    }
+                    Surface(
+                        color = bannerBg,
+                        shape = RoundedCornerShape(14.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("background_upload_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = state.phaseLabelAr,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = accent
+                                    )
+                                    Text(
+                                        text = state.errorMessage ?: state.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateText,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (state.isRunning) {
+                                    Text(
+                                        text = "${(state.progress * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = accent
+                                    )
+                                } else {
+                                    IconButton(
+                                        onClick = onDismissUploadStatus,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "إغلاق التنبيه",
+                                            tint = MutedSlate,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (state.isRunning) {
+                                LinearProgressIndicator(
+                                    progress = { state.progress.coerceIn(0.02f, 1f) },
+                                    color = accent,
+                                    trackColor = RoyalBlueContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

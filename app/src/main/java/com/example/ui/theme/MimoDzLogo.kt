@@ -1,7 +1,9 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +56,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AlgerianData
+import com.example.util.rememberAsyncBase64Bitmap
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -202,6 +206,8 @@ fun UserAvatar(
     fullName: String,
     isTeacher: Boolean,
     size: Dp = 44.dp,
+    avatarBase64: String = "",
+    online: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
     val initials = remember(fullName) {
@@ -212,6 +218,7 @@ fun UserAvatar(
             .joinToString("")
             .ifBlank { "م" }
     }
+    val avatarBitmap = rememberAsyncBase64Bitmap(avatarBase64)
     val gradient = if (isTeacher) {
         Brush.linearGradient(listOf(EmeraldGreen, Color(0xFF059669)))
     } else {
@@ -221,19 +228,44 @@ fun UserAvatar(
     Box(
         modifier = Modifier
             .size(size)
-            .clip(CircleShape)
-            .background(gradient)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        contentAlignment = Alignment.Center
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
-        Text(
-            text = initials,
-            color = Color.White,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = (size.value * 0.36f).sp,
-                fontWeight = FontWeight.Bold
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(gradient),
+            contentAlignment = Alignment.Center
+        ) {
+            if (avatarBitmap != null) {
+                Image(
+                    bitmap = avatarBitmap,
+                    contentDescription = "صورة $fullName",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(size)
+                )
+            } else {
+                Text(
+                    text = initials,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = (size.value * 0.36f).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
+            }
+        }
+        if (online) {
+            val dotSize = (size.value * 0.27f).coerceIn(9f, 16f).dp
+            Box(
+                modifier = Modifier
+                    .size(dotSize)
+                    .align(Alignment.BottomEnd)
+                    .clip(CircleShape)
+                    .background(EmeraldGreen)
+                    .border(1.8.dp, Color.White, CircleShape)
             )
-        )
+        }
     }
 }
 

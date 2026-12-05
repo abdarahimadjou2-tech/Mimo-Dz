@@ -106,6 +106,8 @@ fun MessengerTopBarHeader(
     subtitle: String,
     icon: ImageVector? = null,
     avatarName: String? = null,
+    avatarBase64: String = "",
+    isOnline: Boolean = false,
     isVerifiedTeacher: Boolean = false,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -132,7 +134,8 @@ fun MessengerTopBarHeader(
                     UserAvatar(
                         fullName = avatarName,
                         isTeacher = isVerifiedTeacher,
-                        size = 34.dp
+                        size = 34.dp,
+                        avatarBase64 = avatarBase64
                     )
                 }
             } else {
@@ -155,14 +158,16 @@ fun MessengerTopBarHeader(
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(11.dp)
-                    .align(Alignment.BottomEnd)
-                    .clip(CircleShape)
-                    .background(EmeraldGreen)
-                    .border(2.dp, CardWhite, CircleShape)
-            )
+            if (isOnline || icon != null) {
+                Box(
+                    modifier = Modifier
+                        .size(11.dp)
+                        .align(Alignment.BottomEnd)
+                        .clip(CircleShape)
+                        .background(EmeraldGreen)
+                        .border(2.dp, CardWhite, CircleShape)
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f, fill = false)) {
             Row(
@@ -209,6 +214,8 @@ fun InstagramChatBubble(
     onReportClick: () -> Unit,
     modifier: Modifier = Modifier,
     imageBase64: String = "",
+    authorAvatarBase64: String = "",
+    isAuthorOnline: Boolean = false,
     replyToAuthorName: String = "",
     replyToPreview: String = "",
     reactions: Map<String, String> = emptyMap(),
@@ -242,6 +249,8 @@ fun InstagramChatBubble(
                     fullName = authorName,
                     isTeacher = isVerifiedTeacher,
                     size = 30.dp,
+                    avatarBase64 = authorAvatarBase64,
+                    online = isAuthorOnline,
                     onClick = onAuthorClick
                 )
             } else {
