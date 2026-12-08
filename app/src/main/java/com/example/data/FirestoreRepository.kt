@@ -29,6 +29,7 @@ import com.example.model.TargetAudience
 import com.example.model.UploadedImageRecord
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.moderation.GeminiModerationService
 import com.example.moderation.ImageModerationEngine
 import com.example.moderation.ImageSafetyDecision
 import com.example.util.formatFileSizeAr
@@ -380,6 +381,15 @@ class FirestoreRepository(
                                 "عذراً، تم رفض صورة الملف الشخصي لأنها لا تطابق معايير الأمان."
                             }
                         )
+                    )
+                }
+                val aiVerdict = GeminiModerationService.moderateImageBase64(
+                    imageBase64 = cleanAvatar,
+                    contextLabel = "صورة الملف الشخصي"
+                )
+                if (!aiVerdict.isServiceFailure && !aiVerdict.safe) {
+                    return Result.failure(
+                        IllegalStateException("تم رفض صورة الملف الشخصي بواسطة الرقابة الذكية: ${aiVerdict.reason}")
                     )
                 }
             }
@@ -1277,7 +1287,7 @@ class FirestoreRepository(
         post: Post,
         author: UserProfile,
         content: String
-    ): Result<Unit> {
+    ): Result<String> {
         val path = "posts/${post.id}/comments"
         return try {
             val uid = requireUserId()
@@ -1343,11 +1353,34 @@ class FirestoreRepository(
                 batch.set(notifRef, notifPayload)
             }
             batch.commit().await()
-            Result.success(Unit)
+            Result.success(commentRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteComment(postId: String, commentId: String): Result<Unit> {
+        val path = "posts/$postId/comments/$commentId"
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            batch.delete(
+                db.collection("posts").document(postId)
+                    .collection("comments").document(commentId)
+            )
+            batch.update(
+                db.collection("posts").document(postId),
+                mapOf("commentsCount" to FieldValue.increment(-1L))
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -1651,10 +1684,12 @@ class FirestoreRepository(
         author: UserProfile,
         content: String,
         imageBase64: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Long = 0L,
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = ""
-    ): Result<Unit> {
+    ): Result<String> {
         val path = "rooms/${room.id}/messages"
         return try {
             val uid = requireUserId()
@@ -1662,8 +1697,10 @@ class FirestoreRepository(
                 return Result.failure(IllegalStateException("هذه قناة بث للمالك فقط — النشر مقتصر على الأستاذ المنشئ."))
             }
             val clean = content.trim().take(3000)
-            require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
+            val cleanAudio = audioBase64.trim()
+            require(clean.isNotEmpty() || imageBase64.isNotBlank() || cleanAudio.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+            require(cleanAudio.length <= 180_000) { "حجم المقطع الصوتي كبير جداً" }
 
             when (val gate = moderationRepo.evaluateAndEnforce(
                 sender = author,
@@ -1694,6 +1731,10 @@ class FirestoreRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
             if (imageBase64.isNotBlank()) payload["imageBase64"] = imageBase64
+            if (cleanAudio.isNotBlank()) {
+                payload["audioBase64"] = cleanAudio
+                payload["audioDurationSec"] = audioDurationSec.coerceIn(1L, 60L)
+            }
             if (replyToId.isNotBlank()) {
                 payload["replyToId"] = replyToId.take(128)
                 payload["replyToAuthorName"] = replyToAuthorName.take(90)
@@ -1717,7 +1758,7 @@ class FirestoreRepository(
                 )
             }
             batch.commit().await()
-            Result.success(Unit)
+            Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1823,10 +1864,12 @@ class FirestoreRepository(
         author: UserProfile,
         content: String,
         imageBase64: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Long = 0L,
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = ""
-    ): Result<Unit> {
+    ): Result<String> {
         val path = "cohort_chats/$cohortId/messages"
         return try {
             val uid = requireUserId()
@@ -1834,8 +1877,10 @@ class FirestoreRepository(
                 return Result.failure(IllegalStateException("لا يمكنك إرسال رسائل خارج مجموعة مستواك وشعبتك"))
             }
             val clean = content.trim().take(1500)
-            require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
+            val cleanAudio = audioBase64.trim()
+            require(clean.isNotEmpty() || imageBase64.isNotBlank() || cleanAudio.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+            require(cleanAudio.length <= 180_000) { "حجم المقطع الصوتي كبير جداً" }
 
             when (val gate = moderationRepo.evaluateAndEnforce(
                 sender = author,
@@ -1866,6 +1911,10 @@ class FirestoreRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
             if (imageBase64.isNotBlank()) payload["imageBase64"] = imageBase64
+            if (cleanAudio.isNotBlank()) {
+                payload["audioBase64"] = cleanAudio
+                payload["audioDurationSec"] = audioDurationSec.coerceIn(1L, 60L)
+            }
             if (replyToId.isNotBlank()) {
                 payload["replyToId"] = replyToId.take(128)
                 payload["replyToAuthorName"] = replyToAuthorName.take(90)
@@ -1889,7 +1938,7 @@ class FirestoreRepository(
                 )
             }
             batch.commit().await()
-            Result.success(Unit)
+            Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2130,17 +2179,21 @@ class FirestoreRepository(
         peerUid: String,
         content: String,
         imageBase64: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Long = 0L,
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = ""
-    ): Result<Unit> {
+    ): Result<String> {
         val path = "conversations/$convId/messages"
         return try {
             val uid = requireUserId()
             val resolvedPeerUid = peerUid.ifBlank { extractPeerUidFromConvId(convId, uid) }
             val clean = content.trim().take(2000)
-            require(clean.isNotEmpty() || imageBase64.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
+            val cleanAudio = audioBase64.trim()
+            require(clean.isNotEmpty() || imageBase64.isNotBlank() || cleanAudio.isNotBlank()) { "لا يمكن إرسال رسالة فارغة" }
             require(imageBase64.length <= 220000) { "حجم الصورة كبير جداً" }
+            require(cleanAudio.length <= 180_000) { "حجم المقطع الصوتي كبير جداً" }
 
             // 1. التحقق من المتابعة المتبادلة وعدم الحظر
             val mutualCheck = moderationRepo.checkMutualFollowAndUnblocked(resolvedPeerUid)
@@ -2151,7 +2204,7 @@ class FirestoreRepository(
                 )
             }
 
-            // 2. فحص النص والصورة قبل السماح بالنشر أو العرض للمستلم
+            // 2. فحص النص والصورة والوضع البطيء قبل السماح بالنشر أو العرض للمستلم
             when (val gate = moderationRepo.evaluateAndEnforce(
                 sender = sender,
                 sourceLocation = ModerationSourceLocation.DM,
@@ -2181,6 +2234,10 @@ class FirestoreRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
             if (imageBase64.isNotBlank()) payload["imageBase64"] = imageBase64
+            if (cleanAudio.isNotBlank()) {
+                payload["audioBase64"] = cleanAudio
+                payload["audioDurationSec"] = audioDurationSec.coerceIn(1L, 60L)
+            }
             if (replyToId.isNotBlank()) {
                 payload["replyToId"] = replyToId.take(128)
                 payload["replyToAuthorName"] = replyToAuthorName.take(90)
@@ -2188,6 +2245,8 @@ class FirestoreRepository(
             }
 
             val previewSummary = when {
+                cleanAudio.isNotBlank() && clean.isBlank() -> "🎤 رسالة صوتية (${audioDurationSec.coerceIn(1L, 60L)}ث)"
+                cleanAudio.isNotBlank() -> "🎤 $clean"
                 clean.isNotBlank() && imageBase64.isNotBlank() -> "📷 $clean"
                 imageBase64.isNotBlank() -> "📷 أرسل صورة"
                 else -> clean
@@ -2221,7 +2280,7 @@ class FirestoreRepository(
                 )
             )
             batch.commit().await()
-            Result.success(Unit)
+            Result.success(msgRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

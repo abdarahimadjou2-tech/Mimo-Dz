@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import com.example.R
 import com.example.model.AppealStatus
 import com.example.model.DirectConversation
@@ -13,6 +14,8 @@ import com.example.model.ModerationQueueStatus
 import com.example.model.ModerationSourceLocation
 import com.example.model.UserProfile
 import com.example.model.UserWarningStatus
+import com.example.moderation.AiModerationVerdict
+import com.example.moderation.GeminiModerationService
 import com.example.moderation.ImageModerationEngine
 import com.example.moderation.ImageSafetyDecision
 import com.example.moderation.TextModerationEngine
@@ -62,12 +65,17 @@ class ModerationRepository(
     private val recentMessagesByUser = ConcurrentHashMap<String, ArrayDeque<String>>()
     private val cachedWarningByUid = ConcurrentHashMap<String, CachedWarningEntry>()
     private val verifiedDmPairs = ConcurrentHashMap<String, Long>()
+    private val lastSentAtByUid = ConcurrentHashMap<String, Long>()
 
     @Volatile
     private var cachedModerationConfig: ModerationConfig? = null
 
     @Volatile
     private var cachedModerationConfigAtMs: Long = 0L
+
+    companion object {
+        const val SLOW_MODE_COOLDOWN_MS = 3_000L
+    }
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -422,7 +430,17 @@ class ModerationRepository(
             )
         }
 
-        // 3. فحص النص مجاناً محلياً
+        // Slow Mode: منع إرسال أكثر من رسالة/تعليق كل 3 ثوانٍ
+        val lastSentAt = lastSentAtByUid[uid] ?: 0L
+        val elapsed = nowMs - lastSentAt
+        if (lastSentAt > 0L && elapsed < SLOW_MODE_COOLDOWN_MS) {
+            val remainSec = ((SLOW_MODE_COOLDOWN_MS - elapsed + 999L) / 1000L).coerceAtLeast(1L)
+            return ModerationGateOutcome.Rejected(
+                "الوضع البطيء: يرجى الانتظار $remainSec ثانية قبل إرسال رسالة أو تعليق جديد."
+            )
+        }
+
+        // 3. فحص النص الفوري محلياً (Regex + كلمات محظورة)
         val recent = recentMessagesByUser[uid]?.toList().orEmpty()
         val textResult = TextModerationEngine.evaluate(
             rawText = textContent,
@@ -461,7 +479,7 @@ class ModerationRepository(
             return ModerationGateOutcome.Rejected("${textResult.reasonAr}$politeSuffix")
         }
 
-        // 4. فحص جميع الصور المرفقة مجاناً قبل عرضها للمستلم
+        // 4. فحص جميع الصور المرفقة محلياً + عبر Gemini AI قبل النشر
         val allImagesToCheck = (listOf(imageBase64) + extraImagesBase64)
             .map { it.trim() }
             .filter { it.isNotBlank() }
@@ -470,14 +488,45 @@ class ModerationRepository(
             val imageResult = withContext(Dispatchers.IO) {
                 ImageModerationEngine.analyzeBase64(candidateImg)
             }
-            when (imageResult.decision) {
-                ImageSafetyDecision.UNSAFE -> {
+            if (imageResult.decision == ImageSafetyDecision.UNSAFE) {
+                val actionTaken = applyProgressiveStrike(
+                    uid = uid,
+                    userName = sender.fullName,
+                    existingWarning = existingWarning,
+                    config = config,
+                    reason = imageResult.reasonAr,
+                    isSevereThreat = false
+                )
+                writeModerationLog(
+                    uid = uid,
+                    userName = sender.fullName,
+                    contentType = ModerationContentType.IMAGE,
+                    sourceLocation = sourceLocation,
+                    decision = ModerationDecision.REJECTED,
+                    category = "UNSAFE_IMAGE",
+                    reason = imageResult.reasonAr,
+                    preview = "صورة مرفوضة (${(imageResult.skinRatio * 100).toInt()}%)",
+                    severityScore = 8,
+                    actionTaken = actionTaken
+                )
+                return ModerationGateOutcome.Rejected(
+                    "${imageResult.reasonAr}\n${imageResult.disclaimerAr}"
+                )
+            }
+
+            val aiImageVerdict = GeminiModerationService.moderateImageBase64(
+                imageBase64 = candidateImg,
+                caption = textContent,
+                contextLabel = sourceLocation.labelAr
+            )
+            if (!aiImageVerdict.isServiceFailure) {
+                if (!aiImageVerdict.safe) {
                     val actionTaken = applyProgressiveStrike(
                         uid = uid,
                         userName = sender.fullName,
                         existingWarning = existingWarning,
                         config = config,
-                        reason = imageResult.reasonAr,
+                        reason = aiImageVerdict.reason,
                         isSevereThreat = false
                     )
                     writeModerationLog(
@@ -486,52 +535,50 @@ class ModerationRepository(
                         contentType = ModerationContentType.IMAGE,
                         sourceLocation = sourceLocation,
                         decision = ModerationDecision.REJECTED,
-                        category = "UNSAFE_IMAGE",
-                        reason = imageResult.reasonAr,
-                        preview = "صورة مرفوضة (${(imageResult.skinRatio * 100).toInt()}%)",
+                        category = "GEMINI_AI_IMAGE",
+                        reason = aiImageVerdict.reason,
+                        preview = "صورة مرفوضة بالذكاء الاصطناعي",
                         severityScore = 8,
                         actionTaken = actionTaken
                     )
+                    val strikeNote = if (actionTaken == "SUSPENDED") {
+                        "\nتم حظر الحساب تلقائياً لبلوغ الحد الأقصى للمخالفات."
+                    } else ""
                     return ModerationGateOutcome.Rejected(
-                        "${imageResult.reasonAr}\n${imageResult.disclaimerAr}"
+                        "تم رفض الصورة بواسطة الرقابة الذكية: ${aiImageVerdict.reason}$strikeNote"
                     )
                 }
-
-                ImageSafetyDecision.UNCERTAIN -> {
-                    // لا يُعاقب المستخدم على الاشتباه! تُحفظ الصورة في طابور المراجعة فقط ولا تصل للمستلم
-                    enqueueForReview(
-                        sender = sender,
-                        sourceLocation = sourceLocation,
-                        targetParentId = targetParentId,
-                        peerUid = peerUid,
-                        contentType = ModerationContentType.IMAGE,
-                        content = textContent.trim(),
-                        imageBase64 = candidateImg,
-                        replyToId = replyToId,
-                        replyToAuthorName = replyToAuthorName,
-                        replyToPreview = replyToPreview,
-                        reason = imageResult.reasonAr,
-                        category = "UNCERTAIN_IMAGE",
-                        severityScore = 3
-                    )
-                    writeModerationLog(
-                        uid = uid,
-                        userName = sender.fullName,
-                        contentType = ModerationContentType.IMAGE,
-                        sourceLocation = sourceLocation,
-                        decision = ModerationDecision.SUSPICIOUS,
-                        category = "UNCERTAIN_IMAGE",
-                        reason = imageResult.reasonAr,
-                        preview = "صورة محوّلة للمراجعة",
-                        severityScore = 3,
-                        actionTaken = "QUEUED"
-                    )
-                    return ModerationGateOutcome.QueuedForReview(
-                        "تم إرسال إحدى الصور للمراجعة الإدارية لأنها غير مؤكدة، ولن تظهر للمستلم قبل الموافقة."
-                    )
-                }
-
-                ImageSafetyDecision.SAFE -> Unit
+            } else if (imageResult.decision == ImageSafetyDecision.UNCERTAIN) {
+                enqueueForReview(
+                    sender = sender,
+                    sourceLocation = sourceLocation,
+                    targetParentId = targetParentId,
+                    peerUid = peerUid,
+                    contentType = ModerationContentType.IMAGE,
+                    content = textContent.trim(),
+                    imageBase64 = candidateImg,
+                    replyToId = replyToId,
+                    replyToAuthorName = replyToAuthorName,
+                    replyToPreview = replyToPreview,
+                    reason = imageResult.reasonAr,
+                    category = "UNCERTAIN_IMAGE",
+                    severityScore = 3
+                )
+                writeModerationLog(
+                    uid = uid,
+                    userName = sender.fullName,
+                    contentType = ModerationContentType.IMAGE,
+                    sourceLocation = sourceLocation,
+                    decision = ModerationDecision.SUSPICIOUS,
+                    category = "UNCERTAIN_IMAGE",
+                    reason = imageResult.reasonAr,
+                    preview = "صورة محوّلة للمراجعة",
+                    severityScore = 3,
+                    actionTaken = "QUEUED"
+                )
+                return ModerationGateOutcome.QueuedForReview(
+                    "تم إرسال إحدى الصور للمراجعة الإدارية لأنها غير مؤكدة، ولن تظهر للمستلم قبل الموافقة."
+                )
             }
         }
 
@@ -567,7 +614,7 @@ class ModerationRepository(
             return ModerationGateOutcome.QueuedForReview(textResult.reasonAr)
         }
 
-        // 6. سليم: تسجيل في ذاكرة منع التكرار (Spam Window)
+        // 6. سليم: تسجيل في ذاكرة منع التكرار والوضع البطيء
         if (textContent.isNotBlank()) {
             val deque = recentMessagesByUser.getOrPut(uid) { ArrayDeque() }
             synchronized(deque) {
@@ -575,7 +622,154 @@ class ModerationRepository(
                 while (deque.size > 6) deque.removeFirst()
             }
         }
+        lastSentAtByUid[uid] = System.currentTimeMillis()
         return ModerationGateOutcome.Approved
+    }
+
+    suspend fun moderateTextAsyncWithGemini(
+        sender: UserProfile,
+        sourceLocation: ModerationSourceLocation,
+        textContent: String
+    ): AiModerationVerdict {
+        val cleaned = textContent.trim()
+        if (cleaned.isBlank()) {
+            return AiModerationVerdict(safe = true, reason = "نص فارغ")
+        }
+        val uid = auth.currentUser?.uid ?: sender.uid
+        val verdict = GeminiModerationService.moderateText(cleaned, sourceLocation.labelAr)
+        if (!verdict.safe && !verdict.isServiceFailure && uid.isNotBlank()) {
+            val existingWarning = fetchLatestWarningUncached(uid)
+            val config = getModerationConfigOnce()
+            val actionTaken = applyProgressiveStrike(
+                uid = uid,
+                userName = sender.fullName,
+                existingWarning = existingWarning,
+                config = config,
+                reason = verdict.reason,
+                isSevereThreat = false
+            )
+            writeModerationLog(
+                uid = uid,
+                userName = sender.fullName,
+                contentType = ModerationContentType.TEXT,
+                sourceLocation = sourceLocation,
+                decision = ModerationDecision.REJECTED,
+                category = "GEMINI_AI_TEXT",
+                reason = verdict.reason,
+                preview = cleaned.take(160),
+                severityScore = 7,
+                actionTaken = actionTaken
+            )
+        }
+        return verdict
+    }
+
+    suspend fun moderateVoiceAsyncWithGemini(
+        sender: UserProfile,
+        sourceLocation: ModerationSourceLocation,
+        audioBase64: String,
+        durationSec: Long,
+        caption: String = ""
+    ): AiModerationVerdict {
+        val cleanedAudio = audioBase64.trim()
+        if (cleanedAudio.isBlank()) {
+            return AiModerationVerdict(safe = true, reason = "لا يوجد صوت")
+        }
+        val uid = auth.currentUser?.uid ?: sender.uid
+        val verdict = GeminiModerationService.moderateVoiceBase64(
+            audioBase64 = cleanedAudio,
+            caption = caption,
+            contextLabel = sourceLocation.labelAr
+        )
+        if (!verdict.safe && !verdict.isServiceFailure && uid.isNotBlank()) {
+            val existingWarning = fetchLatestWarningUncached(uid)
+            val config = getModerationConfigOnce()
+            val actionTaken = applyProgressiveStrike(
+                uid = uid,
+                userName = sender.fullName,
+                existingWarning = existingWarning,
+                config = config,
+                reason = verdict.reason,
+                isSevereThreat = false
+            )
+            writeModerationLog(
+                uid = uid,
+                userName = sender.fullName,
+                contentType = ModerationContentType.VOICE,
+                sourceLocation = sourceLocation,
+                decision = ModerationDecision.REJECTED,
+                category = "GEMINI_AI_VOICE",
+                reason = verdict.reason,
+                preview = "رسالة صوتية مرفوضة (${durationSec.coerceAtLeast(1L)}ث)",
+                severityScore = 7,
+                actionTaken = actionTaken
+            )
+        }
+        return verdict
+    }
+
+    suspend fun evaluateReelWithGemini(
+        sender: UserProfile,
+        title: String,
+        caption: String,
+        subjectTag: String,
+        frames: List<Bitmap>,
+        audioBytes: ByteArray?,
+        audioMimeType: String = "audio/mp4"
+    ): AiModerationVerdict {
+        val uid = auth.currentUser?.uid ?: sender.uid
+        val verdict = GeminiModerationService.moderateReelVideo(
+            frames = frames,
+            audioBytes = audioBytes,
+            audioMimeType = audioMimeType,
+            title = title,
+            caption = caption,
+            subjectTag = subjectTag
+        )
+        if (!verdict.safe && !verdict.isServiceFailure && uid.isNotBlank()) {
+            val existingWarning = fetchLatestWarningUncached(uid)
+            val config = getModerationConfigOnce()
+            val actionTaken = applyProgressiveStrike(
+                uid = uid,
+                userName = sender.fullName,
+                existingWarning = existingWarning,
+                config = config,
+                reason = verdict.reason,
+                isSevereThreat = false
+            )
+            writeModerationLog(
+                uid = uid,
+                userName = sender.fullName,
+                contentType = ModerationContentType.VIDEO,
+                sourceLocation = ModerationSourceLocation.POST,
+                decision = ModerationDecision.REJECTED,
+                category = "GEMINI_AI_REEL",
+                reason = verdict.reason,
+                preview = title.ifBlank { caption }.ifBlank { "فيديو ريلز" }.take(160),
+                severityScore = 8,
+                actionTaken = actionTaken
+            )
+        }
+        return verdict
+    }
+
+    suspend fun testAiModerationForAdmin(sampleText: String): AiModerationVerdict {
+        return GeminiModerationService.moderateText(sampleText, "اختبار المشرف المباشر")
+    }
+
+    private suspend fun fetchLatestWarningUncached(uid: String): UserWarningStatus? {
+        return try {
+            db.collection("user_warnings").document(uid).get().await().toObject(
+                UserWarningStatus::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).also { fetched ->
+                cachedWarningByUid[uid] = CachedWarningEntry(fetched, System.currentTimeMillis())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            cachedWarningByUid[uid]?.status
+        }
     }
 
     private suspend fun applyProgressiveStrike(
@@ -589,7 +783,8 @@ class ModerationRepository(
         val nowMs = System.currentTimeMillis()
         val prevCount = existingWarning?.warningsCount ?: 0L
         val newCount = prevCount + 1L
-        val shouldSuspend = isSevereThreat || newCount >= config.autoSuspendStrikes
+        val effectiveSuspendStrikes = config.autoSuspendStrikes.coerceIn(2L, 3L)
+        val shouldSuspend = isSevereThreat || newCount >= effectiveSuspendStrikes
         val shouldRestrict = !shouldSuspend && newCount >= config.autoRestrictStrikes
         val newRestrictedUntil = when {
             shouldSuspend -> existingWarning?.restrictedUntilMs ?: 0L

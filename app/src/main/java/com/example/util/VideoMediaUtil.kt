@@ -2,12 +2,17 @@ package com.example.util
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Base64
+import java.nio.ByteBuffer
 import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
@@ -84,6 +89,20 @@ data class CompressedVideoResult(
         get() = if (originalBytes > compressedBytes && originalBytes > 0L) {
             (((originalBytes - compressedBytes) * 100L) / originalBytes).toInt().coerceIn(1, 99)
         } else 0
+}
+
+data class ReelModerationEvidence(
+    val frames: List<Bitmap>,
+    val audioBytes: ByteArray?,
+    val audioMimeType: String = "audio/mp4"
+) {
+    fun recycleFrames() {
+        frames.forEach { bmp ->
+            runCatching {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+    }
 }
 
 fun formatFileSizeAr(bytes: Long): String {
@@ -190,6 +209,152 @@ suspend fun extractVideoThumbnail(
         "" to null
     } finally {
         runCatching { retriever.release() }
+    }
+}
+
+suspend fun extractReelModerationEvidence(
+    context: Context,
+    sourceUri: Uri,
+    maxDimension: Int = 512
+): ReelModerationEvidence = withContext(Dispatchers.IO) {
+    val frames = extractThreeFramesInternal(maxDimension) { retriever ->
+        retriever.setDataSource(context, sourceUri)
+    }
+    val audioBytes = extractAudioClipBytesInternal(context.cacheDir) { extractor ->
+        extractor.setDataSource(context, sourceUri, null)
+    }
+    ReelModerationEvidence(frames = frames, audioBytes = audioBytes, audioMimeType = "audio/mp4")
+}
+
+suspend fun extractReelModerationEvidence(
+    sourceFile: File,
+    cacheDir: File,
+    maxDimension: Int = 512
+): ReelModerationEvidence = withContext(Dispatchers.IO) {
+    val frames = extractThreeFramesInternal(maxDimension) { retriever ->
+        retriever.setDataSource(sourceFile.absolutePath)
+    }
+    val audioBytes = extractAudioClipBytesInternal(cacheDir) { extractor ->
+        extractor.setDataSource(sourceFile.absolutePath)
+    }
+    ReelModerationEvidence(frames = frames, audioBytes = audioBytes, audioMimeType = "audio/mp4")
+}
+
+private fun extractThreeFramesInternal(
+    maxDimension: Int,
+    bindSource: (MediaMetadataRetriever) -> Unit
+): List<Bitmap> {
+    val retriever = MediaMetadataRetriever()
+    val result = mutableListOf<Bitmap>()
+    return try {
+        bindSource(retriever)
+        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull() ?: 0L
+        val timePositionsUs = if (durationMs > 900L) {
+            listOf(
+                (durationMs * 100L), // ~10%
+                (durationMs * 500L), // ~50%
+                (durationMs * 900L)  // ~90%
+            )
+        } else {
+            listOf(0L)
+        }
+        for (timeUs in timePositionsUs) {
+            val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                ?: continue
+            val scale = minOf(
+                maxDimension.toFloat() / raw.width.coerceAtLeast(1),
+                maxDimension.toFloat() / raw.height.coerceAtLeast(1),
+                1f
+            )
+            val scaled = if (scale < 1f) {
+                val tw = (raw.width * scale).toInt().coerceAtLeast(1)
+                val th = (raw.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(raw, tw, th, true).also {
+                    if (it !== raw) raw.recycle()
+                }
+            } else {
+                raw
+            }
+            result.add(scaled)
+        }
+        result
+    } catch (_: Exception) {
+        result
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
+private fun extractAudioClipBytesInternal(
+    cacheDir: File,
+    bindSource: (MediaExtractor) -> Unit
+): ByteArray? {
+    val extractor = MediaExtractor()
+    val tempAudio = File(cacheDir, "reel_mod_audio_${System.currentTimeMillis()}.m4a")
+    var muxer: MediaMuxer? = null
+    var muxerStarted = false
+    return try {
+        bindSource(extractor)
+        var audioTrackIndex = -1
+        for (i in 0 until extractor.trackCount) {
+            val format = extractor.getTrackFormat(i)
+            val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+            if (mime.startsWith("audio/")) {
+                audioTrackIndex = i
+                break
+            }
+        }
+        if (audioTrackIndex < 0) return null
+
+        extractor.selectTrack(audioTrackIndex)
+        val audioFormat = extractor.getTrackFormat(audioTrackIndex)
+        muxer = MediaMuxer(tempAudio.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val muxAudioTrack = muxer.addTrack(audioFormat)
+        muxer.start()
+        muxerStarted = true
+
+        val maxBuffer = if (audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceIn(64 * 1024, 512 * 1024)
+        } else {
+            256 * 1024
+        }
+        val buffer = ByteBuffer.allocate(maxBuffer)
+        val info = MediaCodec.BufferInfo()
+        val maxAudioUs = 20_000_000L
+        var bytesWritten = 0
+
+        while (true) {
+            val sampleSize = extractor.readSampleData(buffer, 0)
+            if (sampleSize < 0) break
+            val ptsUs = extractor.sampleTime
+            if (ptsUs > maxAudioUs || bytesWritten + sampleSize > 550_000) break
+            info.offset = 0
+            info.size = sampleSize
+            info.presentationTimeUs = ptsUs
+            info.flags = extractor.sampleFlags
+            muxer.writeSampleData(muxAudioTrack, buffer, info)
+            bytesWritten += sampleSize
+            extractor.advance()
+        }
+        runCatching { if (muxerStarted) muxer.stop() }
+        muxerStarted = false
+        runCatching { muxer.release() }
+        muxer = null
+
+        if (bytesWritten > 0 && tempAudio.exists() && tempAudio.length() in 512L..650_000L) {
+            tempAudio.readBytes()
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
+    } finally {
+        runCatching { if (muxerStarted) muxer?.stop() }
+        runCatching { muxer?.release() }
+        runCatching { extractor.release() }
+        runCatching { tempAudio.delete() }
     }
 }
 

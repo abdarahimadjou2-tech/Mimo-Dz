@@ -45,6 +45,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -169,7 +170,9 @@ private sealed interface UserListSheetMode {
 @Composable
 fun AppNavigation() {
     val context = LocalContext.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerProvider = remember(context) {
+        lazy { CredentialManager.create(context) }
+    }
     val scope = rememberCoroutineScope()
 
     var currentUser by remember {
@@ -220,7 +223,7 @@ fun AppNavigation() {
                 initialAdminPortal = preferAdminPortal,
                 onSignOut = {
                     scope.launch {
-                        AuthRepository.signOut(credentialManager)
+                        AuthRepository.signOut(credentialManagerProvider.value)
                     }
                 }
             )
@@ -236,7 +239,29 @@ private fun AuthenticatedAppRoot(
     onSignOut: () -> Unit
 ) {
     val appContext = LocalContext.current.applicationContext
-    val deviceHash = remember(appContext) { DeviceIdentityHelper.getDeviceHash(appContext) }
+    val resolvedDeviceHash by produceState<String?>(initialValue = null, appContext) {
+        value = withContext(Dispatchers.IO) {
+            DeviceIdentityHelper.getDeviceHash(appContext)
+        }
+    }
+    val deviceHash = resolvedDeviceHash
+    if (deviceHash == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(SurfaceBackground),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                MimoDzLogo(iconSize = 54.dp)
+                CircularProgressIndicator(color = RoyalBlue)
+            }
+        }
+        return
+    }
 
     val sessionVm: SessionViewModel = viewModel(
         key = "session_${currentUserId}_$deviceHash",
@@ -291,6 +316,7 @@ private fun AuthenticatedAppRoot(
         val supervisorLogsState by adminVm.supervisorLogsState.collectAsStateWithLifecycle()
         val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
         val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
+        val aiTestState by adminVm.aiTestState.collectAsStateWithLifecycle()
         BackHandler { showDirectAdminPortal = false }
         AdminDashboardScreen(
             isAdmin = isAdmin,
@@ -338,7 +364,10 @@ private fun AuthenticatedAppRoot(
             onDeleteUploadedImage = { adminVm.deleteUploadedImage(it) },
             supervisorsState = supervisorsState,
             supervisorLogsState = supervisorLogsState,
-            onToggleSupervisor = { targetUser, enable -> adminVm.setSupervisorStatus(targetUser, enable) }
+            onToggleSupervisor = { targetUser, enable -> adminVm.setSupervisorStatus(targetUser, enable) },
+            aiTestState = aiTestState,
+            onRunAiModerationTest = { adminVm.runAiModerationTest(it) },
+            onClearAiTestResult = { adminVm.clearAiTestResult() }
         )
         return
     }
@@ -554,7 +583,9 @@ private fun MainNavHost(
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerProvider = remember(context) {
+        lazy { CredentialManager.create(context) }
+    }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -845,6 +876,7 @@ private fun MainNavHost(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !AppNotificationHelper.hasNotificationPermission(context)
         ) {
+            delay(950L)
             val shouldAsk = withContext(Dispatchers.IO) {
                 val prefs = context.getSharedPreferences("mimo_dz_notif_prefs", Context.MODE_PRIVATE)
                 val asked = prefs.getBoolean("asked_once", false)
@@ -1355,7 +1387,7 @@ private fun MainNavHost(
                         parentId = msg.roomId,
                         targetAuthorId = msg.authorId,
                         targetAuthorName = msg.authorName,
-                        preview = msg.content.ifBlank { "صورة مرفقة" },
+                        preview = msg.content.ifBlank { if (msg.hasVoiceNote()) "رسالة صوتية" else "صورة مرفقة" },
                         imageBase64 = msg.imageBase64
                     )
                 },
@@ -1384,6 +1416,19 @@ private fun MainNavHost(
                 },
                 onToggleBroadcastMode = { room, broadcastOnly ->
                     roomsChatVm.toggleRoomBroadcastMode(room.id, broadcastOnly)
+                },
+                onSendVoice = { room, audioB64, durSec, reply, onSent ->
+                    roomsChatVm.sendRoomMessage(
+                        room = room,
+                        author = currentUser,
+                        content = "",
+                        audioBase64 = audioB64,
+                        audioDurationSec = durSec,
+                        replyToId = reply?.messageId.orEmpty(),
+                        replyToAuthorName = reply?.authorName.orEmpty(),
+                        replyToPreview = reply?.preview.orEmpty(),
+                        onSent = onSent
+                    )
                 }
             )
         }
@@ -1535,7 +1580,7 @@ private fun MainNavHost(
                         parentId = msg.cohortId,
                         targetAuthorId = msg.authorId,
                         targetAuthorName = msg.authorName,
-                        preview = msg.content.ifBlank { "صورة مرفقة" },
+                        preview = msg.content.ifBlank { if (msg.hasVoiceNote()) "رسالة صوتية" else "صورة مرفقة" },
                         imageBase64 = msg.imageBase64
                     )
                 },
@@ -1555,7 +1600,19 @@ private fun MainNavHost(
                 },
                 hasMoreOlder = hasMoreOlderCohort,
                 isLoadingOlder = isLoadingOlderCohort,
-                onLoadOlder = { roomsChatVm.loadOlderCohortMessages() }
+                onLoadOlder = { roomsChatVm.loadOlderCohortMessages() },
+                onSendVoice = { audioB64, durSec, reply, onSent ->
+                    roomsChatVm.sendCohortMessage(
+                        author = currentUser,
+                        content = "",
+                        audioBase64 = audioB64,
+                        audioDurationSec = durSec,
+                        replyToId = reply?.messageId.orEmpty(),
+                        replyToAuthorName = reply?.authorName.orEmpty(),
+                        replyToPreview = reply?.preview.orEmpty(),
+                        onSent = onSent
+                    )
+                }
             )
         }
 
@@ -1634,7 +1691,7 @@ private fun MainNavHost(
                             parentId = msg.cohortId,
                             targetAuthorId = msg.authorId,
                             targetAuthorName = msg.authorName,
-                            preview = msg.content.ifBlank { "صورة مرفقة" },
+                            preview = msg.content.ifBlank { if (msg.hasVoiceNote()) "رسالة صوتية" else "صورة مرفقة" },
                             imageBase64 = msg.imageBase64
                         )
                     },
@@ -1654,7 +1711,19 @@ private fun MainNavHost(
                     onOpenAppealClick = if (isMessagingRestricted) { { showAppealDialog = true } } else null,
                     hasMoreOlder = hasMoreOlderTeacher,
                     isLoadingOlder = isLoadingOlderTeacher,
-                    onLoadOlder = { roomsChatVm.loadOlderTeacherGroupMessages() }
+                    onLoadOlder = { roomsChatVm.loadOlderTeacherGroupMessages() },
+                    onSendVoice = { audioB64, durSec, reply, onSent ->
+                        roomsChatVm.sendTeacherGroupMessage(
+                            author = currentUser,
+                            content = "",
+                            audioBase64 = audioB64,
+                            audioDurationSec = durSec,
+                            replyToId = reply?.messageId.orEmpty(),
+                            replyToAuthorName = reply?.authorName.orEmpty(),
+                            replyToPreview = reply?.preview.orEmpty(),
+                            onSent = onSent
+                        )
+                    }
                 )
             }
         }
@@ -1782,7 +1851,7 @@ private fun MainNavHost(
                         parentId = msg.conversationId,
                         targetAuthorId = msg.senderId,
                         targetAuthorName = msg.senderName,
-                        preview = msg.content.ifBlank { "صورة مرفقة" },
+                        preview = msg.content.ifBlank { if (msg.hasVoiceNote()) "رسالة صوتية" else "صورة مرفقة" },
                         imageBase64 = msg.imageBase64
                     )
                 },
@@ -1828,7 +1897,21 @@ private fun MainNavHost(
                 isLoadingOlder = isLoadingOlderDirect,
                 onLoadOlder = { roomsChatVm.loadOlderDirectMessages(convId) },
                 fallbackPeerUid = peerUid,
-                peerProfile = peerProfilesMap[peerUid]
+                peerProfile = peerProfilesMap[peerUid],
+                onSendVoice = { pUid, audioB64, durSec, reply, onSent ->
+                    roomsChatVm.sendDirectMessage(
+                        convId = convId,
+                        sender = currentUser,
+                        peerUid = pUid,
+                        content = "",
+                        audioBase64 = audioB64,
+                        audioDurationSec = durSec,
+                        replyToId = reply?.messageId.orEmpty(),
+                        replyToAuthorName = reply?.authorName.orEmpty(),
+                        replyToPreview = reply?.preview.orEmpty(),
+                        onSent = onSent
+                    )
+                }
             )
         }
 
@@ -1994,6 +2077,7 @@ private fun MainNavHost(
             val supervisorLogsState by adminVm.supervisorLogsState.collectAsStateWithLifecycle()
             val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
             val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
+            val aiTestState by adminVm.aiTestState.collectAsStateWithLifecycle()
             AdminDashboardScreen(
                 isAdmin = isAdmin,
                 isSuperAdmin = isSuperAdmin,
@@ -2041,7 +2125,10 @@ private fun MainNavHost(
                 supervisorsState = supervisorsState,
                 supervisorLogsState = supervisorLogsState,
                 onToggleSupervisor = { targetUser, enable -> adminVm.setSupervisorStatus(targetUser, enable) },
-                onSeedCommunity = { adminVm.seedCommunityContent() }
+                onSeedCommunity = { adminVm.seedCommunityContent() },
+                aiTestState = aiTestState,
+                onRunAiModerationTest = { adminVm.runAiModerationTest(it) },
+                onClearAiTestResult = { adminVm.clearAiTestResult() }
             )
         }
 
@@ -2057,7 +2144,7 @@ private fun MainNavHost(
                 onDeleteAccount = {
                     sessionVm.deleteAccount(
                         activityContext = context,
-                        credentialManager = credentialManager,
+                        credentialManager = credentialManagerProvider.value,
                         shortId = currentUser.shortId
                     )
                 },

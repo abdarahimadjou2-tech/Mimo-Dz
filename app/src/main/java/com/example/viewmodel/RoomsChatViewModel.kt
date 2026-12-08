@@ -587,15 +587,22 @@ class RoomsChatViewModel(
         author: UserProfile,
         content: String,
         imageBase64: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Long = 0L,
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = "",
         onSent: () -> Unit
     ) {
         val cleanText = content.trim().take(3000)
-        if (cleanText.isEmpty() && imageBase64.isEmpty()) return
+        val cleanAudio = audioBase64.trim()
+        if (cleanText.isEmpty() && imageBase64.isEmpty() && cleanAudio.isEmpty()) return
         if (imageBase64.length > 220_000) {
             _statusMessage.value = "حجم الصورة كبير جداً، يرجى اختيار صورة أصغر"
+            return
+        }
+        if (cleanAudio.length > 180_000) {
+            _statusMessage.value = "حجم المقطع الصوتي كبير جداً"
             return
         }
 
@@ -608,6 +615,8 @@ class RoomsChatViewModel(
             authorVerifiedTeacher = author.verifiedTeacher,
             content = cleanText,
             imageBase64 = imageBase64,
+            audioBase64 = cleanAudio,
+            audioDurationSec = if (cleanAudio.isNotBlank()) audioDurationSec.coerceIn(1L, 60L) else 0L,
             replyToId = replyToId,
             replyToAuthorName = replyToAuthorName.trim().take(80),
             replyToPreview = replyToPreview.trim().take(120),
@@ -624,16 +633,44 @@ class RoomsChatViewModel(
                 author = author,
                 content = cleanText,
                 imageBase64 = imageBase64,
+                audioBase64 = cleanAudio,
+                audioDurationSec = audioDurationSec,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
             )
-            if (res.isSuccess) {
+            res.onSuccess { msgId ->
                 delay(350L)
-            } else {
-                res.onFailure { err ->
-                    _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                if (cleanText.isNotBlank()) {
+                    launch {
+                        val verdict = repository.moderation().moderateTextAsyncWithGemini(
+                            sender = author,
+                            sourceLocation = com.example.model.ModerationSourceLocation.ROOM,
+                            textContent = cleanText
+                        )
+                        if (!verdict.safe && !verdict.isServiceFailure) {
+                            repository.deleteRoomMessage(room.id, msgId)
+                            _statusMessage.value = "تم حذف الرسالة تلقائياً بالذكاء الاصطناعي: ${verdict.reason}"
+                        }
+                    }
                 }
+                if (cleanAudio.isNotBlank()) {
+                    launch {
+                        val voiceVerdict = repository.moderation().moderateVoiceAsyncWithGemini(
+                            sender = author,
+                            sourceLocation = com.example.model.ModerationSourceLocation.ROOM,
+                            audioBase64 = cleanAudio,
+                            durationSec = audioDurationSec,
+                            caption = cleanText
+                        )
+                        if (!voiceVerdict.safe && !voiceVerdict.isServiceFailure) {
+                            repository.deleteRoomMessage(room.id, msgId)
+                            _statusMessage.value = "تم حذف الرسالة الصوتية تلقائياً لمخالفة المعايير: ${voiceVerdict.reason}"
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
             }
             _pendingRoomMessages.value = _pendingRoomMessages.value.toMutableMap().apply {
                 val updated = get(room.id).orEmpty().filterNot { it.id == pendingId }
@@ -673,6 +710,8 @@ class RoomsChatViewModel(
         author: UserProfile,
         content: String,
         imageBase64: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Long = 0L,
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = "",
@@ -684,9 +723,14 @@ class RoomsChatViewModel(
             return
         }
         val cleanText = content.trim().take(1500)
-        if (cleanText.isEmpty() && imageBase64.isEmpty()) return
+        val cleanAudio = audioBase64.trim()
+        if (cleanText.isEmpty() && imageBase64.isEmpty() && cleanAudio.isEmpty()) return
         if (imageBase64.length > 220_000) {
             _statusMessage.value = "حجم الصورة كبير جداً، يرجى اختيار صورة أصغر"
+            return
+        }
+        if (cleanAudio.length > 180_000) {
+            _statusMessage.value = "حجم المقطع الصوتي كبير جداً"
             return
         }
 
@@ -700,6 +744,8 @@ class RoomsChatViewModel(
             authorWilaya = author.wilayaName,
             content = cleanText,
             imageBase64 = imageBase64,
+            audioBase64 = cleanAudio,
+            audioDurationSec = if (cleanAudio.isNotBlank()) audioDurationSec.coerceIn(1L, 60L) else 0L,
             replyToId = replyToId,
             replyToAuthorName = replyToAuthorName.trim().take(80),
             replyToPreview = replyToPreview.trim().take(120),
@@ -716,16 +762,44 @@ class RoomsChatViewModel(
                 author = author,
                 content = cleanText,
                 imageBase64 = imageBase64,
+                audioBase64 = cleanAudio,
+                audioDurationSec = audioDurationSec,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
             )
-            if (res.isSuccess) {
+            res.onSuccess { msgId ->
                 delay(350L)
-            } else {
-                res.onFailure { err ->
-                    _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                if (cleanText.isNotBlank()) {
+                    launch {
+                        val verdict = repository.moderation().moderateTextAsyncWithGemini(
+                            sender = author,
+                            sourceLocation = com.example.model.ModerationSourceLocation.COHORT,
+                            textContent = cleanText
+                        )
+                        if (!verdict.safe && !verdict.isServiceFailure) {
+                            repository.deleteCohortMessage(cohortId, msgId)
+                            _statusMessage.value = "تم حذف الرسالة تلقائياً بالذكاء الاصطناعي: ${verdict.reason}"
+                        }
+                    }
                 }
+                if (cleanAudio.isNotBlank()) {
+                    launch {
+                        val voiceVerdict = repository.moderation().moderateVoiceAsyncWithGemini(
+                            sender = author,
+                            sourceLocation = com.example.model.ModerationSourceLocation.COHORT,
+                            audioBase64 = cleanAudio,
+                            durationSec = audioDurationSec,
+                            caption = cleanText
+                        )
+                        if (!voiceVerdict.safe && !voiceVerdict.isServiceFailure) {
+                            repository.deleteCohortMessage(cohortId, msgId)
+                            _statusMessage.value = "تم حذف الرسالة الصوتية تلقائياً لمخالفة المعايير: ${voiceVerdict.reason}"
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
             }
             _pendingCohortMessages.value = _pendingCohortMessages.value.toMutableMap().apply {
                 val updated = get(cohortId).orEmpty().filterNot { it.id == pendingId }
@@ -765,6 +839,8 @@ class RoomsChatViewModel(
         author: UserProfile,
         content: String,
         imageBase64: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Long = 0L,
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = "",
@@ -772,9 +848,14 @@ class RoomsChatViewModel(
     ) {
         val groupId = _activeTeacherGroupId.value
         val cleanText = content.trim().take(1500)
-        if (cleanText.isEmpty() && imageBase64.isEmpty()) return
+        val cleanAudio = audioBase64.trim()
+        if (cleanText.isEmpty() && imageBase64.isEmpty() && cleanAudio.isEmpty()) return
         if (imageBase64.length > 220_000) {
             _statusMessage.value = "حجم الصورة كبير جداً، يرجى اختيار صورة أصغر"
+            return
+        }
+        if (cleanAudio.length > 180_000) {
+            _statusMessage.value = "حجم المقطع الصوتي كبير جداً"
             return
         }
 
@@ -788,6 +869,8 @@ class RoomsChatViewModel(
             authorWilaya = author.wilayaName,
             content = cleanText,
             imageBase64 = imageBase64,
+            audioBase64 = cleanAudio,
+            audioDurationSec = if (cleanAudio.isNotBlank()) audioDurationSec.coerceIn(1L, 60L) else 0L,
             replyToId = replyToId,
             replyToAuthorName = replyToAuthorName.trim().take(80),
             replyToPreview = replyToPreview.trim().take(120),
@@ -804,16 +887,44 @@ class RoomsChatViewModel(
                 author = author,
                 content = cleanText,
                 imageBase64 = imageBase64,
+                audioBase64 = cleanAudio,
+                audioDurationSec = audioDurationSec,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
             )
-            if (res.isSuccess) {
+            res.onSuccess { msgId ->
                 delay(350L)
-            } else {
-                res.onFailure { err ->
-                    _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                if (cleanText.isNotBlank()) {
+                    launch {
+                        val verdict = repository.moderation().moderateTextAsyncWithGemini(
+                            sender = author,
+                            sourceLocation = com.example.model.ModerationSourceLocation.COHORT,
+                            textContent = cleanText
+                        )
+                        if (!verdict.safe && !verdict.isServiceFailure) {
+                            repository.deleteCohortMessage(groupId, msgId)
+                            _statusMessage.value = "تم حذف الرسالة تلقائياً بالذكاء الاصطناعي: ${verdict.reason}"
+                        }
+                    }
                 }
+                if (cleanAudio.isNotBlank()) {
+                    launch {
+                        val voiceVerdict = repository.moderation().moderateVoiceAsyncWithGemini(
+                            sender = author,
+                            sourceLocation = com.example.model.ModerationSourceLocation.COHORT,
+                            audioBase64 = cleanAudio,
+                            durationSec = audioDurationSec,
+                            caption = cleanText
+                        )
+                        if (!voiceVerdict.safe && !voiceVerdict.isServiceFailure) {
+                            repository.deleteCohortMessage(groupId, msgId)
+                            _statusMessage.value = "تم حذف الرسالة الصوتية تلقائياً لمخالفة المعايير: ${voiceVerdict.reason}"
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
             }
             _pendingTeacherGroupMessages.value = _pendingTeacherGroupMessages.value.toMutableMap().apply {
                 val updated = get(groupId).orEmpty().filterNot { it.id == pendingId }
@@ -855,15 +966,22 @@ class RoomsChatViewModel(
         peerUid: String,
         content: String,
         imageBase64: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Long = 0L,
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = "",
         onSent: () -> Unit
     ) {
         val cleanText = content.trim().take(2000)
-        if (cleanText.isEmpty() && imageBase64.isEmpty()) return
+        val cleanAudio = audioBase64.trim()
+        if (cleanText.isEmpty() && imageBase64.isEmpty() && cleanAudio.isEmpty()) return
         if (imageBase64.length > 220_000) {
             _statusMessage.value = "حجم الصورة كبير جداً، يرجى اختيار صورة أصغر"
+            return
+        }
+        if (cleanAudio.length > 180_000) {
+            _statusMessage.value = "حجم المقطع الصوتي كبير جداً"
             return
         }
 
@@ -876,6 +994,8 @@ class RoomsChatViewModel(
             senderVerifiedTeacher = sender.verifiedTeacher,
             content = cleanText,
             imageBase64 = imageBase64,
+            audioBase64 = cleanAudio,
+            audioDurationSec = if (cleanAudio.isNotBlank()) audioDurationSec.coerceIn(1L, 60L) else 0L,
             replyToId = replyToId,
             replyToAuthorName = replyToAuthorName.trim().take(80),
             replyToPreview = replyToPreview.trim().take(120),
@@ -893,16 +1013,44 @@ class RoomsChatViewModel(
                 peerUid = peerUid,
                 content = cleanText,
                 imageBase64 = imageBase64,
+                audioBase64 = cleanAudio,
+                audioDurationSec = audioDurationSec,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
             )
-            if (res.isSuccess) {
+            res.onSuccess { msgId ->
                 delay(350L)
-            } else {
-                res.onFailure { err ->
-                    _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                if (cleanText.isNotBlank()) {
+                    launch {
+                        val verdict = repository.moderation().moderateTextAsyncWithGemini(
+                            sender = sender,
+                            sourceLocation = com.example.model.ModerationSourceLocation.DM,
+                            textContent = cleanText
+                        )
+                        if (!verdict.safe && !verdict.isServiceFailure) {
+                            repository.deleteDirectMessage(convId, msgId)
+                            _statusMessage.value = "تم حذف الرسالة تلقائياً بالذكاء الاصطناعي: ${verdict.reason}"
+                        }
+                    }
                 }
+                if (cleanAudio.isNotBlank()) {
+                    launch {
+                        val voiceVerdict = repository.moderation().moderateVoiceAsyncWithGemini(
+                            sender = sender,
+                            sourceLocation = com.example.model.ModerationSourceLocation.DM,
+                            audioBase64 = cleanAudio,
+                            durationSec = audioDurationSec,
+                            caption = cleanText
+                        )
+                        if (!voiceVerdict.safe && !voiceVerdict.isServiceFailure) {
+                            repository.deleteDirectMessage(convId, msgId)
+                            _statusMessage.value = "تم حذف الرسالة الصوتية تلقائياً لمخالفة المعايير: ${voiceVerdict.reason}"
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
             }
             _pendingDirectMessages.value = _pendingDirectMessages.value.toMutableMap().apply {
                 val updated = get(convId).orEmpty().filterNot { it.id == pendingId }

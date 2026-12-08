@@ -14,6 +14,7 @@ import com.example.util.AppNotificationHelper
 import com.example.util.CompressedVideoResult
 import com.example.util.VideoCompressionPreset
 import com.example.util.compressVideoWithMedia3
+import com.example.util.extractReelModerationEvidence
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -171,7 +172,7 @@ object MediaUploadCoordinator {
             }
 
             if (compressed.thumbnailBase64.isNotBlank()) {
-                publishProgress("جاري فحص أمان لقطة الغلاف...", 0.49f)
+                publishProgress("جاري فحص أمان لقطة الغلاف...", 0.485f)
                 val thumbSafety = withContext(Dispatchers.Default) {
                     ImageModerationEngine.analyzeBase64(compressed.thumbnailBase64)
                 }
@@ -179,6 +180,35 @@ object MediaUploadCoordinator {
                     throw IllegalStateException(
                         thumbSafety.reasonAr.ifBlank { "تم رفض الفيديو بسبب مخالفة صورة الغلاف لمعايير السلامة" }
                     )
+                }
+            }
+
+            publishProgress("جاري فحص الريلز (الصور + الصوت) بالذكاء الاصطناعي...", 0.495f)
+            val reelEvidence = extractReelModerationEvidence(
+                sourceFile = compressed.outputFile,
+                cacheDir = appContext.cacheDir
+            )
+            val aiReelVerdict = try {
+                repository.moderation().evaluateReelWithGemini(
+                    sender = request.author,
+                    title = request.title,
+                    caption = request.content,
+                    subjectTag = request.subjectTag,
+                    frames = reelEvidence.frames,
+                    audioBytes = reelEvidence.audioBytes,
+                    audioMimeType = reelEvidence.audioMimeType
+                )
+            } finally {
+                reelEvidence.recycleFrames()
+            }
+            if (!aiReelVerdict.safe) {
+                if (aiReelVerdict.isServiceFailure) {
+                    throw IllegalStateException(
+                        "تعذر إتمام الفحص الذكي للفيديو حالياً، تأكد من الاتصال بالإنترنت وأعد المحاولة"
+                    )
+                } else {
+                    val label = if (request.publishAsReel) "الريلز" else "الفيديو"
+                    throw IllegalStateException("تم رفض نشر $label: ${aiReelVerdict.reason}")
                 }
             }
 

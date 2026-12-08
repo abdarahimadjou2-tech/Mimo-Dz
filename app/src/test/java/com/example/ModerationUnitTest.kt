@@ -75,8 +75,9 @@ class ModerationUnitTest {
         assertEquals(ModerationDecision.REJECTED, spam.decision)
         assertEquals(TextModerationCategory.SPAM, spam.category)
 
-        val suspicious = TextModerationEngine.evaluate("تواصل معي https://example.com/1 و https://example.com/2")
-        assertEquals(ModerationDecision.SUSPICIOUS, suspicious.decision)
+        val blockedLinks = TextModerationEngine.evaluate("تواصل معي https://example.com/1 و t.me/bac_dz و wa.me/213550000000")
+        assertEquals(ModerationDecision.REJECTED, blockedLinks.decision)
+        assertEquals(TextModerationCategory.SCAM_PHISHING, blockedLinks.category)
 
         val customWord = TextModerationEngine.evaluate(
             rawText = "عرض تسريب خاص جداً",
@@ -125,8 +126,12 @@ class ModerationUnitTest {
         val ccpScam = TextModerationEngine.evaluate("بيع سوجي مسرب للبكالوريا ارسل ccp")
         assertEquals(ModerationDecision.REJECTED, ccpScam.decision)
 
-        val phoneSuspect = TextModerationEngine.evaluate("تواصل معي 0 5 5 1 2 3 4 5 6 7")
-        assertEquals(ModerationDecision.SUSPICIOUS, phoneSuspect.decision)
+        val phoneRejected = TextModerationEngine.evaluate("تواصل معي 0 5 5 1 2 3 4 5 6 7")
+        assertEquals(ModerationDecision.REJECTED, phoneRejected.decision)
+        assertEquals(TextModerationCategory.SCAM_PHISHING, phoneRejected.category)
+
+        val whatsappRejected = TextModerationEngine.evaluate("انضم للمجموعة wa.me/213661234567 أو t.me/study")
+        assertEquals(ModerationDecision.REJECTED, whatsappRejected.decision)
 
         // Ensure homoglyph folding converts Cyrillic 'а'/'е'/'о'/'с' cleanly
         val folded = TextModerationEngine.foldHomoglyphsAndStripHidden("\u0430\u0435\u043E\u0441\u200B")

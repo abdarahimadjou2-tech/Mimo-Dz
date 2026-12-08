@@ -378,8 +378,38 @@ class ChallengeViewModel(
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
                 replyToPreview = replyToPreview
-            ).onSuccess {
+            ).onSuccess { msgId ->
                 onSent()
+                val cleanText = content.trim()
+                val cleanAudio = audioBase64.trim()
+                if (cleanText.isNotBlank()) {
+                    launch {
+                        val verdict = repository.moderation().moderateTextAsyncWithGemini(
+                            sender = author,
+                            sourceLocation = com.example.model.ModerationSourceLocation.CHALLENGE,
+                            textContent = cleanText
+                        )
+                        if (!verdict.safe && !verdict.isServiceFailure) {
+                            repository.deleteChallengeMessage(room.id, msgId)
+                            _statusMessage.value = "تم حذف الرسالة تلقائياً بالذكاء الاصطناعي: ${verdict.reason}"
+                        }
+                    }
+                }
+                if (cleanAudio.isNotBlank()) {
+                    launch {
+                        val voiceVerdict = repository.moderation().moderateVoiceAsyncWithGemini(
+                            sender = author,
+                            sourceLocation = com.example.model.ModerationSourceLocation.CHALLENGE,
+                            audioBase64 = cleanAudio,
+                            durationSec = audioDurationSec,
+                            caption = cleanText
+                        )
+                        if (!voiceVerdict.safe && !voiceVerdict.isServiceFailure) {
+                            repository.deleteChallengeMessage(room.id, msgId)
+                            _statusMessage.value = "تم حذف الرسالة الصوتية تلقائياً لمخالفة المعايير: ${voiceVerdict.reason}"
+                        }
+                    }
+                }
             }.onFailure {
                 _statusMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة"
             }

@@ -93,7 +93,10 @@ fun AdminModerationTab(
     onLiftPenaltyAndApproveAppeal: (uid: String, resetStrikes: Boolean) -> Unit,
     onRejectAppeal: (uid: String) -> Unit,
     onSuspendUser: (uid: String, suspend: Boolean) -> Unit,
-    onSaveModerationConfig: (ModerationConfig) -> Unit
+    onSaveModerationConfig: (ModerationConfig) -> Unit,
+    aiTestState: UiState<String>? = null,
+    onRunAiModerationTest: (String) -> Unit = {},
+    onClearAiTestResult: () -> Unit = {}
 ) {
     val logs = (logsState as? UiState.Success)?.data.orEmpty()
     val queueItems = (queueState as? UiState.Success)?.data.orEmpty()
@@ -101,6 +104,10 @@ fun AdminModerationTab(
         queueItems.filter { it.status == ModerationQueueStatus.PENDING.name }
     }
     val warnings = (warningsState as? UiState.Success)?.data.orEmpty()
+    val bannedAccounts = remember(warnings) {
+        warnings.filter { it.suspended }
+    }
+    var aiSampleInput by remember { mutableStateOf("") }
 
     val rejectedTextCount = remember(logs) {
         logs.count {
@@ -156,11 +163,211 @@ fun AdminModerationTab(
                     modifier = Modifier.weight(1f)
                 )
                 ModerationMiniStatCard(
-                    title = "مخالفون",
-                    value = warnings.count { it.warningsCount > 0 }.toString(),
-                    color = RoyalBlue,
+                    title = "حسابات محظورة",
+                    value = bannedAccounts.size.toString(),
+                    color = DangerRed,
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        // Gemini AI Content Moderator Live Tester (Firebase AI Logic + App Check)
+        item(key = "ai_moderator_test_card") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Security, contentDescription = null, tint = EmeraldGreen)
+                            Text(
+                                text = "لوحة الرقابة الذكية (Gemini AI)",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = SlateText
+                            )
+                        }
+                        Surface(color = EmeraldGreenContainer, shape = RoundedCornerShape(12.dp)) {
+                            Text(
+                                text = "متصل عبر Firebase AI",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = EmeraldGreen,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "يفحص التعليقات والرسائل والصور وفيديوهات الريلز والصوتيات بالدارجة والعربية والفرنسية بصيغة JSON، مع وضع بطيء (3ث) وحظر تلقائي عند 3 مخالفات.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate
+                    )
+
+                    OutlinedTextField(
+                        value = aiSampleInput,
+                        onValueChange = {
+                            if (it.length <= 500) {
+                                aiSampleInput = it
+                                if (aiTestState != null) onClearAiTestResult()
+                            }
+                        },
+                        label = { Text("جرّب نصاً أو رسالة لاختبار الرقابة الذكية") },
+                        placeholder = { Text("مثال: درس رياضيات ممتاز أو نص بالدارجة للاختبار...") },
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_ai_test_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { aiSampleInput = "شرح رائع لدرس الدوال للسنة الثالثة ثانوي بارك الله فيك" },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("مثال آمن", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Button(
+                            onClick = { onRunAiModerationTest(aiSampleInput) },
+                            enabled = aiSampleInput.isNotBlank() && aiTestState !is UiState.Loading,
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_ai_test_button")
+                        ) {
+                            Text("فحص بالذكاء الاصطناعي", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    when (aiTestState) {
+                        is UiState.Loading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("جاري التحليل عبر Gemini AI...", style = MaterialTheme.typography.bodySmall, color = RoyalBlue)
+                            }
+                        }
+                        is UiState.Success -> {
+                            val isSafe = aiTestState.data.contains("\"safe\": true")
+                            Surface(
+                                color = if (isSafe) EmeraldGreenContainer else DangerRedContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_ai_test_result")
+                            ) {
+                                Text(
+                                    text = aiTestState.data,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isSafe) EmeraldGreen else DangerRed,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        is UiState.Error -> {
+                            Surface(
+                                color = DangerRedContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_ai_test_result")
+                            ) {
+                                Text(
+                                    text = aiTestState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DangerRed,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        null -> Unit
+                    }
+                }
+            }
+        }
+
+        // Banned Accounts Section with manual Unban button
+        item(key = "banned_accounts_header") {
+            Text(
+                text = "الحسابات المحظورة (${bannedAccounts.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = DangerRed,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        if (bannedAccounts.isEmpty()) {
+            item(key = "banned_accounts_empty") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
+                    Text(
+                        text = "لا توجد حسابات محظورة حالياً.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSlate,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            items(bannedAccounts, key = { "banned_${it.uid}" }) { banned ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("banned_account_card_${banned.uid}"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = DangerRedContainer.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = banned.userName.ifBlank { banned.uid },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SlateText
+                            )
+                            Text(
+                                text = "المخالفات: ${banned.warningsCount} • السبب: ${banned.lastViolationReason.ifBlank { "تجاوز الحد المسموح للمخالفات" }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DangerRed
+                            )
+                        }
+                        Button(
+                            onClick = { onLiftPenaltyAndApproveAppeal(banned.uid, true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("manual_unban_${banned.uid}")
+                        ) {
+                            Text("إلغاء الحظر يدوياً", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                    }
+                }
             }
         }
 
@@ -276,7 +483,7 @@ fun AdminModerationTab(
                     Button(
                         onClick = {
                             val rStrikes = (restrictStrikesInput.toLongOrNull() ?: 2L).coerceIn(1L, 10L)
-                            val sStrikes = (suspendStrikesInput.toLongOrNull() ?: 4L).coerceIn(2L, 20L)
+                            val sStrikes = (suspendStrikesInput.toLongOrNull() ?: 3L).coerceIn(2L, 20L)
                             val rMins = (restrictionMinsInput.toLongOrNull() ?: 15L).coerceIn(1L, 10080L)
                             onSaveModerationConfig(
                                 ModerationConfig(

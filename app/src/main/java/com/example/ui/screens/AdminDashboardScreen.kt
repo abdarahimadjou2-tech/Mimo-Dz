@@ -186,7 +186,10 @@ fun AdminDashboardScreen(
     supervisorsState: UiState<List<AdminRoleRecord>> = UiState.Success(emptyList()),
     supervisorLogsState: UiState<List<SupervisorActivityLog>> = UiState.Success(emptyList()),
     onToggleSupervisor: (UserProfile, Boolean) -> Unit = { _, _ -> },
-    onSeedCommunity: () -> Unit = {}
+    onSeedCommunity: () -> Unit = {},
+    aiTestState: UiState<String>? = null,
+    onRunAiModerationTest: (String) -> Unit = {},
+    onClearAiTestResult: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -232,7 +235,7 @@ fun AdminDashboardScreen(
                 add(AdminTabItem(AdminTabKind.ANNOUNCEMENTS, "الإشعارات", Icons.Filled.NotificationsActive))
                 add(AdminTabItem(AdminTabKind.ADS, "الإعلانات", Icons.Filled.Campaign))
             }
-            add(AdminTabItem(AdminTabKind.MODERATION, "الرقابة", Icons.Filled.Security))
+            add(AdminTabItem(AdminTabKind.MODERATION, "لوحة الرقابة", Icons.Filled.Security))
             add(
                 AdminTabItem(
                     AdminTabKind.IMAGES,
@@ -422,7 +425,10 @@ fun AdminDashboardScreen(
                     onLiftPenaltyAndApproveAppeal = onLiftPenaltyAndApproveAppeal,
                     onRejectAppeal = onRejectAppeal,
                     onSuspendUser = onSuspendUser,
-                    onSaveModerationConfig = onSaveModerationConfig
+                    onSaveModerationConfig = onSaveModerationConfig,
+                    aiTestState = aiTestState,
+                    onRunAiModerationTest = onRunAiModerationTest,
+                    onClearAiTestResult = onClearAiTestResult
                 )
 
                 AdminTabKind.IMAGES -> AdminImagesTab(

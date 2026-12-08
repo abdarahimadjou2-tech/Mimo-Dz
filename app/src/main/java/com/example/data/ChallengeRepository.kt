@@ -10,6 +10,7 @@ import com.example.model.NotificationType
 import com.example.model.UserProfile
 import com.example.moderation.ImageModerationEngine
 import com.example.moderation.ImageSafetyDecision
+import com.example.moderation.GeminiModerationService
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -36,6 +37,7 @@ class ChallengeRepository(
     private val moderationRepo: ModerationRepository,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    fun moderation(): ModerationRepository = moderationRepo
     private fun requireUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً")
@@ -760,6 +762,16 @@ class ChallengeRepository(
                 if (safety.decision == ImageSafetyDecision.UNSAFE) {
                     return Result.failure(IllegalStateException(safety.reasonAr))
                 }
+                val aiVerdict = GeminiModerationService.moderateImageBase64(
+                    imageBase64 = cleanImage,
+                    caption = room.title,
+                    contextLabel = "صورة موضوع تحدي صوتي"
+                )
+                if (!aiVerdict.isServiceFailure && !aiVerdict.safe) {
+                    return Result.failure(
+                        IllegalStateException("تم رفض الصورة بواسطة الرقابة الذكية: ${aiVerdict.reason}")
+                    )
+                }
             }
             db.collection("challenge_rooms").document(room.id)
                 .update(
@@ -861,7 +873,7 @@ class ChallengeRepository(
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = ""
-    ): Result<Unit> {
+    ): Result<String> {
         val msgId = UUID.randomUUID().toString()
         val path = "challenge_rooms/${room.id}/messages/$msgId"
         return try {
@@ -889,25 +901,20 @@ class ChallengeRepository(
                 return Result.failure(IllegalArgumentException("حجم المقطع الصوتي كبير جداً"))
             }
 
-            if (cleanImg.isNotBlank()) {
-                val imgGate = ImageModerationEngine.analyzeBase64(cleanImg)
-                if (imgGate.decision == ImageSafetyDecision.UNSAFE) {
-                    return Result.failure(IllegalStateException(imgGate.reasonAr))
-                }
-            }
-
-            if (cleanText.isNotBlank()) {
-                val gate = moderationRepo.evaluateAndEnforce(
-                    sender = author,
-                    sourceLocation = ModerationSourceLocation.CHALLENGE,
-                    targetParentId = room.id,
-                    textContent = cleanText
-                )
-                when (gate) {
-                    is ModerationGateOutcome.Rejected -> return Result.failure(IllegalStateException(gate.reasonAr))
-                    is ModerationGateOutcome.QueuedForReview -> return Result.failure(IllegalStateException("الرسالة تحتوي على كلمات غير مسموحة"))
-                    ModerationGateOutcome.Approved -> Unit
-                }
+            val gate = moderationRepo.evaluateAndEnforce(
+                sender = author,
+                sourceLocation = ModerationSourceLocation.CHALLENGE,
+                targetParentId = room.id,
+                textContent = cleanText,
+                imageBase64 = cleanImg,
+                replyToId = replyToId,
+                replyToAuthorName = replyToAuthorName,
+                replyToPreview = replyToPreview
+            )
+            when (gate) {
+                is ModerationGateOutcome.Rejected -> return Result.failure(IllegalStateException(gate.reasonAr))
+                is ModerationGateOutcome.QueuedForReview -> return Result.failure(QueuedForModerationNotice(gate.noticeAr))
+                ModerationGateOutcome.Approved -> Unit
             }
 
             val payload = hashMapOf<String, Any>(
@@ -951,7 +958,7 @@ class ChallengeRepository(
                 }
             }
 
-            Result.success(Unit)
+            Result.success(msgId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

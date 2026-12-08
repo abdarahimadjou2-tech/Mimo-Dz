@@ -203,13 +203,17 @@ data class RoomMessage(
     val authorVerifiedTeacher: Boolean = false,
     val content: String = "",
     val imageBase64: String = "",
+    val audioBase64: String = "",
+    val audioDurationSec: Long = 0L,
     val replyToId: String = "",
     val replyToAuthorName: String = "",
     val replyToPreview: String = "",
     val reactions: Map<String, String> = emptyMap(),
     val memberIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -222,12 +226,16 @@ data class CohortMessage(
     val authorWilaya: String = "",
     val content: String = "",
     val imageBase64: String = "",
+    val audioBase64: String = "",
+    val audioDurationSec: Long = 0L,
     val replyToId: String = "",
     val replyToAuthorName: String = "",
     val replyToPreview: String = "",
     val reactions: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -254,12 +262,16 @@ data class DirectMessage(
     val senderVerifiedTeacher: Boolean = false,
     val content: String = "",
     val imageBase64: String = "",
+    val audioBase64: String = "",
+    val audioDurationSec: Long = 0L,
     val replyToId: String = "",
     val replyToAuthorName: String = "",
     val replyToPreview: String = "",
     val reactions: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -494,7 +506,9 @@ enum class ModerationDecision(val labelAr: String) {
 
 enum class ModerationContentType {
     TEXT,
-    IMAGE
+    IMAGE,
+    VOICE,
+    VIDEO
 }
 
 enum class ModerationSourceLocation(val labelAr: String) {
@@ -602,7 +616,7 @@ data class ModerationQueueItem(
 data class ModerationConfig(
     val bannedWords: List<String> = emptyList(),
     val autoRestrictStrikes: Long = 2L,
-    val autoSuspendStrikes: Long = 4L,
+    val autoSuspendStrikes: Long = 3L,
     val restrictionMinutes: Long = 15L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

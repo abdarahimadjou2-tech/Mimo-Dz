@@ -270,7 +270,9 @@ service cloud.firestore {
              data.authorVerifiedTeacher is bool &&
              data.content is string && data.content.size() <= 3000 &&
              (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
-             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10)) &&
+             (!('audioBase64' in data) || isValidString(data.audioBase64, 0, 180000)) &&
+             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
+             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10) || ('audioBase64' in data && data.audioBase64.size() >= 10)) &&
              (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
              (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
              (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
@@ -287,7 +289,9 @@ service cloud.firestore {
              (!('authorWilaya' in data) || isValidString(data.authorWilaya, 0, 60)) &&
              data.content is string && data.content.size() <= 1500 &&
              (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
-             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10)) &&
+             (!('audioBase64' in data) || isValidString(data.audioBase64, 0, 180000)) &&
+             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
+             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10) || ('audioBase64' in data && data.audioBase64.size() >= 10)) &&
              (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
              (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
              (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
@@ -316,7 +320,9 @@ service cloud.firestore {
              data.senderVerifiedTeacher is bool &&
              data.content is string && data.content.size() <= 2000 &&
              (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
-             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10)) &&
+             (!('audioBase64' in data) || isValidString(data.audioBase64, 0, 180000)) &&
+             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
+             (data.content.size() >= 1 || ('imageBase64' in data && data.imageBase64.size() >= 10) || ('audioBase64' in data && data.audioBase64.size() >= 10)) &&
              (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
              (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
              (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
@@ -449,7 +455,7 @@ service cloud.firestore {
     function isValidModerationLog(data) {
       return isValidId(data.userId) &&
              isValidString(data.userName, 1, 90) &&
-             data.contentType in ['TEXT', 'IMAGE'] &&
+             data.contentType in ['TEXT', 'IMAGE', 'VOICE', 'VIDEO'] &&
              data.sourceLocation in ['DM', 'COHORT', 'ROOM', 'POST', 'COMMENT', 'CHALLENGE'] &&
              data.decision in ['REJECTED', 'SEVERE_THREAT', 'SUSPICIOUS'] &&
              (!('category' in data) || isValidString(data.category, 0, 60)) &&
@@ -468,7 +474,7 @@ service cloud.firestore {
              data.targetType in ['DM', 'COHORT', 'ROOM', 'POST', 'COMMENT', 'CHALLENGE'] &&
              isValidString(data.targetParentId, 1, 128) &&
              (!('peerUid' in data) || isValidString(data.peerUid, 0, 128)) &&
-             data.contentType in ['TEXT', 'IMAGE'] &&
+             data.contentType in ['TEXT', 'IMAGE', 'VOICE', 'VIDEO'] &&
              (!('content' in data) || isValidString(data.content, 0, 4000)) &&
              (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
              (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
@@ -684,9 +690,11 @@ service cloud.firestore {
                            (incoming().likesCount == existing().likesCount - 1 &&
                             !existsAfter(/databases/$(database)/documents/post_likes/$(postId + '_' + request.auth.uid)))
                          )) ||
-                         // Action 3: Authenticated user increments commentsCount by 1
-                         (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount']) &&
-                          incoming().commentsCount == existing().commentsCount + 1) ||
+                         // Action 3: Authenticated user increments or decrements commentsCount by 1
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount']) && (
+                           incoming().commentsCount == existing().commentsCount + 1 ||
+                           (existing().commentsCount >= 1 && incoming().commentsCount == existing().commentsCount - 1)
+                         )) ||
                          // Action 3b: Authenticated user votes on post poll/quiz (own UID key only)
                          (incoming().diff(existing()).affectedKeys().hasOnly(['pollVotes']) &&
                           'pollOptions' in existing() &&
@@ -835,7 +843,7 @@ service cloud.firestore {
                          isValidId(msgId) &&
                          incoming().roomId == roomId &&
                          incoming().keys().hasAll(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'memberIds', 'createdAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'memberIds', 'createdAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'imageBase64', 'audioBase64', 'audioDurationSec', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'memberIds', 'createdAt']) &&
                          isValidRoomMessage(incoming()) && (
                            (incoming().authorId == request.auth.uid &&
                             (request.auth.uid in incoming().memberIds) &&
@@ -880,7 +888,7 @@ service cloud.firestore {
                        canAccessCohortChat(cohortId) &&
                        incoming().cohortId == cohortId &&
                        incoming().keys().hasAll(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
-                       incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
+                       incoming().keys().hasOnly(['cohortId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'authorWilaya', 'content', 'imageBase64', 'audioBase64', 'audioDurationSec', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
                        isValidCohortMessage(incoming()) && (
                          (incoming().authorId == request.auth.uid &&
                           isNotSuspended() &&
@@ -966,7 +974,7 @@ service cloud.firestore {
                          isValidId(msgId) &&
                          incoming().conversationId == convId &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'senderVerifiedTeacher', 'content', 'createdAt']) &&
-                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'senderVerifiedTeacher', 'content', 'imageBase64', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'senderVerifiedTeacher', 'content', 'imageBase64', 'audioBase64', 'audioDurationSec', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
                          isValidDirectMessage(incoming()) &&
                          isConvMutualAndUnblocked(convId) && (
                            (isConvParticipant(convId) &&

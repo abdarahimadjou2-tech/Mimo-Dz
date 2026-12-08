@@ -73,7 +73,9 @@ fun LoginScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerProvider = remember(context) {
+        lazy { CredentialManager.create(context) }
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -85,7 +87,7 @@ fun LoginScreen(
         errorMessage = null
         scope.launch {
             val result = try {
-                AuthRepository.signInWithGoogle(context, credentialManager)
+                AuthRepository.signInWithGoogle(context, credentialManagerProvider.value)
             } finally {
                 isLoading = false
             }

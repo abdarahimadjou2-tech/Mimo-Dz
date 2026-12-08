@@ -172,6 +172,9 @@
         "authorName": { "type": "string" },
         "authorVerifiedTeacher": { "type": "boolean" },
         "content": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "audioBase64": { "type": "string" },
+        "audioDurationSec": { "type": "integer" },
         "memberIds": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -188,6 +191,9 @@
         "authorVerifiedTeacher": { "type": "boolean" },
         "authorWilaya": { "type": "string" },
         "content": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "audioBase64": { "type": "string" },
+        "audioDurationSec": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["cohortId", "authorId", "authorName", "authorVerifiedTeacher", "content", "createdAt"]
@@ -315,8 +321,8 @@
       "properties": {
         "userId": { "type": "string" },
         "userName": { "type": "string" },
-        "contentType": { "type": "string", "enum": ["TEXT", "IMAGE"] },
-        "sourceLocation": { "type": "string", "enum": ["DM", "COHORT", "ROOM", "POST", "COMMENT"] },
+        "contentType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "VIDEO"] },
+        "sourceLocation": { "type": "string", "enum": ["DM", "COHORT", "ROOM", "POST", "COMMENT", "CHALLENGE"] },
         "decision": { "type": "string", "enum": ["REJECTED", "SEVERE_THREAT", "SUSPICIOUS"] },
         "category": { "type": "string" },
         "reason": { "type": "string" },
@@ -339,7 +345,7 @@
         "targetType": { "type": "string" },
         "targetParentId": { "type": "string" },
         "peerUid": { "type": "string" },
-        "contentType": { "type": "string", "enum": ["TEXT", "IMAGE"] },
+        "contentType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "VIDEO"] },
         "content": { "type": "string" },
         "imageBase64": { "type": "string" },
         "reason": { "type": "string" },

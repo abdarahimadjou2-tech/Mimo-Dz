@@ -44,6 +44,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DividerGray
 import com.example.ui.theme.MutedSlate
@@ -55,12 +56,34 @@ import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.gms.ads.nativead.MediaView
 import com.google.android.gms.ads.nativead.NativeAd
 import com.google.android.gms.ads.nativead.NativeAdOptions
 import com.google.android.gms.ads.nativead.NativeAdView
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
+
+object AdMobSdkCoordinator {
+    private val started = AtomicBoolean(false)
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
+
+    fun initialize(appContext: Context) {
+        if (!started.compareAndSet(false, true)) return
+        runCatching {
+            MobileAds.initialize(appContext) {
+                _isReady.value = true
+            }
+        }.onFailure { err ->
+            Log.w("MimoDzAdMob", "MobileAds init deferred/skipped: ${err.message}")
+        }
+    }
+}
 
 tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -99,6 +122,9 @@ fun AdMobBannerStrip(
         return
     }
 
+    val isSdkReady by AdMobSdkCoordinator.isReady.collectAsStateWithLifecycle()
+    if (!isSdkReady) return
+
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var adLoaded by remember(adUnitId) { mutableStateOf(false) }
@@ -119,7 +145,7 @@ fun AdMobBannerStrip(
             contentAlignment = Alignment.Center
         ) {
             val adWidthDp = maxWidth.value.toInt().coerceAtLeast(320)
-            val adView = remember(adUnitId, adWidthDp) {
+            val adView = remember(adUnitId) {
                 runCatching {
                     AdView(context).apply {
                         this.adUnitId = adUnitId
@@ -221,15 +247,16 @@ fun AdMobNativeAdCard(
         return
     }
 
+    val isSdkReady by AdMobSdkCoordinator.isReady.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var nativeAd by remember(adUnitId) { mutableStateOf(AdMobNativeAdCache.get(adUnitId)) }
 
-    DisposableEffect(context.applicationContext, adUnitId) {
+    DisposableEffect(context.applicationContext, adUnitId, isSdkReady) {
         var disposed = false
         val cached = AdMobNativeAdCache.get(adUnitId)
         if (cached != null) {
             nativeAd = cached
-        } else {
+        } else if (isSdkReady) {
             runCatching {
                 val appCtx = context.applicationContext
                 val loader = AdLoader.Builder(appCtx, adUnitId)
@@ -506,12 +533,13 @@ fun rememberAdMobInterstitialController(
 ): AdMobInterstitialController {
     val context = LocalContext.current
     val isInspection = LocalInspectionMode.current
+    val isSdkReady by AdMobSdkCoordinator.isReady.collectAsStateWithLifecycle()
     val controller = remember(context, adUnitId) {
         AdMobInterstitialController(context.applicationContext, adUnitId)
     }
-    LaunchedEffect(controller, enabled, isInspection) {
+    LaunchedEffect(controller, enabled, isSdkReady, isInspection) {
         if (!isInspection) {
-            controller.updateEnabled(enabled)
+            controller.updateEnabled(enabled && isSdkReady)
         }
     }
     return controller

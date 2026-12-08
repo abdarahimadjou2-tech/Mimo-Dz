@@ -6,11 +6,13 @@ import com.example.data.FirestoreRepository
 import com.example.data.QueuedForModerationNotice
 import com.example.model.AlgerianData
 import com.example.model.Comment
+import com.example.model.ModerationSourceLocation
 import com.example.model.Post
 import com.example.model.ReportTargetType
 import com.example.model.ShortIdEntry
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.util.extractReelModerationEvidence
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -335,6 +337,30 @@ class FeedViewModel(
             try {
                 var uploadedVideoUrl = ""
                 if (videoFile != null) {
+                    val tempCacheDir = videoFile.parentFile ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp")
+                    val evidence = extractReelModerationEvidence(videoFile, tempCacheDir)
+                    val reelVerdict = try {
+                        repository.moderation().evaluateReelWithGemini(
+                            sender = author,
+                            title = title,
+                            caption = content,
+                            subjectTag = subjectTag,
+                            frames = evidence.frames,
+                            audioBytes = evidence.audioBytes,
+                            audioMimeType = evidence.audioMimeType
+                        )
+                    } finally {
+                        evidence.recycleFrames()
+                    }
+                    if (!reelVerdict.safe) {
+                        _actionMessage.value = if (reelVerdict.isServiceFailure) {
+                            "تعذر إتمام الفحص الذكي للفيديو حالياً، حاول لاحقاً"
+                        } else {
+                            "تم رفض نشر الفيديو: ${reelVerdict.reason}"
+                        }
+                        return@launch
+                    }
+
                     val uploadRes = repository.uploadCompressedVideo(
                         compressedFile = videoFile,
                         isReel = reelPost
@@ -453,14 +479,25 @@ class FeedViewModel(
         viewModelScope.launch {
             val res = repository.addComment(post, author, cleanText)
             _isSendingComment.value = false
-            if (res.isSuccess) {
+            res.onSuccess { commentId ->
                 delay(300L)
-            } else {
-                res.onFailure { err ->
-                    val errText = err.localizedMessage ?: "تعذر إرسال التعليق"
-                    _commentFeedbackMessage.value = errText
-                    _actionMessage.value = errText
+                launch {
+                    val verdict = repository.moderation().moderateTextAsyncWithGemini(
+                        sender = author,
+                        sourceLocation = ModerationSourceLocation.COMMENT,
+                        textContent = cleanText
+                    )
+                    if (!verdict.safe && !verdict.isServiceFailure) {
+                        repository.deleteComment(post.id, commentId)
+                        val msg = "تم حذف التعليق تلقائياً لمخالفة المعايير: ${verdict.reason}"
+                        _commentFeedbackMessage.value = msg
+                        _actionMessage.value = msg
+                    }
                 }
+            }.onFailure { err ->
+                val errText = err.localizedMessage ?: "تعذر إرسال التعليق"
+                _commentFeedbackMessage.value = errText
+                _actionMessage.value = errText
             }
             _pendingComments.value = _pendingComments.value.toMutableMap().apply {
                 val updated = get(post.id).orEmpty().filterNot { it.id == pendingId }

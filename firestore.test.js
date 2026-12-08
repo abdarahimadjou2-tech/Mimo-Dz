@@ -2416,3 +2416,98 @@ test("Challenge rooms: invite code, public call, spectator stage request, voice/
     })
   );
 });
+
+test("Voice messages in cohort chat, VOICE/VIDEO moderation logs, and atomic comment decrement", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const created = pastDate(2000);
+
+  // Voice message in cohort chat succeeds
+  await assertSucceeds(
+    aliDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").doc("voice_cohort_1").set({
+      cohortId: "3AS_SCI",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      authorWilaya: "16 الجزائر",
+      content: "",
+      audioBase64: "AAAAIGZ0eXBpc29tSVNP",
+      audioDurationSec: 6,
+      createdAt: created,
+    })
+  );
+
+  // Too-short empty audio without text fails
+  await assertFails(
+    aliDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").doc("voice_cohort_bad").set({
+      cohortId: "3AS_SCI",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "",
+      audioBase64: "short",
+      audioDurationSec: 2,
+      createdAt: created,
+    })
+  );
+
+  // VOICE and VIDEO moderation logs succeed
+  await assertSucceeds(
+    aliDb.collection("moderation_logs").doc("log_voice_1").set({
+      userId: STUDENT_UID,
+      userName: "علي بن يوسف",
+      contentType: "VOICE",
+      sourceLocation: "COHORT",
+      decision: "REJECTED",
+      category: "GEMINI_AI_VOICE",
+      reason: "ذكر رقم هاتف أو مخالفة صوتية",
+      contentPreview: "رسالة صوتية مرفوضة",
+      severityScore: 7,
+      actionTaken: "WARNED",
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("moderation_logs").doc("log_video_1").set({
+      userId: STUDENT_UID,
+      userName: "علي بن يوسف",
+      contentType: "VIDEO",
+      sourceLocation: "POST",
+      decision: "REJECTED",
+      category: "GEMINI_AI_REEL",
+      reason: "محتوى ريلز غير تعليمي أو مخالف",
+      contentPreview: "فيديو ريلز",
+      severityScore: 8,
+      actionTaken: "SUSPENDED",
+      createdAt: created,
+    })
+  );
+
+  // Post commentsCount increment & decrement (-1 when >= 1) succeed
+  await assertSucceeds(
+    aliDb.collection("posts").doc("post_comment_dec").set({
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorShortId: "DZ-4829",
+      authorVerifiedTeacher: false,
+      cohortKey: "3AS_SCI",
+      wilayaCode: 16,
+      subjectTag: "رياضيات",
+      content: "سؤال في الدوال",
+      likesCount: 0,
+      commentsCount: 0,
+      createdAt: pastDate(3000),
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("posts").doc("post_comment_dec").update({ commentsCount: 1 })
+  );
+  await assertSucceeds(
+    aliDb.collection("posts").doc("post_comment_dec").update({ commentsCount: 0 })
+  );
+  await assertFails(
+    aliDb.collection("posts").doc("post_comment_dec").update({ commentsCount: -1 })
+  );
+});
+

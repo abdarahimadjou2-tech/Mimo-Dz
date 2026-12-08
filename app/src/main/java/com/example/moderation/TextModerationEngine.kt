@@ -104,7 +104,7 @@ object TextModerationEngine {
     private val suspiciousReviewTerms = listOf(
         "تواصل واتساب خاص", "رقم هاتفي هو", "ابعتلي فلوس", "تحويل بريدي", "بريدي موب",
         "سريب", "تسريبات", "مقابل مبلغ", "دفع الكتروني", "تعارف خاص", "سر بيننا",
-        "whatsapp.com", "t.me/", "telegram.me", "snapchat.com/add"
+        "snapchat.com/add"
     )
 
     // كلمات بيضاء لا ينبغي حظرها لتجنب الحظر الخاطئ بسبب التشابه اللفظي
@@ -120,8 +120,12 @@ object TextModerationEngine {
     private val diacriticsRegex = Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]")
     private val repeatCharRegex = Regex("(.)\\1{2,}")
     private val urlRegex = Regex("(https?://[^\\s]+|www\\.[^\\s]+)", RegexOption.IGNORE_CASE)
+    private val instantExternalLinkRegex = Regex(
+        "(https?://[^\\s]+|www\\.[^\\s]+|\\bt\\.me(/[^\\s]*)?|\\bwa\\.me(/[^\\s]*)?|whatsapp\\.com(/[^\\s]*)?|telegram\\.me(/[^\\s]*)?)",
+        RegexOption.IGNORE_CASE
+    )
     private val disguisedUrlRegex = Regex("(hxxps?://|(https?://)?[a-z0-9-]+\\s*(\\[dot\\]|\\(dot\\)|\\s+dot\\s+)\\s*[a-z]{2,})", RegexOption.IGNORE_CASE)
-    private val obfuscatedDzPhoneRegex = Regex("(?<!\\d)(?:\\+?213|0)[\\s.\\-_()*]*[567](?:[\\s.\\-_()*]*\\d){8}(?!\\d)")
+    private val obfuscatedDzPhoneRegex = Regex("(?<!\\d)(?:\\+?213(?:[\\s.\\-_()*]*0)?|0)[\\s.\\-_()*]*[567](?:[\\s.\\-_()*]*\\d){8}(?!\\d)")
     private val ipUrlRegex = Regex("https?://\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}", RegexOption.IGNORE_CASE)
 
     fun evaluate(
@@ -218,7 +222,27 @@ object TextModerationEngine {
             )
         }
 
-        // 6. فحص الروابط المشبوهة والمموهة والاحتيال
+        // 6. فحص فوري بالكود لأرقام الهواتف الجزائرية (05/06/07/+213) والروابط الخارجية (http/t.me/wa.me)
+        if (obfuscatedDzPhoneRegex.containsMatchIn(cleanedInput)) {
+            return TextModerationResult(
+                decision = ModerationDecision.REJECTED,
+                category = TextModerationCategory.SCAM_PHISHING,
+                reasonAr = "عذراً، يُمنع نشر أرقام الهواتف الجزائرية (05، 06، 07) للحفاظ على الخصوصية والسلامة.",
+                severityScore = 7,
+                matchedRule = "dz_phone_number"
+            )
+        }
+        if (instantExternalLinkRegex.containsMatchIn(cleanedInput)) {
+            return TextModerationResult(
+                decision = ModerationDecision.REJECTED,
+                category = TextModerationCategory.SCAM_PHISHING,
+                reasonAr = "عذراً، يُمنع نشر الروابط الخارجية أو روابط تيليغرام وواتساب (http / t.me / wa.me).",
+                severityScore = 7,
+                matchedRule = "external_link"
+            )
+        }
+
+        // 7. فحص الروابط المشبوهة والمموهة والاحتيال
         if (ipUrlRegex.containsMatchIn(cleanedInput) ||
             disguisedUrlRegex.containsMatchIn(cleanedInput) ||
             suspiciousUrlDomains.any { cleanedInput.lowercase(Locale.ROOT).contains(it) } ||
@@ -233,7 +257,7 @@ object TextModerationEngine {
             )
         }
 
-        // 7. فحص الرسائل المزعجة المتكررة Spam
+        // 8. فحص الرسائل المزعجة المتكررة Spam
         if (isSpamMessage(trimmed, normalizedArabic, recentMessagesByUser)) {
             return TextModerationResult(
                 decision = ModerationDecision.REJECTED,
@@ -244,7 +268,7 @@ object TextModerationEngine {
             )
         }
 
-        // 8. محتوى مشكوك فيه يوضع للمراجعة (بدون معاقبة تلقائية)
+        // 9. محتوى مشكوك فيه يوضع للمراجعة (بدون معاقبة تلقائية)
         findTermMatch(suspiciousReviewTerms, searchHaystacks)?.let { matched ->
             return TextModerationResult(
                 decision = ModerationDecision.SUSPICIOUS,
@@ -256,13 +280,13 @@ object TextModerationEngine {
         }
 
         val urls = urlRegex.findAll(cleanedInput).count()
-        if (urls >= 2 || obfuscatedDzPhoneRegex.containsMatchIn(cleanedInput)) {
+        if (urls >= 2) {
             return TextModerationResult(
                 decision = ModerationDecision.SUSPICIOUS,
                 category = TextModerationCategory.SCAM_PHISHING,
-                reasonAr = "تحتوي رسالتك على عدة روابط أو أرقام تواصل مموهة وتم إرسالها للمراجعة لضمان سلامة الجميع.",
+                reasonAr = "تحتوي رسالتك على عدة روابط وتم إرسالها للمراجعة لضمان سلامة الجميع.",
                 severityScore = 2,
-                matchedRule = "multiple_urls_or_phone"
+                matchedRule = "multiple_urls"
             )
         }
 

@@ -34,8 +34,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,10 +45,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import com.example.R
 import com.example.model.AlgerianData
 import com.example.model.CohortMessage
@@ -63,6 +67,8 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.WarningAmberBorder
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.theme.formatChatTimeAr
+import com.example.util.VoicePlayerController
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,13 +90,33 @@ fun GeneralChatScreen(
     onReportImage: (CohortMessage) -> Unit = {},
     hasMoreOlder: Boolean = false,
     isLoadingOlder: Boolean = false,
-    onLoadOlder: () -> Unit = {}
+    onLoadOlder: () -> Unit = {},
+    onSendVoice: ((audioBase64: String, durationSec: Long, reply: PendingChatReply?, onSent: () -> Unit) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     var messageText by remember { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<PendingChatReply?>(null) }
     var previewImageMsg by remember { mutableStateOf<CohortMessage?>(null) }
     val listState = rememberLazyListState()
+
+    val voicePlayer = remember(context) { VoicePlayerController(context.applicationContext) }
+    var playingMsgId by remember { mutableStateOf<String?>(null) }
+    var playProgress by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(voicePlayer) {
+        onDispose { voicePlayer.stop() }
+    }
+    LaunchedEffect(playingMsgId) {
+        if (playingMsgId == null) {
+            playProgress = 0f
+            return@LaunchedEffect
+        }
+        while (playingMsgId != null) {
+            playProgress = voicePlayer.currentPositionFraction()
+            delay(120L)
+        }
+    }
 
     val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
     val showLoadOlderHeader = hasMoreOlder && loadedMessages.size >= 20
@@ -172,7 +198,15 @@ fun GeneralChatScreen(
                     },
                     onQuickLike = {
                         onSendMessage("❤️", "", null) {}
-                    }
+                    },
+                    onSendVoice = if (onSendVoice != null) {
+                        { audioB64, durSec ->
+                            val rep = replyTarget
+                            onSendVoice(audioB64, durSec, rep) {
+                                replyTarget = null
+                            }
+                        }
+                    } else null
                 )
             } else {
                 Surface(
@@ -396,7 +430,9 @@ fun GeneralChatScreen(
                                             replyTarget = PendingChatReply(
                                                 messageId = msg.id,
                                                 authorName = msg.authorName,
-                                                preview = msg.content.ifBlank { "📷 صورة" }
+                                                preview = msg.content.ifBlank {
+                                                    if (msg.hasVoiceNote()) "🎤 رسالة صوتية" else "📷 صورة"
+                                                }
                                             )
                                         },
                                         onDeleteClick = if (isMine) {
@@ -405,7 +441,32 @@ fun GeneralChatScreen(
                                         onReportImage = if (msg.imageBase64.isNotBlank()) {
                                             { onReportImage(msg) }
                                         } else null,
-                                        onReportClick = { onReportMessage(msg) }
+                                        onReportClick = { onReportMessage(msg) },
+                                        audioBase64 = msg.audioBase64,
+                                        audioDurationSec = msg.audioDurationSec,
+                                        isPlayingVoice = playingMsgId == msg.id,
+                                        voiceProgress = if (playingMsgId == msg.id) playProgress else 0f,
+                                        onPlayToggleVoice = if (msg.audioBase64.isNotBlank()) {
+                                            {
+                                                if (playingMsgId == msg.id) {
+                                                    voicePlayer.stop()
+                                                    playingMsgId = null
+                                                } else {
+                                                    playingMsgId = msg.id
+                                                    voicePlayer.playBase64(
+                                                        messageId = msg.id,
+                                                        audioBase64 = msg.audioBase64,
+                                                        onCompleted = {
+                                                            if (playingMsgId == msg.id) playingMsgId = null
+                                                        },
+                                                        onError = { err ->
+                                                            if (playingMsgId == msg.id) playingMsgId = null
+                                                            Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        } else null
                                     )
                                 }
                             }

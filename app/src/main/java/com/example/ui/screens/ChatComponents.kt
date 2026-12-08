@@ -1,12 +1,15 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,7 +39,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.outlined.Flag
@@ -44,17 +51,23 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,6 +96,7 @@ import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedTeacherBadge
 import com.example.util.ImageCompressionPreset
+import com.example.util.VoiceRecorderController
 import com.example.util.compressImageWithStats
 import com.example.util.recompressBase64Image
 import com.example.util.rememberAsyncBase64Bitmap
@@ -225,13 +239,18 @@ fun InstagramChatBubble(
     onReact: ((String) -> Unit)? = null,
     onReplyClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
-    onReportImage: (() -> Unit)? = null
+    onReportImage: (() -> Unit)? = null,
+    audioBase64: String = "",
+    audioDurationSec: Long = 0L,
+    isPlayingVoice: Boolean = false,
+    voiceProgress: Float = 0f,
+    onPlayToggleVoice: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var showActionDialog by remember { mutableStateOf(false) }
     val decodedBitmap = rememberAsyncBase64Bitmap(imageBase64)
-    val isPureHeart = remember(content, imageBase64, replyToPreview) {
-        content.trim() == "❤️" && imageBase64.isBlank() && replyToPreview.isBlank()
+    val isPureHeart = remember(content, imageBase64, audioBase64, replyToPreview) {
+        content.trim() == "❤️" && imageBase64.isBlank() && audioBase64.isBlank() && replyToPreview.isBlank()
     }
 
     val groupedReactions = remember(reactions) {
@@ -448,6 +467,82 @@ fun InstagramChatBubble(
                                                 text = "معاينة / تنزيل",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (audioBase64.isNotBlank()) {
+                                val sec = audioDurationSec.coerceIn(1L, 60L)
+                                Surface(
+                                    color = if (isMine) Color.White.copy(alpha = 0.16f) else CardWhite,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            color = if (isMine) Color.White else RoyalBlue,
+                                            shape = CircleShape,
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            IconButton(
+                                                onClick = { onPlayToggleVoice?.invoke() },
+                                                modifier = Modifier.testTag("${reportButtonTag}_voice_play")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isPlayingVoice) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                                    contentDescription = if (isPlayingVoice) "إيقاف الصوت" else "تشغيل الرسالة الصوتية",
+                                                    tint = if (isMine) RoyalBlue else Color.White,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.GraphicEq,
+                                                        contentDescription = null,
+                                                        tint = if (isMine) Color.White else EmeraldGreen,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "رسالة صوتية",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (isMine) Color.White else SlateText
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "${sec}ث",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isMine) Color.White.copy(alpha = 0.85f) else MutedSlate
+                                                )
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { if (isPlayingVoice) voiceProgress.coerceIn(0.05f, 1f) else 0f },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(4.dp)),
+                                                color = if (isMine) Color.White else EmeraldGreen,
+                                                trackColor = if (isMine) Color.White.copy(alpha = 0.30f) else DividerGray
                                             )
                                         }
                                     }
@@ -677,7 +772,8 @@ fun MessengerChatComposer(
     selectedImageBase64: String = "",
     onImageSelected: ((String) -> Unit)? = null,
     replyTarget: PendingChatReply? = null,
-    onClearReply: (() -> Unit)? = null
+    onClearReply: (() -> Unit)? = null,
+    onSendVoice: ((audioBase64: String, durationSec: Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -685,6 +781,70 @@ fun MessengerChatComposer(
     var compressionPreset by remember { mutableStateOf(ImageCompressionPreset.BALANCED) }
     var compressionSummary by remember { mutableStateOf("") }
     val pendingBitmap = rememberAsyncBase64Bitmap(selectedImageBase64)
+
+    val voiceRecorder = remember(context) { VoiceRecorderController(context.applicationContext) }
+    var isRecordingVoice by remember { mutableStateOf(false) }
+    var recordingSec by remember { mutableLongStateOf(0L) }
+    var recordingAmp by remember { mutableFloatStateOf(0.15f) }
+
+    DisposableEffect(voiceRecorder) {
+        onDispose {
+            voiceRecorder.stopAndDiscard()
+        }
+    }
+
+    LaunchedEffect(isRecordingVoice) {
+        if (!isRecordingVoice) {
+            recordingSec = 0L
+            recordingAmp = 0.15f
+            return@LaunchedEffect
+        }
+        while (isRecordingVoice) {
+            recordingSec = voiceRecorder.elapsedSeconds()
+            recordingAmp = voiceRecorder.currentAmplitudeNormalized()
+            if (recordingSec >= 34L) {
+                isRecordingVoice = false
+                val res = voiceRecorder.stopAndEncode()
+                res.onSuccess { clip ->
+                    onSendVoice?.invoke(clip.audioBase64, clip.durationSec)
+                }.onFailure { err ->
+                    Toast.makeText(context, err.localizedMessage ?: "تعذر حفظ الرسالة الصوتية", Toast.LENGTH_SHORT).show()
+                }
+                break
+            }
+            delay(180L)
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceRecorder.startRecording()
+                .onSuccess { isRecordingVoice = true }
+                .onFailure {
+                    Toast.makeText(context, "تعذر بدء التسجيل الصوتي", Toast.LENGTH_SHORT).show()
+                }
+        } else {
+            Toast.makeText(context, "يرجى السماح بصلاحية الميكروفون لإرسال رسالة صوتية", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun beginVoiceRecording() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            voiceRecorder.startRecording()
+                .onSuccess { isRecordingVoice = true }
+                .onFailure {
+                    Toast.makeText(context, "تعذر بدء التسجيل الصوتي", Toast.LENGTH_SHORT).show()
+                }
+        } else {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -855,121 +1015,242 @@ fun MessengerChatComposer(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    color = InputBackground,
-                    shape = RoundedCornerShape(26.dp),
-                    modifier = Modifier.weight(1f)
+            if (isRecordingVoice && onSendVoice != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 6.dp)
-                    ) {
-                        if (onImageSelected != null) {
-                            Surface(
-                                color = IgOutgoingStart.copy(alpha = 0.14f),
-                                shape = CircleShape,
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        if (!encodingImage) {
-                                            imagePicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("${inputTag}_photo")
-                                ) {
-                                    if (encodingImage) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = IgOutgoingStart
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Filled.PhotoLibrary,
-                                            contentDescription = "إرفاق صورة",
-                                            tint = IgOutgoingStart,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        TextField(
-                            value = value,
-                            onValueChange = onValueChange,
-                            placeholder = {
-                                Text(
-                                    text = placeholder,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MutedSlate
-                                )
-                            },
-                            maxLines = 4,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                focusedTextColor = SlateText,
-                                unfocusedTextColor = SlateText
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag(inputTag)
-                        )
-                    }
-                }
-
-                if (value.isBlank() && selectedImageBase64.isBlank()) {
                     Surface(
-                        color = IgHeartRed.copy(alpha = 0.11f),
+                        color = DangerRed.copy(alpha = 0.12f),
                         shape = CircleShape,
                         modifier = Modifier.size(48.dp)
                     ) {
                         IconButton(
-                            onClick = onQuickLike,
-                            modifier = Modifier.testTag("${sendButtonTag}_like")
+                            onClick = {
+                                isRecordingVoice = false
+                                voiceRecorder.stopAndDiscard()
+                            },
+                            modifier = Modifier.testTag("${inputTag}_cancel_voice")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Favorite,
-                                contentDescription = "إرسال قلب سريع",
-                                tint = IgHeartRed,
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "إلغاء التسجيل الصوتي",
+                                tint = DangerRed,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     }
-                } else {
+
+                    Surface(
+                        color = DangerRed.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(DangerRed)
+                            )
+                            Text(
+                                text = "جاري التسجيل... 0:${recordingSec.toString().padStart(2, '0')}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = DangerRed
+                            )
+                            LinearProgressIndicator(
+                                progress = { recordingAmp },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = DangerRed,
+                                trackColor = DangerRed.copy(alpha = 0.2f)
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(IgOutgoingStart, IgOutgoingEnd)))
+                            .background(Brush.linearGradient(listOf(EmeraldGreen, RoyalBlue)))
                     ) {
                         IconButton(
-                            onClick = onSend,
+                            onClick = {
+                                isRecordingVoice = false
+                                scope.launch {
+                                    voiceRecorder.stopAndEncode()
+                                        .onSuccess { clip ->
+                                            onSendVoice(clip.audioBase64, clip.durationSec)
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.localizedMessage ?: "تعذر حفظ الرسالة الصوتية",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                }
+                            },
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag(sendButtonTag)
+                                .testTag("${sendButtonTag}_voice")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "إرسال",
+                                contentDescription = "إرسال الرسالة الصوتية",
                                 tint = Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = InputBackground,
+                        shape = RoundedCornerShape(26.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 6.dp)
+                        ) {
+                            if (onImageSelected != null) {
+                                Surface(
+                                    color = IgOutgoingStart.copy(alpha = 0.14f),
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            if (!encodingImage) {
+                                                imagePicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("${inputTag}_photo")
+                                    ) {
+                                        if (encodingImage) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = IgOutgoingStart
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.PhotoLibrary,
+                                                contentDescription = "إرفاق صورة",
+                                                tint = IgOutgoingStart,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            TextField(
+                                value = value,
+                                onValueChange = onValueChange,
+                                placeholder = {
+                                    Text(
+                                        text = placeholder,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MutedSlate
+                                    )
+                                },
+                                maxLines = 4,
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedTextColor = SlateText,
+                                    unfocusedTextColor = SlateText
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag(inputTag)
+                            )
+                        }
+                    }
+
+                    if (value.isBlank() && selectedImageBase64.isBlank()) {
+                        if (onSendVoice != null) {
+                            Surface(
+                                color = EmeraldGreen.copy(alpha = 0.14f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { beginVoiceRecording() },
+                                    modifier = Modifier.testTag("${inputTag}_voice_record")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Mic,
+                                        contentDescription = "تسجيل رسالة صوتية",
+                                        tint = EmeraldGreen,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            color = IgHeartRed.copy(alpha = 0.11f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            IconButton(
+                                onClick = onQuickLike,
+                                modifier = Modifier.testTag("${sendButtonTag}_like")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Favorite,
+                                    contentDescription = "إرسال قلب سريع",
+                                    tint = IgHeartRed,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(IgOutgoingStart, IgOutgoingEnd)))
+                        ) {
+                            IconButton(
+                                onClick = onSend,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag(sendButtonTag)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "إرسال",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

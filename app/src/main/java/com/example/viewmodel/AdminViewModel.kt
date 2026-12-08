@@ -111,8 +111,33 @@ class AdminViewModel(
     private val _adminMessage = MutableStateFlow<String?>(null)
     val adminMessage: StateFlow<String?> = _adminMessage.asStateFlow()
 
+    private val _aiTestState = MutableStateFlow<UiState<String>?>(null)
+    val aiTestState: StateFlow<UiState<String>?> = _aiTestState.asStateFlow()
+
     fun clearMessage() {
         _adminMessage.value = null
+    }
+
+    fun clearAiTestResult() {
+        _aiTestState.value = null
+    }
+
+    fun runAiModerationTest(sampleText: String) {
+        val cleaned = sampleText.trim()
+        if (cleaned.isBlank()) {
+            _aiTestState.value = UiState.Error("أدخل نصاً أو مثالاً بالدارجة أو العربية أو الفرنسية للاختبار")
+            return
+        }
+        viewModelScope.launch {
+            _aiTestState.value = UiState.Loading
+            val verdict = repository.moderation().testAiModerationForAdmin(cleaned)
+            _aiTestState.value = if (verdict.isServiceFailure) {
+                UiState.Error("تعذر الاتصال بـ Gemini AI: ${verdict.reason}")
+            } else {
+                val escapedReason = verdict.reason.replace("\"", "'")
+                UiState.Success("{\"safe\": ${verdict.safe}, \"reason\": \"$escapedReason\"}")
+            }
+        }
     }
 
     private fun logAction(

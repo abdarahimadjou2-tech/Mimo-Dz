@@ -10,6 +10,7 @@ import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class SearchCategory(val labelAr: String) {
     ALL("الكل"),
@@ -66,10 +68,19 @@ class SearchViewModel(
     private val prefs: SharedPreferences? = null
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(
-        GlobalSearchUiState(recentSearches = loadRecentSearches())
-    )
+    private val _uiState = MutableStateFlow(GlobalSearchUiState())
     val uiState: StateFlow<GlobalSearchUiState> = _uiState.asStateFlow()
+
+    init {
+        if (prefs != null) {
+            viewModelScope.launch {
+                val recent = withContext(Dispatchers.IO) { loadRecentSearches() }
+                if (recent.isNotEmpty()) {
+                    _uiState.update { it.copy(recentSearches = recent) }
+                }
+            }
+        }
+    }
 
     private var directoryUsers: List<UserProfile> = emptyList()
     private var directoryPosts: List<Post> = emptyList()
