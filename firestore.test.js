@@ -2318,7 +2318,7 @@ test("Challenge rooms: invite code, public call, spectator stage request, voice/
     })
   );
 
-  // Promoted speaker can toggle live speaking badge & send text + voice note
+  // Promoted speaker can toggle active speaking indicator + send text/voice note
   await assertSucceeds(
     aliDb.collection("challenge_rooms").doc("ch_pub_1").update({
       activeSpeakerUid: STUDENT_UID,
@@ -2339,13 +2339,20 @@ test("Challenge rooms: invite code, public call, spectator stage request, voice/
     })
   );
 
-  // Teacher locks global mic -> voice note blocked, text comment still allowed
+  // Teacher locks global mic -> voice note & speaking indicator blocked, text comment still allowed
   await assertSucceeds(
     teacherDb.collection("challenge_rooms").doc("ch_pub_1").update({
       micLockedAll: true,
       activeSpeakerUid: "",
       activeSpeakerName: "",
       updatedAt: pastDate(1200),
+    })
+  );
+  await assertFails(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").update({
+      activeSpeakerUid: STUDENT_UID,
+      activeSpeakerName: "علي بن يوسف",
+      updatedAt: pastDate(1150),
     })
   );
   await assertFails(

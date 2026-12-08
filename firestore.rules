@@ -1308,6 +1308,87 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(inviteCode) && (existing().hostId == request.auth.uid || isAdmin());
     }
 
+    function canChallengeJoinOrWatch(inc, ex, changed, uid) {
+      let namesOk = !('participantNames' in inc) || !('participantNames' in ex) || inc.participantNames.diff(ex.participantNames).affectedKeys().hasOnly([uid]);
+      let verifiedOk = !('participantVerified' in inc) || !('participantVerified' in ex) || inc.participantVerified.diff(ex.participantVerified).affectedKeys().hasOnly([uid]);
+      return isNotSuspended() && namesOk && verifiedOk && (
+        // 2. Peer joins via Invite Code as speaker
+        (ex.mode == 'INVITE_CODE' &&
+         ex.speakerIds.size() < 12 &&
+         (uid in inc.speakerIds) &&
+         inc.speakerIds.hasAll(ex.speakerIds) &&
+         inc.speakerIds.size() <= ex.speakerIds.size() + 1 &&
+         changed.hasOnly(['speakerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+        // 3. Peer accepts public call / joins PUBLIC_CALL room as speaker (up to 8)
+        (ex.publicInvite == true &&
+         ex.speakerIds.size() < 8 &&
+         (uid in inc.speakerIds) &&
+         inc.speakerIds.hasAll(ex.speakerIds) &&
+         inc.speakerIds.size() <= ex.speakerIds.size() + 1 &&
+         !(uid in inc.viewerIds) &&
+         !(uid in inc.requestSpeakerIds) &&
+         changed.hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+        // 4. User enters a public room as Spectator / Viewer
+        (ex.publicInvite == true &&
+         ex.allowSpectators == true &&
+         !(uid in ex.speakerIds) &&
+         ex.viewerIds.size() < 200 &&
+         (uid in inc.viewerIds) &&
+         inc.viewerIds.hasAll(ex.viewerIds) &&
+         inc.viewerIds.size() <= ex.viewerIds.size() + 1 &&
+         changed.hasOnly(['viewerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+        // 5. Spectator submits or cancels stage speak request
+        (!(uid in ex.speakerIds) &&
+         changed.hasOnly(['requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt']) && (
+           (!(uid in ex.requestSpeakerIds) &&
+            (uid in inc.requestSpeakerIds) &&
+            ex.requestSpeakerIds.size() < 50 &&
+            inc.requestSpeakerIds.hasAll(ex.requestSpeakerIds) &&
+            inc.requestSpeakerIds.size() == ex.requestSpeakerIds.size() + 1) ||
+           ((uid in ex.requestSpeakerIds) &&
+            !(uid in inc.requestSpeakerIds) &&
+            ex.requestSpeakerIds.hasAll(inc.requestSpeakerIds) &&
+            inc.requestSpeakerIds.size() == ex.requestSpeakerIds.size() - 1)
+         ))
+      );
+    }
+
+    function canChallengeParticipantLeave(inc, ex, changed, uid) {
+      return uid != ex.hostId &&
+             changed.hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
+             !(uid in inc.speakerIds) &&
+             !(uid in inc.viewerIds) &&
+             !(uid in inc.requestSpeakerIds) &&
+             ex.speakerIds.hasAll(inc.speakerIds) &&
+             ex.viewerIds.hasAll(inc.viewerIds) &&
+             ex.requestSpeakerIds.hasAll(inc.requestSpeakerIds) &&
+             (inc.activeSpeakerUid == ex.activeSpeakerUid || (ex.activeSpeakerUid == uid && inc.activeSpeakerUid == '' && inc.activeSpeakerName == ''));
+    }
+
+    function canUpdateChallengeRoom() {
+      let inc = request.resource.data;
+      let ex = resource.data;
+      let changed = inc.diff(ex).affectedKeys();
+      let uid = request.auth.uid;
+      return inc.hostId == ex.hostId &&
+             inc.inviteCode == ex.inviteCode &&
+             inc.createdAt == ex.createdAt &&
+             isValidChallengeRoom(inc) && (
+               ((uid == ex.hostId || isAdmin()) &&
+                changed.hasOnly(['title', 'description', 'topicImageBase64', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'broadcastSentAtMs', 'updatedAt'])) ||
+               (ex.status == 'ACTIVE' &&
+                !(uid in ex.kickedIds) && (
+                  ((uid in ex.speakerIds) &&
+                   !ex.micLockedAll &&
+                   !(uid in ex.mutedSpeakerIds) &&
+                   changed.hasOnly(['activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
+                   (inc.activeSpeakerUid == uid || ((ex.activeSpeakerUid == uid || ex.activeSpeakerUid == '') && inc.activeSpeakerUid == ''))) ||
+                  canChallengeJoinOrWatch(inc, ex, changed, uid)
+                )) ||
+               canChallengeParticipantLeave(inc, ex, changed, uid)
+             );
+    }
+
     match /challenge_rooms/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId) && (
         isAdmin() || (
@@ -1339,79 +1420,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['hostId', 'hostName', 'hostAvatarBase64', 'hostVerifiedTeacher', 'title', 'subject', 'cohortKey', 'description', 'topicImageBase64', 'inviteCode', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'broadcastSentAtMs', 'createdAt', 'updatedAt']) &&
                        isValidChallengeRoom(incoming());
 
-      allow update: if isSignedIn() &&
-                       isValidId(roomId) &&
-                       incoming().hostId == existing().hostId &&
-                       incoming().inviteCode == existing().inviteCode &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidChallengeRoom(incoming()) && (
-                         // 1. Host or Admin manages room settings, topic photo, stage requests, kicks, mic lock, or stopping room
-                         ((request.auth.uid == existing().hostId || isAdmin()) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'topicImageBase64', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'broadcastSentAtMs', 'updatedAt'])) ||
-                         // 2..6. Active room actions by non-kicked signed-in users
-                         (existing().status == 'ACTIVE' &&
-                          !(request.auth.uid in existing().kickedIds) && (
-                            // 6. Active unmuted speaker toggles own live speaking indicator
-                            ((request.auth.uid in existing().speakerIds) &&
-                             !existing().micLockedAll &&
-                             !(request.auth.uid in existing().mutedSpeakerIds) &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
-                             (incoming().activeSpeakerUid == request.auth.uid || ((existing().activeSpeakerUid == request.auth.uid || existing().activeSpeakerUid == '') && incoming().activeSpeakerUid == ''))) ||
-                            // 2..5. Non-suspended user joins, watches, or requests stage
-                            (isNotSuspended() &&
-                             (!('participantNames' in incoming()) || !('participantNames' in existing()) || incoming().participantNames.diff(existing().participantNames).affectedKeys().hasOnly([request.auth.uid])) &&
-                             (!('participantVerified' in incoming()) || !('participantVerified' in existing()) || incoming().participantVerified.diff(existing().participantVerified).affectedKeys().hasOnly([request.auth.uid])) && (
-                               // 2. Peer joins via Invite Code as speaker
-                               (existing().mode == 'INVITE_CODE' &&
-                                existing().speakerIds.size() < 12 &&
-                                (request.auth.uid in incoming().speakerIds) &&
-                                incoming().speakerIds.hasAll(existing().speakerIds) &&
-                                incoming().speakerIds.size() <= existing().speakerIds.size() + 1 &&
-                                incoming().diff(existing()).affectedKeys().hasOnly(['speakerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
-                               // 3. Peer accepts public call / joins PUBLIC_CALL room as speaker (up to 8)
-                               (existing().publicInvite == true &&
-                                existing().speakerIds.size() < 8 &&
-                                (request.auth.uid in incoming().speakerIds) &&
-                                incoming().speakerIds.hasAll(existing().speakerIds) &&
-                                incoming().speakerIds.size() <= existing().speakerIds.size() + 1 &&
-                                !(request.auth.uid in incoming().viewerIds) &&
-                                !(request.auth.uid in incoming().requestSpeakerIds) &&
-                                incoming().diff(existing()).affectedKeys().hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
-                               // 4. User enters a public room as Spectator / Viewer
-                               (existing().publicInvite == true &&
-                                existing().allowSpectators == true &&
-                                !(request.auth.uid in existing().speakerIds) &&
-                                existing().viewerIds.size() < 200 &&
-                                (request.auth.uid in incoming().viewerIds) &&
-                                incoming().viewerIds.hasAll(existing().viewerIds) &&
-                                incoming().viewerIds.size() <= existing().viewerIds.size() + 1 &&
-                                incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
-                               // 5. Spectator submits or cancels stage speak request
-                               (!(request.auth.uid in existing().speakerIds) &&
-                                incoming().diff(existing()).affectedKeys().hasOnly(['requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt']) && (
-                                  (!(request.auth.uid in existing().requestSpeakerIds) &&
-                                   (request.auth.uid in incoming().requestSpeakerIds) &&
-                                   existing().requestSpeakerIds.size() < 50 &&
-                                   incoming().requestSpeakerIds.hasAll(existing().requestSpeakerIds) &&
-                                   incoming().requestSpeakerIds.size() == existing().requestSpeakerIds.size() + 1) ||
-                                  ((request.auth.uid in existing().requestSpeakerIds) &&
-                                   !(request.auth.uid in incoming().requestSpeakerIds) &&
-                                   existing().requestSpeakerIds.hasAll(incoming().requestSpeakerIds) &&
-                                   incoming().requestSpeakerIds.size() == existing().requestSpeakerIds.size() - 1)
-                                ))
-                             ))
-                          )) ||
-                         // 7. Non-host participant leaves the challenge room
-                         (request.auth.uid != existing().hostId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
-                          !(request.auth.uid in incoming().speakerIds) &&
-                          !(request.auth.uid in incoming().viewerIds) &&
-                          !(request.auth.uid in incoming().requestSpeakerIds) &&
-                          existing().speakerIds.hasAll(incoming().speakerIds) &&
-                          existing().viewerIds.hasAll(incoming().viewerIds) &&
-                          existing().requestSpeakerIds.hasAll(incoming().requestSpeakerIds) &&
-                          (incoming().activeSpeakerUid == existing().activeSpeakerUid || (existing().activeSpeakerUid == request.auth.uid && incoming().activeSpeakerUid == '' && incoming().activeSpeakerName == '')))
-                       );
+      allow update: if isSignedIn() && isValidId(roomId) && canUpdateChallengeRoom();
 
       allow delete: if isSignedIn() && isValidId(roomId) && (existing().hostId == request.auth.uid || isAdmin());
 

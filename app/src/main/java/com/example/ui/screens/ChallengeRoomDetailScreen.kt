@@ -259,7 +259,7 @@ fun ChallengeRoomDetailScreen(
     }
 
     fun handleMicTap(targetRoom: ChallengeRoom) {
-        if (targetRoom.isStopped()) return
+        if (targetRoom.isStopped() || isRestricted) return
         if (currentUser.uid !in targetRoom.speakerIds) return
         if (targetRoom.micLockedAll || currentUser.uid in targetRoom.mutedSpeakerIds) {
             Toast.makeText(context, "المايك مقفول من طرف صاحب الغرفة", Toast.LENGTH_SHORT).show()
@@ -869,7 +869,7 @@ private fun ChallengeBottomComposer(
                             color = SlateText
                         )
                         Text(
-                            text = if (hasRequested) "بانتظار موافقة صاحب الغرفة..." else "يمكنك طلب الصعود للمشاركة بالصوت والتعليق",
+                            text = if (hasRequested) "بانتظار موافقة صاحب الغرفة..." else "تتابع الحل الآن • اطلب الصعود للمشاركة بالمايك",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSlate
                         )
@@ -986,7 +986,7 @@ private fun ChallengeBottomComposer(
                                 .fillMaxWidth()
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             IconButton(
                                 onClick = onPickImage,
@@ -1058,7 +1058,7 @@ private fun ChallengeBottomComposer(
                                     ) {
                                         Icon(
                                             imageVector = if (isMutedSpeaker) Icons.Filled.MicOff else Icons.Filled.Mic,
-                                            contentDescription = if (isMutedSpeaker) "المايك مقفول" else "التحدث بالمايك",
+                                            contentDescription = if (isMutedSpeaker) "المايك مقفول" else "تسجيل صوت بالمايك",
                                             tint = if (isMutedSpeaker) DangerRed else Color.White
                                         )
                                     }
