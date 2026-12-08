@@ -136,7 +136,7 @@
         "actorId": { "type": "string" },
         "actorName": { "type": "string" },
         "actorAvatarBase64": { "type": "string" },
-        "type": { "type": "string", "enum": ["LIKE", "COMMENT", "FOLLOW", "ROOM_INVITE"] },
+        "type": { "type": "string", "enum": ["LIKE", "COMMENT", "FOLLOW", "ROOM_INVITE", "CHALLENGE_INVITE"] },
         "message": { "type": "string" },
         "referenceId": { "type": "string" },
         "read": { "type": "boolean" },
@@ -199,7 +199,7 @@
       "properties": {
         "reporterId": { "type": "string" },
         "reporterName": { "type": "string" },
-        "targetType": { "type": "string", "enum": ["POST", "COMMENT", "CHAT_MESSAGE", "ROOM_MESSAGE", "DIRECT_MESSAGE", "IMAGE", "USER"] },
+        "targetType": { "type": "string", "enum": ["POST", "COMMENT", "CHAT_MESSAGE", "ROOM_MESSAGE", "DIRECT_MESSAGE", "IMAGE", "USER", "CHALLENGE_ROOM", "CHALLENGE_MESSAGE"] },
         "targetId": { "type": "string" },
         "parentId": { "type": "string" },
         "targetAuthorId": { "type": "string" },
@@ -412,6 +412,78 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorName", "actorRole", "actionType", "targetType", "createdAt"]
+    },
+    "ChallengeRoom": {
+      "title": "ChallengeRoom",
+      "description": "Interactive study challenge room (private invite code or public live call) with topic image, voice mic, spectators, and host controls",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "hostAvatarBase64": { "type": "string" },
+        "hostVerifiedTeacher": { "type": "boolean" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "cohortKey": { "type": "string" },
+        "description": { "type": "string" },
+        "topicImageBase64": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "mode": { "type": "string", "enum": ["INVITE_CODE", "PUBLIC_CALL"] },
+        "publicInvite": { "type": "boolean" },
+        "allowSpectators": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "STOPPED"] },
+        "micLockedAll": { "type": "boolean" },
+        "activeSpeakerUid": { "type": "string" },
+        "activeSpeakerName": { "type": "string" },
+        "speakerIds": { "type": "array" },
+        "viewerIds": { "type": "array" },
+        "requestSpeakerIds": { "type": "array" },
+        "mutedSpeakerIds": { "type": "array" },
+        "kickedIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "participantVerified": { "type": "object" },
+        "broadcastSentAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostId", "hostName", "hostVerifiedTeacher", "title", "subject", "inviteCode", "mode", "publicInvite", "allowSpectators", "status", "micLockedAll", "speakerIds", "viewerIds", "requestSpeakerIds", "mutedSpeakerIds", "kickedIds", "createdAt", "updatedAt"]
+    },
+    "ChallengeCodeEntry": {
+      "title": "ChallengeCodeEntry",
+      "description": "Direct O(1) lookup mapping challenge invite code to challenge room metadata",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string" },
+        "roomId": { "type": "string" },
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "STOPPED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "roomId", "hostId", "hostName", "title", "subject", "status", "createdAt"]
+    },
+    "ChallengeMessage": {
+      "title": "ChallengeMessage",
+      "description": "Interactive text, solution image, or mic voice clip message inside a challenge room",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorVerifiedTeacher": { "type": "boolean" },
+        "content": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "audioBase64": { "type": "string" },
+        "audioDurationSec": { "type": "integer" },
+        "replyToId": { "type": "string" },
+        "replyToAuthorName": { "type": "string" },
+        "replyToPreview": { "type": "string" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "authorId", "authorName", "authorVerifiedTeacher", "content", "createdAt"]
     }
   },
   "firestore": {
@@ -502,6 +574,18 @@
     "/supervisor_logs/{logId}": {
       "schema": { "$ref": "#/entities/SupervisorActivityLog" },
       "description": "Activity audit logs of supervisors and admins visible only to main admin"
+    },
+    "/challenge_codes/{inviteCode}": {
+      "schema": { "$ref": "#/entities/ChallengeCodeEntry" },
+      "description": "Invite code lookup documents for joining peer study challenges"
+    },
+    "/challenge_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/ChallengeRoom" },
+      "description": "Interactive live study challenge rooms with voice, comments, spectators, and host controls"
+    },
+    "/challenge_rooms/{roomId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ChallengeMessage" },
+      "description": "Interactive text, image, and voice clips inside a challenge room"
     }
   }
 }

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
@@ -325,6 +326,7 @@ fun NotificationsScreen(
                                 NotificationType.LIKE.name -> Triple(Icons.Filled.ThumbUp, RoyalBlue, RoyalBlueContainer)
                                 NotificationType.COMMENT.name -> Triple(Icons.Filled.ChatBubble, EmeraldGreen, EmeraldGreenContainer)
                                 NotificationType.ROOM_INVITE.name -> Triple(Icons.Filled.Groups, VerifiedGold, VerifiedGoldContainer)
+                                NotificationType.CHALLENGE_INVITE.name -> Triple(Icons.Filled.GraphicEq, EmeraldGreen, EmeraldGreenContainer)
                                 else -> Triple(Icons.Filled.PersonAdd, RoyalBlue, RoyalBlueContainer)
                             }
                             Card(

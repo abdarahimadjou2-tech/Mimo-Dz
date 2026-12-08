@@ -242,7 +242,7 @@ service cloud.firestore {
              isValidId(data.actorId) &&
              isValidString(data.actorName, 1, 90) &&
              (!('actorAvatarBase64' in data) || isValidString(data.actorAvatarBase64, 0, 160000)) &&
-             data.type in ['LIKE', 'COMMENT', 'FOLLOW', 'ROOM_INVITE'] &&
+             data.type in ['LIKE', 'COMMENT', 'FOLLOW', 'ROOM_INVITE', 'CHALLENGE_INVITE'] &&
              isValidString(data.message, 1, 300) &&
              (!('referenceId' in data) || isValidString(data.referenceId, 0, 128)) &&
              data.read is bool &&
@@ -327,7 +327,7 @@ service cloud.firestore {
     function isValidReport(data) {
       return isValidId(data.reporterId) &&
              isValidString(data.reporterName, 1, 90) &&
-             data.targetType in ['POST', 'COMMENT', 'CHAT_MESSAGE', 'ROOM_MESSAGE', 'DIRECT_MESSAGE', 'IMAGE', 'USER'] &&
+             data.targetType in ['POST', 'COMMENT', 'CHAT_MESSAGE', 'ROOM_MESSAGE', 'DIRECT_MESSAGE', 'IMAGE', 'USER', 'CHALLENGE_ROOM', 'CHALLENGE_MESSAGE'] &&
              isValidString(data.targetId, 1, 128) &&
              (!('parentId' in data) || isValidString(data.parentId, 0, 128)) &&
              isValidId(data.targetAuthorId) &&
@@ -344,7 +344,7 @@ service cloud.firestore {
     function isValidUploadedImage(data) {
       return isValidId(data.uploaderId) &&
              isValidString(data.uploaderName, 1, 90) &&
-             data.sourceType in ['POST', 'COHORT', 'ROOM', 'DM'] &&
+             data.sourceType in ['POST', 'COHORT', 'ROOM', 'DM', 'CHALLENGE'] &&
              isValidId(data.sourceId) &&
              (!('parentId' in data) || isValidString(data.parentId, 0, 128)) &&
              (!('caption' in data) || isValidString(data.caption, 0, 200)) &&
@@ -450,7 +450,7 @@ service cloud.firestore {
       return isValidId(data.userId) &&
              isValidString(data.userName, 1, 90) &&
              data.contentType in ['TEXT', 'IMAGE'] &&
-             data.sourceLocation in ['DM', 'COHORT', 'ROOM', 'POST', 'COMMENT'] &&
+             data.sourceLocation in ['DM', 'COHORT', 'ROOM', 'POST', 'COMMENT', 'CHALLENGE'] &&
              data.decision in ['REJECTED', 'SEVERE_THREAT', 'SUSPICIOUS'] &&
              (!('category' in data) || isValidString(data.category, 0, 60)) &&
              isValidString(data.reason, 2, 350) &&
@@ -465,7 +465,7 @@ service cloud.firestore {
              isValidString(data.senderName, 1, 90) &&
              (!('senderVerifiedTeacher' in data) || data.senderVerifiedTeacher is bool) &&
              (!('senderWilaya' in data) || isValidString(data.senderWilaya, 0, 60)) &&
-             data.targetType in ['DM', 'COHORT', 'ROOM', 'POST', 'COMMENT'] &&
+             data.targetType in ['DM', 'COHORT', 'ROOM', 'POST', 'COMMENT', 'CHALLENGE'] &&
              isValidString(data.targetParentId, 1, 128) &&
              (!('peerUid' in data) || isValidString(data.peerUid, 0, 128)) &&
              data.contentType in ['TEXT', 'IMAGE'] &&
@@ -1214,6 +1214,264 @@ service cloud.firestore {
                          );
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(blobId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    function isValidChallengeRoom(data) {
+      return isValidId(data.hostId) &&
+             isValidString(data.hostName, 1, 90) &&
+             (!('hostAvatarBase64' in data) || isValidString(data.hostAvatarBase64, 0, 160000)) &&
+             data.hostVerifiedTeacher is bool &&
+             isValidString(data.title, 2, 120) &&
+             isValidString(data.subject, 1, 60) &&
+             (!('cohortKey' in data) || isValidString(data.cohortKey, 0, 80)) &&
+             (!('description' in data) || isValidString(data.description, 0, 500)) &&
+             (!('topicImageBase64' in data) || isValidString(data.topicImageBase64, 0, 220000)) &&
+             isValidId(data.inviteCode) && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 &&
+             data.mode in ['INVITE_CODE', 'PUBLIC_CALL'] &&
+             data.publicInvite is bool &&
+             data.allowSpectators is bool &&
+             data.status in ['ACTIVE', 'STOPPED'] &&
+             data.micLockedAll is bool &&
+             (!('activeSpeakerUid' in data) || isValidString(data.activeSpeakerUid, 0, 128)) &&
+             (!('activeSpeakerName' in data) || isValidString(data.activeSpeakerName, 0, 90)) &&
+             data.speakerIds is list && data.speakerIds.size() >= 1 && data.speakerIds.size() <= 12 &&
+             data.viewerIds is list && data.viewerIds.size() <= 200 &&
+             data.requestSpeakerIds is list && data.requestSpeakerIds.size() <= 50 &&
+             data.mutedSpeakerIds is list && data.mutedSpeakerIds.size() <= 12 &&
+             data.kickedIds is list && data.kickedIds.size() <= 200 &&
+             (!('participantNames' in data) || (data.participantNames is map && data.participantNames.size() <= 250)) &&
+             (!('participantVerified' in data) || (data.participantVerified is map && data.participantVerified.size() <= 250)) &&
+             (!('broadcastSentAtMs' in data) || (data.broadcastSentAtMs is int && data.broadcastSentAtMs >= 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChallengeCode(data) {
+      return isValidId(data.inviteCode) &&
+             isValidId(data.roomId) &&
+             isValidId(data.hostId) &&
+             isValidString(data.hostName, 1, 90) &&
+             isValidString(data.title, 2, 120) &&
+             isValidString(data.subject, 1, 60) &&
+             data.status in ['ACTIVE', 'STOPPED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidChallengeMessage(data) {
+      return isValidId(data.roomId) &&
+             isValidId(data.authorId) &&
+             isValidString(data.authorName, 1, 90) &&
+             data.authorVerifiedTeacher is bool &&
+             data.content is string && data.content.size() <= 2500 &&
+             (!('imageBase64' in data) || isValidString(data.imageBase64, 0, 220000)) &&
+             (!('audioBase64' in data) || isValidString(data.audioBase64, 0, 180000)) &&
+             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
+             (
+               data.content.size() >= 1 ||
+               ('imageBase64' in data && data.imageBase64.size() >= 10) ||
+               ('audioBase64' in data && data.audioBase64.size() >= 10)
+             ) &&
+             (!('replyToId' in data) || isValidString(data.replyToId, 0, 128)) &&
+             (!('replyToAuthorName' in data) || isValidString(data.replyToAuthorName, 0, 90)) &&
+             (!('replyToPreview' in data) || isValidString(data.replyToPreview, 0, 180)) &&
+             (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function challengeRoomData(roomId) {
+      return get(/databases/$(database)/documents/challenge_rooms/$(roomId)).data;
+    }
+
+    match /challenge_codes/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().inviteCode == inviteCode &&
+                       incoming().hostId == request.auth.uid &&
+                       incoming().status == 'ACTIVE' &&
+                       isNotSuspended() &&
+                       !isMessagingRestricted(request.auth.uid) &&
+                       incoming().keys().hasAll(['inviteCode', 'roomId', 'hostId', 'hostName', 'title', 'subject', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['inviteCode', 'roomId', 'hostId', 'hostName', 'title', 'subject', 'status', 'createdAt']) &&
+                       isValidChallengeCode(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       (existing().hostId == request.auth.uid || isAdmin()) &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().roomId == existing().roomId &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidChallengeCode(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title']);
+      allow delete: if isSignedIn() && isValidId(inviteCode) && (existing().hostId == request.auth.uid || isAdmin());
+    }
+
+    match /challenge_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) && (
+        isAdmin() || (
+          !(request.auth.uid in existing().kickedIds) && (
+            existing().publicInvite == true ||
+            existing().mode == 'INVITE_CODE' ||
+            request.auth.uid in existing().speakerIds ||
+            request.auth.uid in existing().viewerIds
+          )
+        )
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.publicInvite == true ||
+        request.auth.uid in resource.data.speakerIds ||
+        request.auth.uid in resource.data.viewerIds ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().hostId == request.auth.uid &&
+                       (request.auth.uid in incoming().speakerIds) &&
+                       incoming().kickedIds.size() == 0 &&
+                       incoming().status == 'ACTIVE' &&
+                       isNotSuspended() &&
+                       !isMessagingRestricted(request.auth.uid) &&
+                       incoming().keys().hasAll(['hostId', 'hostName', 'hostVerifiedTeacher', 'title', 'subject', 'inviteCode', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['hostId', 'hostName', 'hostAvatarBase64', 'hostVerifiedTeacher', 'title', 'subject', 'cohortKey', 'description', 'topicImageBase64', 'inviteCode', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'broadcastSentAtMs', 'createdAt', 'updatedAt']) &&
+                       isValidChallengeRoom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidChallengeRoom(incoming()) && (
+                         // 1. Host or Admin manages room settings, topic photo, stage requests, kicks, mic lock, or stopping room
+                         ((request.auth.uid == existing().hostId || isAdmin()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'topicImageBase64', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'broadcastSentAtMs', 'updatedAt'])) ||
+                         // 2..6. Active room actions by non-kicked signed-in users
+                         (existing().status == 'ACTIVE' &&
+                          !(request.auth.uid in existing().kickedIds) && (
+                            // 6. Active unmuted speaker toggles own live speaking indicator
+                            ((request.auth.uid in existing().speakerIds) &&
+                             !existing().micLockedAll &&
+                             !(request.auth.uid in existing().mutedSpeakerIds) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
+                             (incoming().activeSpeakerUid == request.auth.uid || ((existing().activeSpeakerUid == request.auth.uid || existing().activeSpeakerUid == '') && incoming().activeSpeakerUid == ''))) ||
+                            // 2..5. Non-suspended user joins, watches, or requests stage
+                            (isNotSuspended() &&
+                             (!('participantNames' in incoming()) || !('participantNames' in existing()) || incoming().participantNames.diff(existing().participantNames).affectedKeys().hasOnly([request.auth.uid])) &&
+                             (!('participantVerified' in incoming()) || !('participantVerified' in existing()) || incoming().participantVerified.diff(existing().participantVerified).affectedKeys().hasOnly([request.auth.uid])) && (
+                               // 2. Peer joins via Invite Code as speaker
+                               (existing().mode == 'INVITE_CODE' &&
+                                existing().speakerIds.size() < 12 &&
+                                (request.auth.uid in incoming().speakerIds) &&
+                                incoming().speakerIds.hasAll(existing().speakerIds) &&
+                                incoming().speakerIds.size() <= existing().speakerIds.size() + 1 &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['speakerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+                               // 3. Peer accepts public call / joins PUBLIC_CALL room as speaker (up to 8)
+                               (existing().publicInvite == true &&
+                                existing().speakerIds.size() < 8 &&
+                                (request.auth.uid in incoming().speakerIds) &&
+                                incoming().speakerIds.hasAll(existing().speakerIds) &&
+                                incoming().speakerIds.size() <= existing().speakerIds.size() + 1 &&
+                                !(request.auth.uid in incoming().viewerIds) &&
+                                !(request.auth.uid in incoming().requestSpeakerIds) &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+                               // 4. User enters a public room as Spectator / Viewer
+                               (existing().publicInvite == true &&
+                                existing().allowSpectators == true &&
+                                !(request.auth.uid in existing().speakerIds) &&
+                                existing().viewerIds.size() < 200 &&
+                                (request.auth.uid in incoming().viewerIds) &&
+                                incoming().viewerIds.hasAll(existing().viewerIds) &&
+                                incoming().viewerIds.size() <= existing().viewerIds.size() + 1 &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+                               // 5. Spectator submits or cancels stage speak request
+                               (!(request.auth.uid in existing().speakerIds) &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt']) && (
+                                  (!(request.auth.uid in existing().requestSpeakerIds) &&
+                                   (request.auth.uid in incoming().requestSpeakerIds) &&
+                                   existing().requestSpeakerIds.size() < 50 &&
+                                   incoming().requestSpeakerIds.hasAll(existing().requestSpeakerIds) &&
+                                   incoming().requestSpeakerIds.size() == existing().requestSpeakerIds.size() + 1) ||
+                                  ((request.auth.uid in existing().requestSpeakerIds) &&
+                                   !(request.auth.uid in incoming().requestSpeakerIds) &&
+                                   existing().requestSpeakerIds.hasAll(incoming().requestSpeakerIds) &&
+                                   incoming().requestSpeakerIds.size() == existing().requestSpeakerIds.size() - 1)
+                                ))
+                             ))
+                          )) ||
+                         // 7. Non-host participant leaves the challenge room
+                         (request.auth.uid != existing().hostId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
+                          !(request.auth.uid in incoming().speakerIds) &&
+                          !(request.auth.uid in incoming().viewerIds) &&
+                          !(request.auth.uid in incoming().requestSpeakerIds) &&
+                          existing().speakerIds.hasAll(incoming().speakerIds) &&
+                          existing().viewerIds.hasAll(incoming().viewerIds) &&
+                          existing().requestSpeakerIds.hasAll(incoming().requestSpeakerIds) &&
+                          (incoming().activeSpeakerUid == existing().activeSpeakerUid || (existing().activeSpeakerUid == request.auth.uid && incoming().activeSpeakerUid == '' && incoming().activeSpeakerName == '')))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && (existing().hostId == request.auth.uid || isAdmin());
+
+      match /messages/{msgId} {
+        allow get, list: if isSignedIn() && isValidId(roomId) && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/challenge_rooms/$(roomId)) &&
+            !(request.auth.uid in challengeRoomData(roomId).kickedIds) && (
+              challengeRoomData(roomId).publicInvite == true ||
+              request.auth.uid in challengeRoomData(roomId).speakerIds ||
+              request.auth.uid in challengeRoomData(roomId).viewerIds
+            )
+          )
+        );
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(msgId) &&
+                         incoming().roomId == roomId &&
+                         incoming().keys().hasAll(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'createdAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'authorId', 'authorName', 'authorVerifiedTeacher', 'content', 'imageBase64', 'audioBase64', 'audioDurationSec', 'replyToId', 'replyToAuthorName', 'replyToPreview', 'reactions', 'createdAt']) &&
+                         isValidChallengeMessage(incoming()) && (
+                           isAdmin() || (
+                             incoming().authorId == request.auth.uid &&
+                             isNotSuspended() &&
+                             !isMessagingRestricted(request.auth.uid) &&
+                             exists(/databases/$(database)/documents/challenge_rooms/$(roomId)) &&
+                             challengeRoomData(roomId).status == 'ACTIVE' &&
+                             !(request.auth.uid in challengeRoomData(roomId).kickedIds) &&
+                             (request.auth.uid in challengeRoomData(roomId).speakerIds) &&
+                             (
+                               !('audioBase64' in incoming()) ||
+                               incoming().audioBase64.size() == 0 ||
+                               (
+                                 !challengeRoomData(roomId).micLockedAll &&
+                                 !(request.auth.uid in challengeRoomData(roomId).mutedSpeakerIds)
+                               )
+                             )
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(msgId) &&
+                         isValidChallengeMessage(incoming()) &&
+                         incoming().roomId == existing().roomId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isNotSuspended() &&
+                         !isMessagingRestricted(request.auth.uid) &&
+                         exists(/databases/$(database)/documents/challenge_rooms/$(roomId)) &&
+                         !(request.auth.uid in challengeRoomData(roomId).kickedIds) &&
+                         (request.auth.uid in challengeRoomData(roomId).speakerIds || request.auth.uid in challengeRoomData(roomId).viewerIds || isAdmin()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reactions']);
+
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(msgId) && (
+          existing().authorId == request.auth.uid ||
+          (exists(/databases/$(database)/documents/challenge_rooms/$(roomId)) && challengeRoomData(roomId).hostId == request.auth.uid) ||
+          isAdmin()
+        );
       }
     }
   }

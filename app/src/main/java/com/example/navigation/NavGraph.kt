@@ -67,7 +67,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.AuthRepository
+import com.example.data.ChallengeRepository
 import com.example.data.FirestoreRepository
+import com.example.data.ModerationRepository
 import com.example.model.AdPlacement
 import com.example.model.AppealStatus
 import com.example.model.Post
@@ -87,12 +89,14 @@ import com.example.model.AlgerianData
 import com.example.model.NotificationType
 import com.example.service.MediaUploadCoordinator
 import com.example.service.VideoPublishRequest
+import com.example.ui.components.IncomingChallengeCallOverlay
 import com.example.ui.components.SponsoredInterstitialAdDialog
 import com.example.ui.components.UserListBottomSheet
 import com.example.ui.components.findActivity
 import com.example.ui.components.rememberAdMobInterstitialController
 import com.example.ui.screens.AboutAndPrivacyScreen
 import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.ChallengeRoomDetailScreen
 import com.example.ui.screens.ChatInboxScreen
 import com.example.ui.screens.CommentsBottomSheet
 import com.example.ui.screens.CreatePostSheet
@@ -118,6 +122,7 @@ import com.example.ui.theme.SurfaceBackground
 import com.example.util.AppNotificationHelper
 import com.example.util.DeviceIdentityHelper
 import com.example.viewmodel.AdminViewModel
+import com.example.viewmodel.ChallengeViewModel
 import com.example.viewmodel.FeedTab
 import com.example.viewmodel.FeedViewModel
 import com.example.viewmodel.RoomsChatViewModel
@@ -136,6 +141,7 @@ import java.util.UUID
 const val ROUTE_MAIN = "main"
 const val ROUTE_SEARCH = "global_search"
 const val ROUTE_ROOM_DETAIL = "room_detail/{roomId}"
+const val ROUTE_CHALLENGE_DETAIL = "challenge_detail/{roomId}"
 const val ROUTE_GENERAL_CHAT = "general_chat"
 const val ROUTE_TEACHER_GROUP = "teacher_group"
 const val ROUTE_CHAT_INBOX = "chat_inbox"
@@ -589,6 +595,20 @@ private fun MainNavHost(
         }
     )
 
+    val challengeVm: ChallengeViewModel = viewModel(
+        key = "challenge_${currentUser.uid}",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                ChallengeViewModel(
+                    repository = ChallengeRepository(db, ModerationRepository(db)),
+                    currentUserId = currentUser.uid
+                )
+            }
+        }
+    )
+
     LaunchedEffect(
         currentUser.role,
         currentUser.cohortKey,
@@ -602,6 +622,7 @@ private fun MainNavHost(
     }
 
     var selectedBottomTab by remember { mutableStateOf(MainBottomTab.HOME) }
+    var selectedRoomsSectionIndex by remember { mutableIntStateOf(0) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
     var createPostAsReelMode by remember { mutableStateOf(false) }
     var focusedReelPostId by remember { mutableStateOf<String?>(null) }
@@ -667,6 +688,10 @@ private fun MainNavHost(
     val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
     val publicRoomsState by roomsChatVm.publicRoomsState.collectAsStateWithLifecycle()
     val conversationsState by roomsChatVm.conversationsState.collectAsStateWithLifecycle()
+    val myChallengesState by challengeVm.myChallengesState.collectAsStateWithLifecycle()
+    val publicChallengesState by challengeVm.publicChallengesState.collectAsStateWithLifecycle()
+    val challengeBusy by challengeVm.busyAction.collectAsStateWithLifecycle()
+    val incomingCallRoom by challengeVm.incomingCallRoom.collectAsStateWithLifecycle()
 
     LaunchedEffect(
         currentUser,
@@ -864,6 +889,7 @@ private fun MainNavHost(
     val feedMsg by feedVm.actionMessage.collectAsStateWithLifecycle()
     val roomsMsg by roomsChatVm.statusMessage.collectAsStateWithLifecycle()
     val sessionMsg by sessionVm.actionMessage.collectAsStateWithLifecycle()
+    val challengeMsg by challengeVm.statusMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(feedMsg) {
         if (!feedMsg.isNullOrBlank()) {
@@ -881,6 +907,12 @@ private fun MainNavHost(
         if (!sessionMsg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(sessionMsg!!)
             sessionVm.clearMessage()
+        }
+    }
+    LaunchedEffect(challengeMsg) {
+        if (!challengeMsg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(challengeMsg!!)
+            challengeVm.clearMessage()
         }
     }
 
@@ -1020,6 +1052,14 @@ private fun MainNavHost(
                                 navController.navigate("room_detail/$roomId")
                             }
                         }
+                        NotificationType.CHALLENGE_INVITE.name -> {
+                            val roomId = notif.referenceId
+                            if (roomId.isNotBlank()) {
+                                challengeVm.joinPublicChallenge(roomId, currentUser, asSpeaker = true) { joined ->
+                                    navController.navigate("challenge_detail/${joined.id}")
+                                }
+                            }
+                        }
                         NotificationType.LIKE.name, NotificationType.COMMENT.name -> {
                             val postId = notif.referenceId
                             val allLoadedPosts = (feedState as? UiState.Success)?.data.orEmpty() +
@@ -1114,7 +1154,43 @@ private fun MainNavHost(
                 onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) },
                 onPostViewed = { post -> feedVm.recordPostView(post.id) },
                 uploadState = uploadState,
-                onDismissUploadStatus = { MediaUploadCoordinator.dismissStatus() }
+                onDismissUploadStatus = { MediaUploadCoordinator.dismissStatus() },
+                roomsSectionIndex = selectedRoomsSectionIndex,
+                onSelectRoomsSectionIndex = { selectedRoomsSectionIndex = it },
+                onOpenChallengesHub = {
+                    selectedRoomsSectionIndex = 0
+                    selectedBottomTab = MainBottomTab.ROOMS
+                },
+                myChallengesState = myChallengesState,
+                publicChallengesState = publicChallengesState,
+                challengeBusy = challengeBusy,
+                onCreateChallenge = { title, subject, desc, img, mode, allowSpec ->
+                    challengeVm.createChallengeRoom(
+                        host = currentUser,
+                        title = title,
+                        subject = subject,
+                        description = desc,
+                        topicImageBase64 = img,
+                        mode = mode,
+                        allowSpectators = allowSpec
+                    ) { created ->
+                        navController.navigate("challenge_detail/${created.id}")
+                    }
+                },
+                onJoinChallengeByCode = { code ->
+                    challengeVm.joinByCode(code, currentUser) { joined ->
+                        navController.navigate("challenge_detail/${joined.id}")
+                    }
+                },
+                onOpenChallengeRoom = { cRoomId ->
+                    challengeVm.openChallenge(cRoomId)
+                    navController.navigate("challenge_detail/$cRoomId")
+                },
+                onJoinPublicChallenge = { cRoom, asSpeaker ->
+                    challengeVm.joinPublicChallenge(cRoom.id, currentUser, asSpeaker) { joined ->
+                        navController.navigate("challenge_detail/${joined.id}")
+                    }
+                }
             )
         }
 
@@ -1308,6 +1384,103 @@ private fun MainNavHost(
                 },
                 onToggleBroadcastMode = { room, broadcastOnly ->
                     roomsChatVm.toggleRoomBroadcastMode(room.id, broadcastOnly)
+                }
+            )
+        }
+
+        composable(
+            route = ROUTE_CHALLENGE_DETAIL,
+            arguments = listOf(navArgument("roomId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val challengeRoomId = backStackEntry.arguments?.getString("roomId").orEmpty()
+            LaunchedEffect(challengeRoomId) {
+                if (challengeRoomId.isNotBlank()) challengeVm.openChallenge(challengeRoomId)
+            }
+            DisposableEffect(challengeRoomId) {
+                onDispose {
+                    challengeVm.setSpeakingState(challengeRoomId, false, "")
+                    challengeVm.closeChallenge()
+                }
+            }
+            val cRoomState by challengeVm.activeChallengeState.collectAsStateWithLifecycle()
+            val cMessagesState by challengeVm.challengeMessagesState.collectAsStateWithLifecycle()
+
+            ChallengeRoomDetailScreen(
+                currentUser = currentUser,
+                roomState = cRoomState,
+                messagesState = cMessagesState,
+                isRestricted = isMessagingRestricted,
+                restrictionBannerText = restrictionBannerText,
+                onBack = { navController.popBackStack() },
+                onLeaveRoom = { room ->
+                    challengeVm.leaveChallengeRoom(room) {
+                        navController.popBackStack()
+                    }
+                },
+                onRequestSpeak = { room -> challengeVm.requestToSpeak(room, currentUser) },
+                onCancelSpeakRequest = { room -> challengeVm.cancelSpeakRequest(room) },
+                onApproveSpeakRequest = { room, targetUid -> challengeVm.approveSpeakerRequest(room, targetUid) },
+                onRejectSpeakRequest = { room, targetUid -> challengeVm.rejectSpeakRequest(room, targetUid) },
+                onToggleGlobalMicLock = { room, lock -> challengeVm.toggleGlobalMicLock(room, lock) },
+                onToggleSpeakerMicMute = { room, targetUid, mute -> challengeVm.toggleSpeakerMicMute(room, targetUid, mute) },
+                onDemoteSpeakerToViewer = { room, targetUid -> challengeVm.demoteSpeakerToViewer(room, targetUid) },
+                onKickParticipant = { room, targetUid -> challengeVm.kickParticipant(room, targetUid) },
+                onToggleRoomStatus = { room, active -> challengeVm.setRoomStatus(room, active) },
+                onBroadcastPublicCall = { room -> challengeVm.broadcastPublicCall(room, currentUser) },
+                onUpdateTopicImage = { room, img -> challengeVm.updateTopicImage(room, currentUser, img) },
+                onDeleteRoom = { room ->
+                    challengeVm.deleteChallengeRoom(room) {
+                        navController.popBackStack()
+                    }
+                },
+                onSpeakingStateChange = { rId, speaking, name ->
+                    challengeVm.setSpeakingState(rId, speaking, name)
+                },
+                onSendMessage = { room, content, img, audio, duration, reply, onSent ->
+                    challengeVm.sendMessage(
+                        room = room,
+                        author = currentUser,
+                        content = content,
+                        imageBase64 = img,
+                        audioBase64 = audio,
+                        audioDurationSec = duration,
+                        replyToId = reply?.messageId.orEmpty(),
+                        replyToAuthorName = reply?.authorName.orEmpty(),
+                        replyToPreview = reply?.preview.orEmpty(),
+                        onSent = onSent
+                    )
+                },
+                onReactMessage = { rId, msg, emoji -> challengeVm.toggleMessageReaction(rId, msg, emoji) },
+                onDeleteMessage = { rId, msgId -> challengeVm.deleteMessage(rId, msgId) },
+                onReportRoom = { room ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.CHALLENGE_ROOM,
+                        targetId = room.id,
+                        parentId = room.inviteCode,
+                        targetAuthorId = room.hostId,
+                        targetAuthorName = room.hostName,
+                        preview = room.title,
+                        imageBase64 = room.topicImageBase64
+                    )
+                },
+                onReportMessage = { msg ->
+                    pendingReport = PendingReportTarget(
+                        targetType = ReportTargetType.CHALLENGE_MESSAGE,
+                        targetId = msg.id,
+                        parentId = msg.roomId,
+                        targetAuthorId = msg.authorId,
+                        targetAuthorName = msg.authorName,
+                        preview = msg.content.ifBlank { if (msg.hasVoiceNote()) "مشاركة صوتية" else "صورة" },
+                        imageBase64 = msg.imageBase64
+                    )
+                },
+                onAuthorClick = { uid ->
+                    if (uid == currentUser.uid) {
+                        selectedBottomTab = MainBottomTab.PROFILE
+                        navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                    } else {
+                        navController.navigate("peer_profile/$uid")
+                    }
                 }
             )
         }
@@ -1900,6 +2073,26 @@ private fun MainNavHost(
                     .navigationBarsPadding()
                     .imePadding()
                     .padding(horizontal = 12.dp, vertical = 12.dp)
+            )
+        }
+
+        if (activeRoute != ROUTE_ADMIN && activeRoute != ROUTE_ABOUT_PRIVACY) {
+            IncomingChallengeCallOverlay(
+                room = incomingCallRoom,
+                onAcceptSpeak = { room ->
+                    challengeVm.joinPublicChallenge(room.id, currentUser, asSpeaker = true) { joined ->
+                        navController.navigate("challenge_detail/${joined.id}")
+                    }
+                },
+                onWatchSpectator = { room ->
+                    challengeVm.joinPublicChallenge(room.id, currentUser, asSpeaker = false) { joined ->
+                        navController.navigate("challenge_detail/${joined.id}")
+                    }
+                },
+                onDismiss = { room ->
+                    challengeVm.dismissIncomingCall(room.id)
+                },
+                modifier = Modifier.align(Alignment.TopCenter)
             )
         }
     }

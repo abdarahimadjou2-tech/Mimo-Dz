@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AppNotification
+import com.example.model.ChallengeRoom
+import com.example.model.ChallengeRoomMode
 import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.SponsoredAd
@@ -185,7 +187,18 @@ fun MainScreen(
     onVotePoll: (Post, Int) -> Unit = { _, _ -> },
     onPostViewed: (Post) -> Unit = {},
     uploadState: BackgroundUploadState? = null,
-    onDismissUploadStatus: () -> Unit = {}
+    onDismissUploadStatus: () -> Unit = {},
+    // Study Challenges props
+    roomsSectionIndex: Int = 0,
+    onSelectRoomsSectionIndex: (Int) -> Unit = {},
+    onOpenChallengesHub: () -> Unit = {},
+    myChallengesState: UiState<List<ChallengeRoom>> = UiState.Success(emptyList()),
+    publicChallengesState: UiState<List<ChallengeRoom>> = UiState.Success(emptyList()),
+    challengeBusy: Boolean = false,
+    onCreateChallenge: (String, String, String, String, ChallengeRoomMode, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onJoinChallengeByCode: (String) -> Unit = {},
+    onOpenChallengeRoom: (String) -> Unit = {},
+    onJoinPublicChallenge: (ChallengeRoom, Boolean) -> Unit = { _, _ -> }
 ) {
     var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
 
@@ -417,7 +430,8 @@ fun MainScreen(
                         onOpenVideoInReels = onOpenVideoInReels,
                         onOpenCreateReel = onOpenUploadReel,
                         onShowLikersClick = onShowLikersClick,
-                        onVotePoll = onVotePoll
+                        onVotePoll = onVotePoll,
+                        onOpenChallengesHub = onOpenChallengesHub
                     )
                 }
 
@@ -449,6 +463,11 @@ fun MainScreen(
                 }
 
                 MainBottomTab.ROOMS -> {
+                    val recentImagePosts = remember(feedState) {
+                        (feedState as? UiState.Success)?.data
+                            ?.filter { it.allImages().isNotEmpty() }
+                            .orEmpty()
+                    }
                     RoomsScreen(
                         currentUser = currentUser,
                         roomsState = roomsState,
@@ -457,7 +476,17 @@ fun MainScreen(
                         onOpenGeneralChat = onOpenGeneralChat,
                         onCreateRoom = onCreateRoom,
                         onJoinPublicRoom = onJoinPublicRoom,
-                        onOpenTeacherGroup = onOpenTeacherGroup
+                        onOpenTeacherGroup = onOpenTeacherGroup,
+                        selectedSectionIndex = roomsSectionIndex,
+                        onSelectSectionIndex = onSelectRoomsSectionIndex,
+                        myChallengesState = myChallengesState,
+                        publicChallengesState = publicChallengesState,
+                        recentPostsWithImages = recentImagePosts,
+                        challengeBusy = challengeBusy,
+                        onCreateChallenge = onCreateChallenge,
+                        onJoinChallengeByCode = onJoinChallengeByCode,
+                        onOpenChallengeRoom = onOpenChallengeRoom,
+                        onJoinPublicChallenge = onJoinPublicChallenge
                     )
                 }
 

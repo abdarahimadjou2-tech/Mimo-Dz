@@ -2162,4 +2162,250 @@ test("Broadcast channels vs chat groups, online presence, profile avatar, studyP
   );
 });
 
+test("Challenge rooms: invite code, public call, spectator stage request, voice/mic lock, stop room, and kick", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const created = pastDate();
 
+  // 1. Ali creates an INVITE_CODE challenge room and matching code lookup entry
+  await assertSucceeds(
+    aliDb.collection("challenge_rooms").doc("ch_code_1").set({
+      hostId: STUDENT_UID,
+      hostName: "علي بن يوسف",
+      hostAvatarBase64: "",
+      hostVerifiedTeacher: false,
+      title: "تحدي الدوال الأسية",
+      subject: "رياضيات",
+      cohortKey: "3AS_SCI",
+      description: "حل التمرين رقم 3",
+      topicImageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+      inviteCode: "K8M4P2",
+      mode: "INVITE_CODE",
+      publicInvite: false,
+      allowSpectators: true,
+      status: "ACTIVE",
+      micLockedAll: false,
+      activeSpeakerUid: "",
+      activeSpeakerName: "",
+      speakerIds: [STUDENT_UID],
+      viewerIds: [],
+      requestSpeakerIds: [],
+      mutedSpeakerIds: [],
+      kickedIds: [],
+      participantNames: { [STUDENT_UID]: "علي بن يوسف" },
+      participantVerified: { [STUDENT_UID]: false },
+      broadcastSentAtMs: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("challenge_codes").doc("K8M4P2").set({
+      inviteCode: "K8M4P2",
+      roomId: "ch_code_1",
+      hostId: STUDENT_UID,
+      hostName: "علي بن يوسف",
+      title: "تحدي الدوال الأسية",
+      subject: "رياضيات",
+      status: "ACTIVE",
+      createdAt: created,
+    })
+  );
+
+  // Listing all codes is denied, direct lookup by exact code succeeds
+  await assertFails(karimDb.collection("challenge_codes").get());
+  await assertSucceeds(karimDb.collection("challenge_codes").doc("K8M4P2").get());
+
+  // Karim joins via invite code as speaker; cannot tamper with hostId
+  await assertFails(
+    karimDb.collection("challenge_rooms").doc("ch_code_1").update({
+      hostId: OTHER_UID,
+      speakerIds: [STUDENT_UID, OTHER_UID],
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    karimDb.collection("challenge_rooms").doc("ch_code_1").update({
+      speakerIds: [STUDENT_UID, OTHER_UID],
+      participantNames: { [STUDENT_UID]: "علي بن يوسف", [OTHER_UID]: "كريم مراد" },
+      participantVerified: { [STUDENT_UID]: false, [OTHER_UID]: false },
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // 2. Teacher creates a PUBLIC_CALL challenge room + sends CHALLENGE_INVITE notification
+  await assertSucceeds(
+    teacherDb.collection("challenge_rooms").doc("ch_pub_1").set({
+      hostId: TEACHER_UID,
+      hostName: "أمينة أستاذة",
+      hostAvatarBase64: "",
+      hostVerifiedTeacher: true,
+      title: "مراجعة شاملة في الفيزياء",
+      subject: "فيزياء",
+      cohortKey: "3AS_SCI",
+      description: "",
+      topicImageBase64: "",
+      inviteCode: "PH99AA",
+      mode: "PUBLIC_CALL",
+      publicInvite: true,
+      allowSpectators: true,
+      status: "ACTIVE",
+      micLockedAll: false,
+      activeSpeakerUid: "",
+      activeSpeakerName: "",
+      speakerIds: [TEACHER_UID],
+      viewerIds: [],
+      requestSpeakerIds: [],
+      mutedSpeakerIds: [],
+      kickedIds: [],
+      participantNames: { [TEACHER_UID]: "أمينة أستاذة" },
+      participantVerified: { [TEACHER_UID]: true },
+      broadcastSentAtMs: Date.now(),
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("notif_ch_1").set({
+      targetUserId: STUDENT_UID,
+      actorId: TEACHER_UID,
+      actorName: "أمينة أستاذة",
+      type: "CHALLENGE_INVITE",
+      message: "أمينة أستاذة تدعوك لحل تمرين",
+      referenceId: "ch_pub_1",
+      read: false,
+      createdAt: created,
+    })
+  );
+
+  // Ali enters as spectator
+  await assertSucceeds(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").update({
+      viewerIds: [STUDENT_UID],
+      participantNames: { [TEACHER_UID]: "أمينة أستاذة", [STUDENT_UID]: "علي بن يوسف" },
+      participantVerified: { [TEACHER_UID]: true, [STUDENT_UID]: false },
+      updatedAt: pastDate(1800),
+    })
+  );
+
+  // Spectator CANNOT post text or audio messages before stage approval
+  await assertFails(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").collection("messages").doc("msg_spec_fail").set({
+      roomId: "ch_pub_1",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "محاولة إرسال كمشاهد",
+      createdAt: pastDate(1700),
+    })
+  );
+
+  // Spectator submits stage request, Teacher approves
+  await assertSucceeds(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").update({
+      requestSpeakerIds: [STUDENT_UID],
+      updatedAt: pastDate(1600),
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("challenge_rooms").doc("ch_pub_1").update({
+      speakerIds: [TEACHER_UID, STUDENT_UID],
+      viewerIds: [],
+      requestSpeakerIds: [],
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Promoted speaker can toggle live speaking badge & send text + voice note
+  await assertSucceeds(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").update({
+      activeSpeakerUid: STUDENT_UID,
+      activeSpeakerName: "علي بن يوسف",
+      updatedAt: pastDate(1400),
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").collection("messages").doc("msg_voice_ok").set({
+      roomId: "ch_pub_1",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "",
+      audioBase64: "AAAAIGZ0eXBpc29tSVNP",
+      audioDurationSec: 8,
+      createdAt: pastDate(1300),
+    })
+  );
+
+  // Teacher locks global mic -> voice note blocked, text comment still allowed
+  await assertSucceeds(
+    teacherDb.collection("challenge_rooms").doc("ch_pub_1").update({
+      micLockedAll: true,
+      activeSpeakerUid: "",
+      activeSpeakerName: "",
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertFails(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").collection("messages").doc("msg_voice_locked").set({
+      roomId: "ch_pub_1",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "",
+      audioBase64: "AAAAIGZ0eXBpc29tSVNP",
+      audioDurationSec: 5,
+      createdAt: pastDate(1100),
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").collection("messages").doc("msg_text_ok").set({
+      roomId: "ch_pub_1",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "المايك مقفول، ها هو حلي مكتوباً",
+      createdAt: pastDate(1050),
+    })
+  );
+
+  // Teacher kicks Ali -> Ali cannot read room or write messages
+  await assertSucceeds(
+    teacherDb.collection("challenge_rooms").doc("ch_pub_1").update({
+      speakerIds: [TEACHER_UID],
+      kickedIds: [STUDENT_UID],
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(aliDb.collection("challenge_rooms").doc("ch_pub_1").get());
+  await assertFails(
+    aliDb.collection("challenge_rooms").doc("ch_pub_1").collection("messages").doc("msg_kicked_fail").set({
+      roomId: "ch_pub_1",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      content: "لن ينجح",
+      createdAt: pastDate(800),
+    })
+  );
+
+  // Teacher stops the room -> even non-kicked messages rejected when STOPPED
+  await assertSucceeds(
+    teacherDb.collection("challenge_rooms").doc("ch_pub_1").update({
+      status: "STOPPED",
+      updatedAt: pastDate(700),
+    })
+  );
+  await assertFails(
+    teacherDb.collection("challenge_rooms").doc("ch_pub_1").collection("messages").doc("msg_stopped_fail").set({
+      roomId: "ch_pub_1",
+      authorId: TEACHER_UID,
+      authorName: "أمينة أستاذة",
+      authorVerifiedTeacher: true,
+      content: "رسالة بعد الإيقاف",
+      createdAt: pastDate(600),
+    })
+  );
+});

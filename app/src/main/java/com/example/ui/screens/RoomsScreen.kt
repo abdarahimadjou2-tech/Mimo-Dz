@@ -67,6 +67,14 @@ import com.example.ui.theme.SurfaceBackground
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import com.example.model.ChallengeRoom
+import com.example.model.ChallengeRoomMode
+import com.example.model.Post
+
 @Composable
 fun RoomsScreen(
     currentUser: UserProfile,
@@ -76,7 +84,17 @@ fun RoomsScreen(
     onOpenGeneralChat: () -> Unit,
     onCreateRoom: (title: String, subject: String, description: String, publicRoom: Boolean, broadcastOnly: Boolean) -> Unit,
     onJoinPublicRoom: (PrivateRoom) -> Unit = {},
-    onOpenTeacherGroup: () -> Unit = {}
+    onOpenTeacherGroup: () -> Unit = {},
+    selectedSectionIndex: Int = 0,
+    onSelectSectionIndex: (Int) -> Unit = {},
+    myChallengesState: UiState<List<ChallengeRoom>> = UiState.Success(emptyList()),
+    publicChallengesState: UiState<List<ChallengeRoom>> = UiState.Success(emptyList()),
+    recentPostsWithImages: List<Post> = emptyList(),
+    challengeBusy: Boolean = false,
+    onCreateChallenge: (String, String, String, String, ChallengeRoomMode, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onJoinChallengeByCode: (String) -> Unit = {},
+    onOpenChallengeRoom: (String) -> Unit = {},
+    onJoinPublicChallenge: (ChallengeRoom, Boolean) -> Unit = { _, _ -> }
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
 
@@ -91,6 +109,53 @@ fun RoomsScreen(
             .fillMaxSize()
             .background(SurfaceBackground)
     ) {
+        val sectionTitles = listOf("التحديات المباشرة", "مجموعات الأساتذة")
+        val activeSection = selectedSectionIndex.coerceIn(0, 1)
+        TabRow(
+            selectedTabIndex = activeSection,
+            containerColor = CardWhite,
+            contentColor = RoyalBlue,
+            indicator = { positions ->
+                TabRowDefaults.SecondaryIndicator(
+                    modifier = Modifier.tabIndicatorOffset(positions[activeSection]),
+                    color = RoyalBlue,
+                    height = 3.dp
+                )
+            }
+        ) {
+            sectionTitles.forEachIndexed { idx, label ->
+                Tab(
+                    selected = activeSection == idx,
+                    onClick = { onSelectSectionIndex(idx) },
+                    modifier = Modifier.testTag("rooms_section_tab_$idx"),
+                    text = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (activeSection == idx) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (activeSection == idx) RoyalBlue else MutedSlate
+                        )
+                    }
+                )
+            }
+        }
+
+        if (activeSection == 0) {
+            ChallengesHubScreen(
+                currentUser = currentUser,
+                myChallengesState = myChallengesState,
+                publicChallengesState = publicChallengesState,
+                recentPostsWithImages = recentPostsWithImages,
+                isBusy = challengeBusy,
+                onCreateChallenge = onCreateChallenge,
+                onJoinByCode = onJoinChallengeByCode,
+                onOpenChallengeRoom = onOpenChallengeRoom,
+                onJoinPublicChallenge = onJoinPublicChallenge
+            )
+            return@Column
+        }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(12.dp),

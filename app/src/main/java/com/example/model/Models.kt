@@ -18,7 +18,9 @@ enum class ReportTargetType {
     ROOM_MESSAGE,
     DIRECT_MESSAGE,
     IMAGE,
-    USER
+    USER,
+    CHALLENGE_ROOM,
+    CHALLENGE_MESSAGE
 }
 
 enum class ReportStatus {
@@ -31,7 +33,8 @@ enum class NotificationType {
     LIKE,
     COMMENT,
     FOLLOW,
-    ROOM_INVITE
+    ROOM_INVITE,
+    CHALLENGE_INVITE
 }
 
 sealed interface UiState<out T> {
@@ -499,7 +502,8 @@ enum class ModerationSourceLocation(val labelAr: String) {
     COHORT("دردشة الشعبة"),
     ROOM("غرفة خاصة"),
     POST("منشور"),
-    COMMENT("تعليق")
+    COMMENT("تعليق"),
+    CHALLENGE("غرفة تحدي")
 }
 
 enum class AppealStatus(val labelAr: String) {
@@ -647,7 +651,86 @@ data class SupervisorActivityLog(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+enum class ChallengeRoomMode(val labelAr: String) {
+    INVITE_CODE("تحدي برمز دعوة"),
+    PUBLIC_CALL("دعوة عامة للجميع")
+}
 
+enum class ChallengeRoomStatus(val labelAr: String) {
+    ACTIVE("نشطة الآن"),
+    STOPPED("متوقفة")
+}
 
+@Keep
+@IgnoreExtraProperties
+data class ChallengeRoom(
+    @DocumentId val id: String = "",
+    val hostId: String = "",
+    val hostName: String = "",
+    val hostAvatarBase64: String = "",
+    val hostVerifiedTeacher: Boolean = false,
+    val title: String = "",
+    val subject: String = "",
+    val cohortKey: String = "",
+    val description: String = "",
+    val topicImageBase64: String = "",
+    val inviteCode: String = "",
+    val mode: String = ChallengeRoomMode.INVITE_CODE.name,
+    val publicInvite: Boolean = false,
+    val allowSpectators: Boolean = true,
+    val status: String = ChallengeRoomStatus.ACTIVE.name,
+    val micLockedAll: Boolean = false,
+    val activeSpeakerUid: String = "",
+    val activeSpeakerName: String = "",
+    val speakerIds: List<String> = emptyList(),
+    val viewerIds: List<String> = emptyList(),
+    val requestSpeakerIds: List<String> = emptyList(),
+    val mutedSpeakerIds: List<String> = emptyList(),
+    val kickedIds: List<String> = emptyList(),
+    val participantNames: Map<String, String> = emptyMap(),
+    val participantVerified: Map<String, Boolean> = emptyMap(),
+    val broadcastSentAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isStopped(): Boolean = status != ChallengeRoomStatus.ACTIVE.name
 
+    fun isPublicRoom(): Boolean = publicInvite
 
+    fun totalOnlineParticipants(): Int = (speakerIds + viewerIds).distinct().size
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChallengeCodeEntry(
+    @DocumentId val id: String = "",
+    val inviteCode: String = "",
+    val roomId: String = "",
+    val hostId: String = "",
+    val hostName: String = "",
+    val title: String = "",
+    val subject: String = "",
+    val status: String = ChallengeRoomStatus.ACTIVE.name,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChallengeMessage(
+    @DocumentId val id: String = "",
+    val roomId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorVerifiedTeacher: Boolean = false,
+    val content: String = "",
+    val imageBase64: String = "",
+    val audioBase64: String = "",
+    val audioDurationSec: Long = 0L,
+    val replyToId: String = "",
+    val replyToAuthorName: String = "",
+    val replyToPreview: String = "",
+    val reactions: Map<String, String> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
+}

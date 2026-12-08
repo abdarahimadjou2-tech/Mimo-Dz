@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.VideoCall
@@ -123,7 +124,8 @@ fun FeedScreen(
     onOpenVideoInReels: (Post) -> Unit = {},
     onOpenCreateReel: () -> Unit = onOpenCreatePost,
     onShowLikersClick: (Post) -> Unit = {},
-    onVotePoll: (Post, Int) -> Unit = { _, _ -> }
+    onVotePoll: (Post, Int) -> Unit = { _, _ -> },
+    onOpenChallengesHub: () -> Unit = {}
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
@@ -327,6 +329,64 @@ fun FeedScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Live Study Challenges Entry Banner
+            item(key = "study_challenges_banner", contentType = "banner") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenChallengesHub)
+                        .testTag("open_challenges_hub_banner"),
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = EmeraldGreen.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GraphicEq,
+                                contentDescription = "تحديات الدراسة المباشرة",
+                                tint = EmeraldGreen,
+                                modifier = Modifier
+                                    .padding(8.dp)
+                                    .size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "تحدي الأصدقاء • حل المواضيع بالصوت",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = "أنشئ رمز دعوة أو افتح نداءً عاماً لمناقشة تمرين مع التكبير والمايك",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.8f)
+                            )
+                        }
+                        Surface(
+                            color = EmeraldGreen,
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text(
+                                text = "تحدي",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }

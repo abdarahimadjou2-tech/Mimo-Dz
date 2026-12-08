@@ -2458,6 +2458,22 @@ class FirestoreRepository(
                         }
                     }
                 }
+                ReportTargetType.CHALLENGE_ROOM.name -> {
+                    if (report.targetId.isNotBlank()) {
+                        batch.delete(db.collection("challenge_rooms").document(report.targetId))
+                        if (report.parentId.isNotBlank()) {
+                            batch.delete(db.collection("challenge_codes").document(report.parentId))
+                        }
+                    }
+                }
+                ReportTargetType.CHALLENGE_MESSAGE.name -> {
+                    if (report.parentId.isNotBlank() && report.targetId.isNotBlank()) {
+                        batch.delete(
+                            db.collection("challenge_rooms").document(report.parentId)
+                                .collection("messages").document(report.targetId)
+                        )
+                    }
+                }
                 ReportTargetType.USER.name -> {
                     if (report.targetAuthorId.isNotBlank()) {
                         batch.update(
