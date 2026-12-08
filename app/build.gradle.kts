@@ -12,12 +12,13 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
-  defaultConfig {
-    applicationId = "com.mimodz.app"
+    defaultConfig {
+    applicationId = "com.aistudio.mimodz.kxpqrz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.0.6"
+    versionCode = 8
+    versionName = "1.0.7"
+
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
