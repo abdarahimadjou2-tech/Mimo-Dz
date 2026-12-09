@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.model.ChallengeCodeEntry
+import com.example.model.ChallengeDifficulty
 import com.example.model.ChallengeMessage
 import com.example.model.ChallengeRoom
 import com.example.model.ChallengeRoomMode
@@ -150,7 +151,9 @@ class ChallengeRepository(
         description: String,
         topicImageBase64: String,
         mode: ChallengeRoomMode,
-        allowSpectators: Boolean = true
+        allowSpectators: Boolean = true,
+        difficulty: String = ChallengeDifficulty.MEDIUM.name,
+        rewardPoints: Long = 20L
     ): Result<ChallengeRoom> {
         val roomId = UUID.randomUUID().toString()
         val path = "challenge_rooms/$roomId"
@@ -191,6 +194,9 @@ class ChallengeRepository(
 
             val inviteCode = generateUniqueInviteCode()
             val isPublic = mode == ChallengeRoomMode.PUBLIC_CALL
+            val cleanDifficulty = ChallengeDifficulty.entries.firstOrNull { it.name == difficulty }?.name
+                ?: ChallengeDifficulty.MEDIUM.name
+            val cleanReward = rewardPoints.coerceIn(5L, 100L)
             val nowMs = System.currentTimeMillis()
             val batch = db.batch()
 
@@ -210,6 +216,8 @@ class ChallengeRepository(
                 "publicInvite" to isPublic,
                 "allowSpectators" to allowSpectators,
                 "status" to ChallengeRoomStatus.ACTIVE.name,
+                "difficulty" to cleanDifficulty,
+                "rewardPoints" to cleanReward,
                 "micLockedAll" to false,
                 "activeSpeakerUid" to "",
                 "activeSpeakerName" to "",
@@ -220,6 +228,13 @@ class ChallengeRepository(
                 "kickedIds" to emptyList<String>(),
                 "participantNames" to mapOf(uid to host.fullName.ifBlank { "تلميذ" }),
                 "participantVerified" to mapOf(uid to host.verifiedTeacher),
+                "scoreboard" to emptyMap<String, Long>(),
+                "activeQuestion" to "",
+                "quizOptions" to emptyList<String>(),
+                "correctOptionIndex" to -1L,
+                "quizAnswers" to emptyMap<String, Long>(),
+                "roundEndsAtMs" to 0L,
+                "roundNumber" to 0L,
                 "broadcastSentAtMs" to if (isPublic) nowMs else 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -286,6 +301,8 @@ class ChallengeRepository(
                     publicInvite = isPublic,
                     allowSpectators = allowSpectators,
                     status = ChallengeRoomStatus.ACTIVE.name,
+                    difficulty = cleanDifficulty,
+                    rewardPoints = cleanReward,
                     speakerIds = listOf(uid),
                     participantNames = mapOf(uid to host.fullName),
                     participantVerified = mapOf(uid to host.verifiedTeacher),
@@ -985,6 +1002,145 @@ class ChallengeRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "challenge_rooms/$roomId/messages/${message.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun launchQuizRound(
+        room: ChallengeRoom,
+        host: UserProfile,
+        question: String,
+        options: List<String>,
+        correctOptionIndex: Int,
+        durationSec: Long = 60L
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            if (uid != room.hostId) {
+                return Result.failure(IllegalStateException("فقط صاحب الغرفة يمكنه طرح جولة مسابقة"))
+            }
+            val cleanQ = question.trim().take(240)
+            val cleanOpts = options.map { it.trim().take(90) }.filter { it.isNotBlank() }.take(4)
+            if (cleanQ.length < 3 || cleanOpts.size < 2) {
+                return Result.failure(IllegalArgumentException("أدخل نص السؤال وخيارين على الأقل"))
+            }
+
+            val textGate = moderationRepo.evaluateAndEnforce(
+                sender = host,
+                sourceLocation = ModerationSourceLocation.CHALLENGE,
+                targetParentId = room.id,
+                textContent = cleanQ + "\n" + cleanOpts.joinToString("\n")
+            )
+            when (textGate) {
+                is ModerationGateOutcome.Rejected -> return Result.failure(IllegalStateException(textGate.reasonAr))
+                is ModerationGateOutcome.QueuedForReview -> return Result.failure(IllegalStateException("يحتوي السؤال على عبارات غير مسموحة"))
+                ModerationGateOutcome.Approved -> Unit
+            }
+
+            val validCorrect = if (correctOptionIndex in cleanOpts.indices) correctOptionIndex.toLong() else -1L
+            val endsAt = System.currentTimeMillis() + durationSec.coerceIn(15L, 180L) * 1000L
+
+            db.collection("challenge_rooms").document(room.id)
+                .update(
+                    mapOf(
+                        "activeQuestion" to cleanQ,
+                        "quizOptions" to cleanOpts,
+                        "correctOptionIndex" to validCorrect,
+                        "quizAnswers" to emptyMap<String, Long>(),
+                        "roundEndsAtMs" to endsAt,
+                        "roundNumber" to (room.roundNumber + 1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "challenge_rooms/${room.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitQuizAnswer(
+        room: ChallengeRoom,
+        optionIndex: Int,
+        user: UserProfile
+    ): Result<Boolean> {
+        return try {
+            val uid = requireUserId()
+            if (room.status != ChallengeRoomStatus.ACTIVE.name) {
+                return Result.failure(IllegalStateException("الغرفة متوقفة حالياً"))
+            }
+            if (!room.hasActiveQuiz() || optionIndex !in room.quizOptions.indices) {
+                return Result.failure(IllegalArgumentException("لا يوجد سؤال نشط أو الخيار غير صالح"))
+            }
+            if (uid in room.quizAnswers) {
+                return Result.failure(IllegalStateException("لقد أجبت عن هذه الجولة بالفعل"))
+            }
+            if (room.roundEndsAtMs > 0L && System.currentTimeMillis() > room.roundEndsAtMs + 4_000L) {
+                return Result.failure(IllegalStateException("انتهى الوقت المحدد لهذه الجولة!"))
+            }
+
+            val isCorrect = room.correctOptionIndex >= 0 && optionIndex.toLong() == room.correctOptionIndex
+            val earned = when {
+                isCorrect -> room.rewardPoints.coerceIn(5L, 50L)
+                room.correctOptionIndex < 0 -> 5L
+                else -> 2L
+            }
+            val currentScore = room.scoreboard[uid] ?: 0L
+
+            db.collection("challenge_rooms").document(room.id)
+                .update(
+                    mapOf(
+                        "quizAnswers.$uid" to optionIndex.toLong(),
+                        "scoreboard.$uid" to (currentScore + earned),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+
+            val userXpDelta = if (isCorrect) room.rewardPoints.coerceIn(5L, 25L) else 2L
+            runCatching {
+                db.collection("users").document(uid)
+                    .update("studyPoints", FieldValue.increment(userXpDelta))
+                    .await()
+            }
+
+            Result.success(isCorrect)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "challenge_rooms/${room.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun awardParticipantPoints(
+        room: ChallengeRoom,
+        targetUid: String,
+        delta: Long
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            if (uid != room.hostId) {
+                return Result.failure(IllegalStateException("فقط صاحب الغرفة يمكنه منح النقاط"))
+            }
+            val cleanDelta = delta.coerceIn(-25L, 50L)
+            val nextScore = ((room.scoreboard[targetUid] ?: 0L) + cleanDelta).coerceAtLeast(0L)
+            db.collection("challenge_rooms").document(room.id)
+                .update(
+                    mapOf(
+                        "scoreboard.$targetUid" to nextScore,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "challenge_rooms/${room.id}")
             Result.failure(e)
         }
     }

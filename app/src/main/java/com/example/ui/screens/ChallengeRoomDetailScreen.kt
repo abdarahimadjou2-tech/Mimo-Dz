@@ -39,6 +39,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -47,13 +51,16 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -118,6 +125,8 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
+import com.example.ui.theme.VerifiedGold
+import com.example.ui.theme.VerifiedGoldContainer
 import com.example.util.ImageCompressionPreset
 import com.example.util.VoicePlayerController
 import com.example.util.VoiceRecorderController
@@ -162,7 +171,10 @@ fun ChallengeRoomDetailScreen(
     onDeleteMessage: (roomId: String, String) -> Unit,
     onReportRoom: (ChallengeRoom) -> Unit,
     onReportMessage: (ChallengeMessage) -> Unit,
-    onAuthorClick: (String) -> Unit
+    onAuthorClick: (String) -> Unit,
+    onLaunchQuizRound: (ChallengeRoom, String, List<String>, Int, Long) -> Unit = { _, _, _, _, _ -> },
+    onSubmitQuizAnswer: (ChallengeRoom, Int) -> Unit = { _, _ -> },
+    onAwardPoints: (ChallengeRoom, String, Long) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -183,6 +195,7 @@ fun ChallengeRoomDetailScreen(
     var isLandscapeScreen by remember { mutableStateOf(false) }
     var showTopicFullscreen by remember { mutableStateOf(false) }
     var showHostControlsSheet by remember { mutableStateOf(false) }
+    var showInlineQuizDialog by remember { mutableStateOf(false) }
     var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     var messageInput by remember { mutableStateOf("") }
@@ -577,6 +590,76 @@ fun ChallengeRoomDetailScreen(
                                 onAuthorClick = onAuthorClick
                             )
 
+                            if (room.scoreboard.any { it.value > 0L }) {
+                                val topScorers = room.sortedScoreboard().filter { it.second > 0L }.take(4)
+                                LazyRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("room_live_scoreboard"),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    items(topScorers.size) { index ->
+                                        val (uid, score) = topScorers[index]
+                                        val medal = when (index) {
+                                            0 -> "🥇"
+                                            1 -> "🥈"
+                                            2 -> "🥉"
+                                            else -> "⭐"
+                                        }
+                                        val playerName = room.participantNames[uid].orEmpty().ifBlank {
+                                            if (uid == room.hostId) room.hostName else "متنافس"
+                                        }
+                                        Surface(
+                                            color = if (index == 0) VerifiedGoldContainer else CardWhite,
+                                            border = BorderStroke(1.dp, if (index == 0) VerifiedGold else DividerGray),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(medal, style = MaterialTheme.typography.labelMedium)
+                                                Text(
+                                                    text = playerName,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = SlateText,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "+$score",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = RoyalBlue
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (room.hasActiveQuiz()) {
+                                ChallengeLiveQuizCard(
+                                    room = room,
+                                    currentUid = currentUser.uid,
+                                    isHost = isHost,
+                                    onSelectOption = { idx -> onSubmitQuizAnswer(room, idx) },
+                                    onLaunchNextRound = { showInlineQuizDialog = true }
+                                )
+                            } else if (isHost && !room.isStopped()) {
+                                OutlinedButton(
+                                    onClick = { showInlineQuizDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .testTag("inline_start_quiz_button")
+                                ) {
+                                    Icon(Icons.Filled.Quiz, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("إطلاق سؤال مسابقة موقوت (+${room.rewardPoints} XP)")
+                                }
+                            }
+
                             if (isHost && room.requestSpeakerIds.isNotEmpty()) {
                                 val nextReqUid = room.requestSpeakerIds.first()
                                 val reqName = room.participantNames[nextReqUid].orEmpty().ifBlank { "مستخدم" }
@@ -764,6 +847,22 @@ fun ChallengeRoomDetailScreen(
                         onDeleteRoom = {
                             showHostControlsSheet = false
                             onDeleteRoom(room)
+                        },
+                        onLaunchQuizRound = { q, opts, correctIdx, dur ->
+                            onLaunchQuizRound(room, q, opts, correctIdx, dur)
+                        },
+                        onAwardPoints = { uid, delta ->
+                            onAwardPoints(room, uid, delta)
+                        }
+                    )
+                }
+
+                if (showInlineQuizDialog && isHost) {
+                    LaunchChallengeQuizDialog(
+                        onDismiss = { showInlineQuizDialog = false },
+                        onLaunch = { q, opts, correctIdx, dur ->
+                            onLaunchQuizRound(room, q, opts, correctIdx, dur)
+                            showInlineQuizDialog = false
                         }
                     )
                 }
@@ -1067,6 +1166,182 @@ private fun ChallengeBottomComposer(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChallengeLiveQuizCard(
+    room: ChallengeRoom,
+    currentUid: String,
+    isHost: Boolean,
+    onSelectOption: (Int) -> Unit,
+    onLaunchNextRound: () -> Unit
+) {
+    var remainingSec by remember(room.roundEndsAtMs, room.roundNumber) {
+        mutableLongStateOf(
+            if (room.roundEndsAtMs <= 0L) 0L
+            else ((room.roundEndsAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+        )
+    }
+
+    LaunchedEffect(room.roundEndsAtMs, room.roundNumber) {
+        while (true) {
+            val left = if (room.roundEndsAtMs <= 0L) 0L
+            else ((room.roundEndsAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+            remainingSec = left
+            if (left <= 0L) break
+            delay(1000L)
+        }
+    }
+
+    val myAnswerIdx = room.quizAnswers[currentUid]?.toInt()
+    val hasAnswered = myAnswerIdx != null
+    val roundExpired = room.roundEndsAtMs > 0L && remainingSec <= 0L
+    val revealAnswers = hasAnswered || roundExpired
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.5.dp, RoyalBlue.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .testTag("challenge_live_quiz_card"),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = CardWhite),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.Quiz, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "الجولة #${room.roundNumber.coerceAtLeast(1L)} • +${room.rewardPoints} XP",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = RoyalBlue
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = if (roundExpired) DangerRedContainer else EmeraldGreenContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Timer,
+                                contentDescription = null,
+                                tint = if (roundExpired) DangerRed else EmeraldGreen,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (roundExpired) "انتهى الوقت" else "${remainingSec}ث",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (roundExpired) DangerRed else EmeraldGreen
+                            )
+                        }
+                    }
+                    if (isHost) {
+                        Surface(
+                            onClick = onLaunchNextRound,
+                            color = RoyalBlueContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("next_quiz_round_button")
+                        ) {
+                            Text(
+                                text = "سؤال جديد",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = RoyalBlue,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = room.activeQuestion,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                color = SlateText
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                room.quizOptions.forEachIndexed { idx, optText ->
+                    val isPicked = myAnswerIdx == idx
+                    val isCorrectOpt = room.correctOptionIndex >= 0 && idx.toLong() == room.correctOptionIndex
+                    val bgColor = when {
+                        revealAnswers && isCorrectOpt -> EmeraldGreenContainer
+                        revealAnswers && isPicked && !isCorrectOpt -> DangerRedContainer
+                        isPicked -> RoyalBlueContainer
+                        else -> InputBackground
+                    }
+                    val borderColor = when {
+                        revealAnswers && isCorrectOpt -> EmeraldGreen
+                        revealAnswers && isPicked && !isCorrectOpt -> DangerRed
+                        isPicked -> RoyalBlue
+                        else -> DividerGray
+                    }
+                    Surface(
+                        onClick = {
+                            if (!hasAnswered && !roundExpired && !room.isStopped()) {
+                                onSelectOption(idx)
+                            }
+                        },
+                        color = bgColor,
+                        border = BorderStroke(1.dp, borderColor),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .testTag("quiz_option_$idx")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${idx + 1}. $optText",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = if (isPicked || (revealAnswers && isCorrectOpt)) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = SlateText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (revealAnswers && isCorrectOpt) {
+                                Icon(Icons.Filled.Check, contentDescription = "صحيح", tint = EmeraldGreen, modifier = Modifier.size(16.dp))
+                            } else if (revealAnswers && isPicked) {
+                                Icon(Icons.Filled.Close, contentDescription = "اختيارك", tint = DangerRed, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            val totalAnswers = room.quizAnswers.size
+            if (totalAnswers > 0) {
+                Text(
+                    text = "عدد المجيبين في هذه الجولة: $totalAnswers",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MutedSlate
+                )
             }
         }
     }

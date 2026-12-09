@@ -903,16 +903,58 @@ private fun MainNavHost(
             }
         }
     }
-    LaunchedEffect(notificationsState) {
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val activeRoute = navBackStackEntry?.destination?.route
+    val activeDirectConvId = navBackStackEntry?.arguments?.getString("conversationId").orEmpty()
+
+    LaunchedEffect(notificationsState, activeRoute, activeDirectConvId) {
         val unread = (notificationsState as? UiState.Success)?.data?.filter { !it.read }.orEmpty()
         withContext(Dispatchers.IO) {
-            unread.take(3).forEach { notif ->
+            unread.take(5).forEach { notif ->
+                val isMessage = notif.type == NotificationType.MESSAGE.name
+                val inSameDm = isMessage &&
+                    activeRoute == ROUTE_DIRECT_CHAT &&
+                    activeDirectConvId == notif.referenceId
+                if (!inSameDm) {
+                    val title = when (notif.type) {
+                        NotificationType.MESSAGE.name -> "رسالة جديدة • ${notif.actorName.ifBlank { "MIMO DZ" }}"
+                        NotificationType.FOLLOW.name -> "متابع جديد"
+                        NotificationType.NEW_POST.name -> "منشور جديد"
+                        else -> "MIMO DZ"
+                    }
+                    AppNotificationHelper.showNotificationOnce(
+                        context = context,
+                        uniqueKey = "notif_${notif.id}",
+                        title = title,
+                        body = notif.message,
+                        isAnnouncement = false,
+                        channelOverride = if (isMessage) AppNotificationHelper.CHANNEL_MESSAGES else null
+                    )
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(conversationsState, currentUser.uid, activeRoute, activeDirectConvId) {
+        val convs = (conversationsState as? UiState.Success)?.data.orEmpty()
+        val unreadConvs = convs.filter { conv ->
+            currentUser.uid in conv.unreadBy &&
+                conv.lastSenderId != currentUser.uid &&
+                conv.lastMessageText.isNotBlank() &&
+                !(activeRoute == ROUTE_DIRECT_CHAT && activeDirectConvId == conv.id)
+        }
+        withContext(Dispatchers.IO) {
+            unreadConvs.take(3).forEach { conv ->
+                val peerId = conv.participantIds.firstOrNull { it != currentUser.uid }.orEmpty()
+                val senderName = conv.participantNames[peerId].orEmpty().ifBlank { "مستخدم MIMO DZ" }
+                val tsKey = conv.lastMessageAt?.seconds ?: 0L
                 AppNotificationHelper.showNotificationOnce(
                     context = context,
-                    uniqueKey = "notif_${notif.id}",
-                    title = "MIMO DZ",
-                    body = notif.message,
-                    isAnnouncement = false
+                    uniqueKey = "dm_${conv.id}_$tsKey",
+                    title = "رسالة جديدة من $senderName",
+                    body = conv.lastMessageText,
+                    isAnnouncement = false,
+                    channelOverride = AppNotificationHelper.CHANNEL_MESSAGES
                 )
             }
         }
@@ -947,9 +989,6 @@ private fun MainNavHost(
             challengeVm.clearMessage()
         }
     }
-
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val activeRoute = navBackStackEntry?.destination?.route
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(navController = navController, startDestination = ROUTE_MAIN) {
@@ -1092,7 +1131,16 @@ private fun MainNavHost(
                                 }
                             }
                         }
-                        NotificationType.LIKE.name, NotificationType.COMMENT.name -> {
+                        NotificationType.MESSAGE.name -> {
+                            val convId = notif.referenceId
+                            if (convId.isNotBlank()) {
+                                roomsChatVm.openDirectConversation(convId)
+                                navController.navigate("direct_chat/$convId")
+                            } else {
+                                navController.navigate(ROUTE_CHAT_INBOX)
+                            }
+                        }
+                        NotificationType.LIKE.name, NotificationType.COMMENT.name, NotificationType.NEW_POST.name -> {
                             val postId = notif.referenceId
                             val allLoadedPosts = (feedState as? UiState.Success)?.data.orEmpty() +
                                 (reelsState as? UiState.Success)?.data.orEmpty() +
@@ -1196,7 +1244,7 @@ private fun MainNavHost(
                 myChallengesState = myChallengesState,
                 publicChallengesState = publicChallengesState,
                 challengeBusy = challengeBusy,
-                onCreateChallenge = { title, subject, desc, img, mode, allowSpec ->
+                onCreateChallenge = { title, subject, desc, img, mode, allowSpec, diff, pts ->
                     challengeVm.createChallengeRoom(
                         host = currentUser,
                         title = title,
@@ -1204,7 +1252,9 @@ private fun MainNavHost(
                         description = desc,
                         topicImageBase64 = img,
                         mode = mode,
-                        allowSpectators = allowSpec
+                        allowSpectators = allowSpec,
+                        difficulty = diff,
+                        rewardPoints = pts
                     ) { created ->
                         navController.navigate("challenge_detail/${created.id}")
                     }
@@ -1507,6 +1557,15 @@ private fun MainNavHost(
                         preview = room.title,
                         imageBase64 = room.topicImageBase64
                     )
+                },
+                onLaunchQuizRound = { room, q, opts, correctIdx, dur ->
+                    challengeVm.launchQuizRound(room, currentUser, q, opts, correctIdx, dur)
+                },
+                onSubmitQuizAnswer = { room, optIdx ->
+                    challengeVm.submitQuizAnswer(room, optIdx, currentUser)
+                },
+                onAwardPoints = { room, targetUid, delta ->
+                    challengeVm.awardParticipantPoints(room, targetUid, delta)
                 },
                 onReportMessage = { msg ->
                     pendingReport = PendingReportTarget(

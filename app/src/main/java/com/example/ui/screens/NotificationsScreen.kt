@@ -19,15 +19,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MarkChatRead
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PersonAdd
@@ -37,6 +40,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -75,6 +80,13 @@ import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.theme.formatTimestampAr
 import com.example.util.AppNotificationHelper
 
+private enum class NotificationFilterTab(val labelAr: String) {
+    ALL("الكل"),
+    MESSAGES("الرسائل"),
+    FOLLOWERS("المتابعون"),
+    POSTS_AND_ACTIVITY("المنشورات والتفاعل")
+}
+
 @Composable
 fun NotificationsScreen(
     notificationsState: UiState<List<AppNotification>>,
@@ -83,6 +95,7 @@ fun NotificationsScreen(
     onNotificationClick: (AppNotification) -> Unit = {}
 ) {
     val context = LocalContext.current
+    var selectedFilter by remember { mutableStateOf(NotificationFilterTab.ALL) }
     var hasPermission by remember {
         mutableStateOf(AppNotificationHelper.hasNotificationPermission(context))
     }
@@ -129,7 +142,7 @@ fun NotificationsScreen(
                             color = SlateText
                         )
                         Text(
-                            text = "اسمح بالإشعارات لتصلك تنبيهات الإدارة والتفاعلات فوراً.",
+                            text = "اسمح بالإشعارات لتصلك تنبيهات الرسائل والمتابعين والمنشورات فوراً.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSlate
                         )
@@ -167,6 +180,17 @@ fun NotificationsScreen(
 
             is UiState.Success -> {
                 val list = notificationsState.data
+                val filteredList = remember(list, selectedFilter) {
+                    when (selectedFilter) {
+                        NotificationFilterTab.ALL -> list
+                        NotificationFilterTab.MESSAGES -> list.filter { it.type == NotificationType.MESSAGE.name }
+                        NotificationFilterTab.FOLLOWERS -> list.filter { it.type == NotificationType.FOLLOW.name }
+                        NotificationFilterTab.POSTS_AND_ACTIVITY -> list.filter {
+                            it.type != NotificationType.MESSAGE.name && it.type != NotificationType.FOLLOW.name
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -188,7 +212,37 @@ fun NotificationsScreen(
                     }
                 }
 
-                if (list.isEmpty() && announcements.isEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(NotificationFilterTab.entries) { tab ->
+                        val count = when (tab) {
+                            NotificationFilterTab.ALL -> list.count { !it.read }
+                            NotificationFilterTab.MESSAGES -> list.count { it.type == NotificationType.MESSAGE.name && !it.read }
+                            NotificationFilterTab.FOLLOWERS -> list.count { it.type == NotificationType.FOLLOW.name && !it.read }
+                            NotificationFilterTab.POSTS_AND_ACTIVITY -> list.count {
+                                it.type != NotificationType.MESSAGE.name && it.type != NotificationType.FOLLOW.name && !it.read
+                            }
+                        }
+                        FilterChip(
+                            selected = selectedFilter == tab,
+                            onClick = { selectedFilter = tab },
+                            label = {
+                                Text(
+                                    text = if (count > 0) "${tab.labelAr} ($count)" else tab.labelAr,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RoyalBlueContainer,
+                                selectedLabelColor = RoyalBlue
+                            )
+                        )
+                    }
+                }
+
+                if (filteredList.isEmpty() && (selectedFilter != NotificationFilterTab.ALL || announcements.isEmpty())) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -209,7 +263,7 @@ fun NotificationsScreen(
                                 color = SlateText
                             )
                             Text(
-                                text = "ستظهر هنا تنبيهات الإدارة، الإعجابات، التعليقات، ودعوات الغرف.",
+                                text = "ستظهر هنا تنبيهات الرسائل المباشرة، المتابعين الجدد، المنشورات، والمنافسات.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MutedSlate
                             )
@@ -217,10 +271,10 @@ fun NotificationsScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (announcements.isNotEmpty()) {
+                        if (selectedFilter == NotificationFilterTab.ALL && announcements.isNotEmpty()) {
                             item {
                                 Text(
                                     text = "بلاغات الإدارة الرسمية",
@@ -310,7 +364,7 @@ fun NotificationsScreen(
                             }
                         }
 
-                        if (list.isNotEmpty()) {
+                        if (filteredList.isNotEmpty()) {
                             item {
                                 Text(
                                     text = "النشاطات الشخصية",
@@ -321,8 +375,10 @@ fun NotificationsScreen(
                             }
                         }
 
-                        items(list, key = { it.id }) { notif ->
+                        items(filteredList, key = { it.id }) { notif ->
                             val (icon, tint, bg) = when (notif.type) {
+                                NotificationType.MESSAGE.name -> Triple(Icons.Filled.MarkChatRead, EmeraldGreen, EmeraldGreenContainer)
+                                NotificationType.NEW_POST.name -> Triple(Icons.Filled.Article, RoyalBlue, RoyalBlueContainer)
                                 NotificationType.LIKE.name -> Triple(Icons.Filled.ThumbUp, RoyalBlue, RoyalBlueContainer)
                                 NotificationType.COMMENT.name -> Triple(Icons.Filled.ChatBubble, EmeraldGreen, EmeraldGreenContainer)
                                 NotificationType.ROOM_INVITE.name -> Triple(Icons.Filled.Groups, VerifiedGold, VerifiedGoldContainer)

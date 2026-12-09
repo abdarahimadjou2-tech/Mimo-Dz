@@ -2511,3 +2511,149 @@ test("Voice messages in cohort chat, VOICE/VIDEO moderation logs, and atomic com
   );
 });
 
+test("Notifications (MESSAGE, NEW_POST) and Challenge arena live quiz rounds & bounded scoreboard", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const created = pastDate(2000);
+
+  // 1. MESSAGE & NEW_POST notifications succeed with actorId == auth.uid, fail on spoofed actorId or bad type
+  await assertSucceeds(
+    aliDb.collection("users").doc(OTHER_UID).collection("notifications").doc("notif_msg_1").set({
+      targetUserId: OTHER_UID,
+      actorId: STUDENT_UID,
+      actorName: "علي بن يوسف",
+      type: "MESSAGE",
+      message: "أرسل لك رسالة جديدة",
+      referenceId: "conv_1",
+      read: false,
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("notif_post_1").set({
+      targetUserId: STUDENT_UID,
+      actorId: TEACHER_UID,
+      actorName: "أمينة أستاذة",
+      type: "NEW_POST",
+      message: "نشرت ملخصاً جديداً",
+      referenceId: "post_123",
+      read: false,
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    karimDb.collection("users").doc(STUDENT_UID).collection("notifications").doc("notif_spoof").set({
+      targetUserId: STUDENT_UID,
+      actorId: TEACHER_UID,
+      actorName: "منتحل",
+      type: "MESSAGE",
+      message: "انتحال",
+      read: false,
+      createdAt: created,
+    })
+  );
+
+  // 2. Host creates ChallengeRoom with difficulty & rewardPoints, launches quiz round
+  await assertSucceeds(
+    teacherDb.collection("challenge_rooms").doc("ch_quiz_1").set({
+      hostId: TEACHER_UID,
+      hostName: "أمينة أستاذة",
+      hostAvatarBase64: "",
+      hostVerifiedTeacher: true,
+      title: "أولمبياد الفيزياء المباشر",
+      subject: "فيزياء",
+      cohortKey: "3AS_SCI",
+      description: "تحدي سريع",
+      topicImageBase64: "",
+      inviteCode: "QZ2026",
+      mode: "PUBLIC_CALL",
+      publicInvite: true,
+      allowSpectators: true,
+      status: "ACTIVE",
+      difficulty: "HARD",
+      rewardPoints: 30,
+      micLockedAll: false,
+      activeSpeakerUid: "",
+      activeSpeakerName: "",
+      speakerIds: [TEACHER_UID, STUDENT_UID],
+      viewerIds: [OTHER_UID],
+      requestSpeakerIds: [],
+      mutedSpeakerIds: [],
+      kickedIds: [],
+      participantNames: {
+        [TEACHER_UID]: "أمينة أستاذة",
+        [STUDENT_UID]: "علي بن يوسف",
+        [OTHER_UID]: "كريم مراد",
+      },
+      participantVerified: { [TEACHER_UID]: true, [STUDENT_UID]: false, [OTHER_UID]: false },
+      scoreboard: {},
+      activeQuestion: "",
+      quizOptions: [],
+      correctOptionIndex: -1,
+      quizAnswers: {},
+      roundEndsAtMs: 0,
+      roundNumber: 0,
+      broadcastSentAtMs: Date.now(),
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    teacherDb.collection("challenge_rooms").doc("ch_quiz_1").update({
+      activeQuestion: "ما هي وحدة الطاقة الحركية؟",
+      quizOptions: ["الجول", "الواط", "النيوتن"],
+      correctOptionIndex: 0,
+      quizAnswers: {},
+      roundEndsAtMs: Date.now() + 60000,
+      roundNumber: 1,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Participant (Ali) submits valid answer & increments own scoreboard within rewardPoints -> succeeds
+  await assertSucceeds(
+    aliDb.collection("challenge_rooms").doc("ch_quiz_1").update({
+      [`quizAnswers.${STUDENT_UID}`]: 0,
+      [`scoreboard.${STUDENT_UID}`]: 30,
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // Answering a second time in the same round fails
+  await assertFails(
+    aliDb.collection("challenge_rooms").doc("ch_quiz_1").update({
+      [`quizAnswers.${STUDENT_UID}`]: 1,
+      [`scoreboard.${STUDENT_UID}`]: 32,
+      updatedAt: pastDate(1100),
+    })
+  );
+
+  // Spectator (Karim) inflating scoreboard beyond rewardPoints fails
+  await assertFails(
+    karimDb.collection("challenge_rooms").doc("ch_quiz_1").update({
+      [`quizAnswers.${OTHER_UID}`]: 0,
+      [`scoreboard.${OTHER_UID}`]: 999,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Spectator (Karim) submitting valid answer succeeds, and host can award bonus points
+  await assertSucceeds(
+    karimDb.collection("challenge_rooms").doc("ch_quiz_1").update({
+      [`quizAnswers.${OTHER_UID}`]: 2,
+      [`scoreboard.${OTHER_UID}`]: 2,
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("challenge_rooms").doc("ch_quiz_1").update({
+      [`scoreboard.${OTHER_UID}`]: 7,
+      updatedAt: pastDate(800),
+    })
+  );
+});
+
+

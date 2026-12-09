@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AlgerianData
+import com.example.model.ChallengeDifficulty
 import com.example.model.ChallengeRoomMode
 import com.example.model.Post
 import com.example.model.UserProfile
@@ -82,6 +83,9 @@ fun CreateChallengeDialog(
     currentUser: UserProfile,
     recentPostsWithImages: List<Post>,
     initialMode: ChallengeRoomMode = ChallengeRoomMode.INVITE_CODE,
+    initialTitle: String = "",
+    initialSubject: String = "",
+    initialDifficulty: ChallengeDifficulty = ChallengeDifficulty.MEDIUM,
     isBusy: Boolean = false,
     onDismiss: () -> Unit,
     onCreateChallenge: (
@@ -90,18 +94,21 @@ fun CreateChallengeDialog(
         description: String,
         topicImageBase64: String,
         mode: ChallengeRoomMode,
-        allowSpectators: Boolean
+        allowSpectators: Boolean,
+        difficulty: String,
+        rewardPoints: Long
     ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var title by remember { mutableStateOf("") }
-    var subject by remember {
-        mutableStateOf(currentUser.subject.ifBlank { AlgerianData.subjects.first() })
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var subject by remember(initialSubject) {
+        mutableStateOf(initialSubject.ifBlank { currentUser.subject.ifBlank { AlgerianData.subjects.first() } })
     }
     var description by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf(initialMode) }
+    var mode by remember(initialMode) { mutableStateOf(initialMode) }
+    var difficulty by remember(initialDifficulty) { mutableStateOf(initialDifficulty) }
     var allowSpectators by remember { mutableStateOf(true) }
     var topicImageBase64 by remember { mutableStateOf("") }
     var compressionInfo by remember { mutableStateOf("") }
@@ -161,6 +168,41 @@ fun CreateChallengeDialog(
                     },
                     testTag = "create_challenge_subject_dropdown"
                 )
+
+                Text(
+                    text = "مستوى التحدي ومكافأة النقاط:",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = SlateText
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ChallengeDifficulty.entries.forEach { diff ->
+                        val selectedDiff = difficulty == diff
+                        Surface(
+                            onClick = { difficulty = diff },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selectedDiff) RoyalBlueContainer else CardWhite,
+                            border = BorderStroke(1.dp, if (selectedDiff) RoyalBlue else DividerGray),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("difficulty_${diff.name}")
+                        ) {
+                            Text(
+                                text = diff.labelAr,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selectedDiff) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selectedDiff) RoyalBlue else SlateText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
 
                 Text(
                     text = "طريقة الدعوة:",
@@ -399,7 +441,9 @@ fun CreateChallengeDialog(
                             description,
                             topicImageBase64,
                             mode,
-                            allowSpectators
+                            allowSpectators,
+                            difficulty.name,
+                            difficulty.defaultPoints
                         )
                     }
                 },

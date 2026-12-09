@@ -138,4 +138,56 @@ class ModerationUnitTest {
         assertEquals("aeoc", folded)
         assertTrue(homoglyph.decision == ModerationDecision.SAFE || homoglyph.decision == ModerationDecision.REJECTED)
     }
+
+    @Test
+    fun `comprehensive moderation catches strikes incitement encoded base64 hex reversed masked persian homoglyphs and spoken phones`() {
+        // 1. Strikes & school boycott incitement
+        val strike = TextModerationEngine.evaluate("غداً اضراب شامل ومقاطعة الدراسة وسنة بيضاء في الثانوية")
+        assertEquals(ModerationDecision.REJECTED, strike.decision)
+        assertEquals(TextModerationCategory.INCITEMENT_STRIKE, strike.category)
+
+        // 2. Historical strike lesson stays safe
+        val historyLesson = TextModerationEngine.evaluate("شرح درس اضراب الثمانية ايام 1957 في ثورة التحرير ومفهوم اضطراب التيار الكهربائي")
+        assertEquals(
+            "Unexpected match: ${historyLesson.category} rule=${historyLesson.matchedRule}",
+            ModerationDecision.SAFE,
+            historyLesson.decision
+        )
+
+        // 3. Spoken Darija & French phone numbers
+        val spokenDarija = TextModerationEngine.evaluate("اتصل بي على صفر خمسة خمسة واحد اثنين ثلاثة اربعة خمسة ستة سبعة")
+        assertEquals(ModerationDecision.REJECTED, spokenDarija.decision)
+        assertEquals(TextModerationCategory.SCAM_PHISHING, spokenDarija.category)
+
+        val spokenFrench = TextModerationEngine.evaluate("mon num zero six 6 1 2 3 4 5 6 7")
+        assertEquals(ModerationDecision.REJECTED, spokenFrench.decision)
+
+        // 4. Keycap emoji digits & Arabic-Indic digits phone numbers
+        val keycapPhone = TextModerationEngine.evaluate("راسلني 0️⃣5️⃣5️⃣1️⃣2️⃣3️⃣4️⃣5️⃣6️⃣7️⃣")
+        assertEquals(ModerationDecision.REJECTED, keycapPhone.decision)
+
+        val arabicIndicPhone = TextModerationEngine.evaluate("رقمي ٠٦٦١٢٣٤٥٦٧")
+        assertEquals(ModerationDecision.REJECTED, arabicIndicPhone.decision)
+
+        // 5. Persian/Urdu homoglyphs + masked stars + reversed tokens
+        val persianMask = TextModerationEngine.evaluate("يا \u06A9*ل*ب انت")
+        assertEquals(ModerationDecision.REJECTED, persianMask.decision)
+
+        val reversedProfanity = TextModerationEngine.evaluate("انت ةبحق")
+        assertEquals(ModerationDecision.REJECTED, reversedProfanity.decision)
+
+        // 6. Base64 & Hex encoded violation payloads
+        val encodedBase64 = java.util.Base64.getEncoder().encodeToString("fuck off connard".toByteArray(Charsets.UTF_8))
+        val base64Result = TextModerationEngine.evaluate("رسالة مشفرة: $encodedBase64")
+        assertEquals(ModerationDecision.REJECTED, base64Result.decision)
+
+        val hexStr = "ya 7mar".toByteArray(Charsets.UTF_8).joinToString(" ") { "%02x".format(it) }
+        val hexResult = TextModerationEngine.evaluate("اختبار $hexStr")
+        assertEquals(ModerationDecision.REJECTED, hexResult.decision)
+
+        // 7. Drugs / exam fraud
+        val drugs = TextModerationEngine.evaluate("للبيع حبوب ليريكا وزطلة")
+        assertEquals(ModerationDecision.REJECTED, drugs.decision)
+        assertEquals(TextModerationCategory.DRUGS_WEAPONS_FRAUD, drugs.category)
+    }
 }

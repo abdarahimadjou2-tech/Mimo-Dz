@@ -91,7 +91,7 @@ fun RoomsScreen(
     publicChallengesState: UiState<List<ChallengeRoom>> = UiState.Success(emptyList()),
     recentPostsWithImages: List<Post> = emptyList(),
     challengeBusy: Boolean = false,
-    onCreateChallenge: (String, String, String, String, ChallengeRoomMode, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onCreateChallenge: (String, String, String, String, ChallengeRoomMode, Boolean, String, Long) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onJoinChallengeByCode: (String) -> Unit = {},
     onOpenChallengeRoom: (String) -> Unit = {},
     onJoinPublicChallenge: (ChallengeRoom, Boolean) -> Unit = { _, _ -> }

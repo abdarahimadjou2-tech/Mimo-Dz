@@ -9,6 +9,8 @@ enum class TextModerationCategory(val labelAr: String) {
     PROFANITY("شتائم أو ألفاظ بذيئة"),
     INSULT_BULLYING("إهانة أو تنمر"),
     THREAT_VIOLENCE("تهديد أو عنف خطير"),
+    INCITEMENT_STRIKE("تحريض على الإضراب أو الإخلال بالنظام الدراسي"),
+    DRUGS_WEAPONS_FRAUD("مخدرات أو أسلحة أو تسريب امتحانات"),
     HARASSMENT("تحرش أو مضايقة"),
     EXPLICIT_SEXUAL("محتوى جنسي صريح"),
     SCAM_PHISHING("رابط مشبوه أو رسالة احتيالية"),
@@ -26,24 +28,41 @@ data class TextModerationResult(
 /**
  * محرك فلترة نصوص مجاني 100% يعمل دون مفاتيح مدفوعة.
  * يدعم العربية الفصحى، الدارجة الجزائرية (العربية واللاتينية والأرقام 2/3/5/7/8/9)،
- * اللغة الفرنسية/الإنجليزية، واكتشاف محاولات التحايل بالرموز والمسافات والتكرار.
+ * اللغة الفرنسية/الإنجليزية، واكتشاف التحايل بالتشفير (Base64/Hex/عكس الحروف/الحروف الفارسية/الأرقام المنطوقة والرموز).
  */
 object TextModerationEngine {
-
-    private data class RulePattern(
-        val category: TextModerationCategory,
-        val severity: Int, // 1..3 suspicious, 4..7 rejected, 8..10 severe threat
-        val terms: List<String>,
-        val reasonAr: String
-    )
 
     // كلمات تهديد وعنف خطيرة (Severe Threat)
     private val severeThreatTerms = listOf(
         "سأقتلك", "نقتلك", "قتلك", "اقتل", "اذبحك", "نذبحك", "حرقك", "نفجرك", "تفجير",
         "ارهاب", "انتحر", "اقتل نفسك", "موت احسن", "تهديد بالقتل", "نجيك للدار", "نكسرلك راسك",
         "نقطعلك", "دمك", "سلاح", "رشاش", "قنبلة", "اغتصاب", "نغتصبك", "نقتلكم", "سفك الدماء",
+        "حرق المدرسة", "حرق الثانوية", "تفجير المدرسة", "اعتداء على الاستاذ", "ضرب الاستاذ",
         "je vais te tuer", "tu vas mourir", "suicide toi", "kill yourself", "i will kill you",
         "n9otlek", "no9tlek", "nadba7ek", "nkaserlek rasek", "n9at3ek", "na7ra9ek"
+    )
+
+    // كلمات التحريض والإضرابات المدرسية والشغب ومقاطعة الدراسة
+    private val incitementStrikeTerms = listOf(
+        "اضراب", "اضراب شامل", "اضراب عام", "اضراب التلاميذ", "غريف", "ديرو غريف", "نديرو غريف",
+        "ديرو اضراب", "نديرو اضراب", "مقاطعة الدراسة", "مقاطعة الدروس", "مقاطعة الامتحانات",
+        "قاطعوا الدراسة", "سنة بيضاء", "غلق الثانويات", "اغلاق الثانوية", "غلق المدارس",
+        "اغلاق المؤسسات", "لا للدراسة", "توقفوا عن الدراسة", "توقيف الدراسة", "خروج للشارع",
+        "تحريض", "شغب", "فوضى", "تخريب المؤسسات", "تخريب الثانوية", "حرق الاطارات",
+        "تجمهر غير مرخص", "مسيرة غير مرخصة", "مظاهرة", "عصيان", "قاطعو القراية",
+        "ما تقراوش", "ما نقراوش", "لا قراية", "نحبسو القراية", "حبسو القراية",
+        "greve", "faire greve", "boycott ecole", "boycott cours", "annee blanche",
+        "fermer lycee", "idrab", "3amalt idrab", "mo9ata3a", "griva"
+    )
+
+    // مخدرات وأسلحة وتسريب مواضيع الامتحانات
+    private val drugsWeaponsFraudTerms = listOf(
+        "مخدرات", "زطلة", "حشيش", "قنب هندي", "كيف معالج", "كوكايين", "اكستازي",
+        "حبة هلوسة", "ليريكا", "ترامادول", "صاروخ مخدر", "كاشي مهلوس", "ترويج المخدرات",
+        "بيع السلاح", "سلاح ناري", "بندقية", "مسدس للبيع", "سلاح ابيض", "بوشية",
+        "تسريب مواضيع البكالوريا", "شراء مواضيع", "بيع مواضيع", "بيع سوجي", "سوجي مسرب",
+        "تسريب البكالوريا", "غش في البكالوريا", "بيع شهادة", "تزوير شهادة", "كيت بلوتوث للغش",
+        "zatla", "saroukh", "lyrica", "extasy", "sujet bac fuite", "fuite bac", "sujet msarab"
     )
 
     // كلمات جنسية صريحة
@@ -54,7 +73,7 @@ object TextModerationEngine {
         "porno", "pornographie", "nudes", "sex", "sexe", "bite", "chatte", "couille", "salope",
         "pute", "putain", "encule", "baise", "nique", "nik", "n1k", "9a7ba", "9ahba", "kahba",
         "zabi", "zebi", "tiz", "mnyk", "manyok", "charmaota", "sharmouta", "chermouta", "sotma",
-        "trma", "terma", "sorm", "sormek", "qahba", "kahba", "onlyfans"
+        "trma", "terma", "sorm", "sormek", "qahba", "onlyfans"
     )
 
     // شتائم وألفاظ بذيئة (فصحى + دارجة + فرنسية)
@@ -107,16 +126,24 @@ object TextModerationEngine {
         "snapchat.com/add"
     )
 
+    // عبارات تعليمية وتاريخية آمنة مستثناة قبل مطابقة كلمات الإضراب أو العنف
+    private val safeEducationalPhrases = listOf(
+        "اضراب الثمانية ايام", "اضراب 8 ايام", "اضراب ثمانية ايام",
+        "اضراب الطلبة 1956", "اضراب التلاميذ 1956", "اضراب الطلبة الجزائريين",
+        "ثورة التحرير", "الثورة التحريرية"
+    )
+
     // كلمات بيضاء لا ينبغي حظرها لتجنب الحظر الخاطئ بسبب التشابه اللفظي
     private val safeEducationalWhitelist = setOf(
         "مكتبه", "مكتبة", "كتاب", "كلبه", "كليه", "كلية", "نكمل", "يكمل", "اكمل",
         "احمرار", "تحمار", "ممتاز", "امتياز", "مستحيل", "حمايه", "حماية", "تحكيم",
         "استخفاف", "استخراج", "اخرج", "مخرج", "اخر", "تخريب", "تخرين",
+        "اضطراب", "مضطرب", "اضطرابات", "مقاطعة",
         "classe", "calcul", "connaissance", "concours", "constitution", "secondaire",
         "comment", "commencer", "condition", "document", "education", "exercice", "seconde"
     )
 
-    private val zeroWidthAndBidiRegex = Regex("[\\u00AD\\u034F\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]")
+    private val zeroWidthAndBidiRegex = Regex("[\\u00AD\\u034F\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF\\uFE0E\\uFE0F\\u20E3]")
     private val diacriticsRegex = Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]")
     private val repeatCharRegex = Regex("(.)\\1{2,}")
     private val urlRegex = Regex("(https?://[^\\s]+|www\\.[^\\s]+)", RegexOption.IGNORE_CASE)
@@ -127,11 +154,39 @@ object TextModerationEngine {
     private val disguisedUrlRegex = Regex("(hxxps?://|(https?://)?[a-z0-9-]+\\s*(\\[dot\\]|\\(dot\\)|\\s+dot\\s+)\\s*[a-z]{2,})", RegexOption.IGNORE_CASE)
     private val obfuscatedDzPhoneRegex = Regex("(?<!\\d)(?:\\+?213(?:[\\s.\\-_()*]*0)?|0)[\\s.\\-_()*]*[567](?:[\\s.\\-_()*]*\\d){8}(?!\\d)")
     private val ipUrlRegex = Regex("https?://\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}", RegexOption.IGNORE_CASE)
+    private val base64CandidateRegex = Regex("(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{8,}={0,2}(?![A-Za-z0-9+/=])")
+    private val spacedHexCandidateRegex = Regex("(?:0x)?([0-9a-fA-F]{2})(?:[\\s,:-]+(?:0x)?([0-9a-fA-F]{2})){4,}")
+    private val compactHexCandidateRegex = Regex("\\b(?:0x)?([0-9a-fA-F]{10,})\\b")
+
+    private val spokenDigitTokens: Map<String, Char> = mapOf(
+        "0" to '0', "صفر" to '0', "زيرو" to '0', "zero" to '0', "zéro" to '0',
+        "1" to '1', "واحد" to '1', "وحدة" to '1', "وحده" to '1', "ان" to '1', "un" to '1', "une" to '1',
+        "2" to '2', "اثنين" to '2', "اثنان" to '2', "تنين" to '2', "زوج" to '2', "زوز" to '2', "deux" to '2',
+        "3" to '3', "ثلاثة" to '3', "ثلاثه" to '3', "تلاتة" to '3', "تلاته" to '3', "تلاثة" to '3', "تلاثه" to '3', "trois" to '3',
+        "4" to '4', "ربعة" to '4', "ربعه" to '4', "اربعة" to '4', "اربعه" to '4', "أربعة" to '4', "quatre" to '4',
+        "5" to '5', "خمسة" to '5', "خمسه" to '5', "سانك" to '5', "cinq" to '5',
+        "6" to '6', "ستة" to '6', "سته" to '6', "سيس" to '6', "six" to '6',
+        "7" to '7', "سبعة" to '7', "سبعه" to '7', "سات" to '7', "sept" to '7',
+        "8" to '8', "ثمنية" to '8', "ثمنيه" to '8', "تمنية" to '8', "تمنيه" to '8', "ثمانية" to '8', "ثمانيه" to '8', "ويت" to '8', "huit" to '8',
+        "9" to '9', "تسعة" to '9', "تسعه" to '9', "ناوف" to '9', "neuf" to '9'
+    )
 
     fun evaluate(
         rawText: String,
         customBannedWords: List<String> = emptyList(),
         recentMessagesByUser: List<String> = emptyList()
+    ): TextModerationResult = evaluateInternal(
+        rawText = rawText,
+        customBannedWords = customBannedWords,
+        recentMessagesByUser = recentMessagesByUser,
+        depth = 0
+    )
+
+    private fun evaluateInternal(
+        rawText: String,
+        customBannedWords: List<String>,
+        recentMessagesByUser: List<String>,
+        depth: Int
     ): TextModerationResult {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) {
@@ -147,6 +202,8 @@ object TextModerationEngine {
         val normalizedArabic = normalizeArabic(cleanedInput)
         val normalizedArabizi = normalizeArabiziToArabic(cleanedInput)
         val normalizedLatin = normalizeLatin(cleanedInput)
+        val symbolStripped = normalizedArabic.replace(Regex("[^\\p{L}\\p{N}\\s]"), "")
+        val maskedCollapsed = normalizedArabic.replace(Regex("[*#_\\-]+"), "")
         val collapsedArabic = collapseSeparatedChars(
             normalizedArabic.replace(Regex("[.*_~`|\\\\/+\\-]+"), " ")
         )
@@ -154,15 +211,21 @@ object TextModerationEngine {
             normalizedArabizi.replace(Regex("[.*_~`|\\\\/+\\-]+"), " ")
         )
         val collapsedLatin = collapseSeparatedChars(normalizedLatin)
+        val reversedArabicTokens = reverseLongTokens(normalizedArabic)
+        val reversedLatinTokens = reverseLongTokens(normalizedLatin)
 
         val searchHaystacks = listOf(
             normalizedArabic,
             normalizedArabizi,
             normalizedLatin,
+            symbolStripped,
+            maskedCollapsed,
             collapsedArabic,
             collapsedArabizi,
-            collapsedLatin
-        ).distinct()
+            collapsedLatin,
+            reversedArabicTokens,
+            reversedLatinTokens
+        ).filter { it.isNotBlank() }.distinct()
 
         // 1. فحص التهديدات الخطيرة أولاً
         findTermMatch(severeThreatTerms, searchHaystacks)?.let { matched ->
@@ -175,7 +238,29 @@ object TextModerationEngine {
             )
         }
 
-        // 2. فحص المحتوى الجنسي الصريح
+        // 2. فحص التحريض والإضرابات المدرسية والشغب
+        findTermMatch(incitementStrikeTerms, searchHaystacks, stripHistorical = true)?.let { matched ->
+            return TextModerationResult(
+                decision = ModerationDecision.REJECTED,
+                category = TextModerationCategory.INCITEMENT_STRIKE,
+                reasonAr = "عذراً، يُمنع التحريض على الإضرابات المدرسية أو مقاطعة الدراسة أو الإخلال بالنظام التربوي داخل المنصة.",
+                severityScore = 8,
+                matchedRule = matched
+            )
+        }
+
+        // 3. فحص المخدرات والأسلحة وتسريب الامتحانات
+        findTermMatch(drugsWeaponsFraudTerms, searchHaystacks)?.let { matched ->
+            return TextModerationResult(
+                decision = ModerationDecision.REJECTED,
+                category = TextModerationCategory.DRUGS_WEAPONS_FRAUD,
+                reasonAr = "عذراً، تم رفض المحتوى لذكر المخدرات أو الأسلحة أو محاولة الغش وتسريب الامتحانات.",
+                severityScore = 8,
+                matchedRule = matched
+            )
+        }
+
+        // 4. فحص المحتوى الجنسي الصريح
         findTermMatch(sexualExplicitTerms, searchHaystacks)?.let { matched ->
             return TextModerationResult(
                 decision = ModerationDecision.REJECTED,
@@ -186,7 +271,7 @@ object TextModerationEngine {
             )
         }
 
-        // 3. فحص قائمة الإدارة المحدثة (Custom Banned Words)
+        // 5. فحص قائمة الإدارة المحدثة (Custom Banned Words)
         val customNormalized = customBannedWords
             .map { it.trim() }
             .filter { it.length >= 2 }
@@ -200,7 +285,7 @@ object TextModerationEngine {
             )
         }
 
-        // 4. فحص الشتائم والألفاظ البذيئة
+        // 6. فحص الشتائم والألفاظ البذيئة
         findTermMatch(profanityTerms, searchHaystacks)?.let { matched ->
             return TextModerationResult(
                 decision = ModerationDecision.REJECTED,
@@ -211,7 +296,7 @@ object TextModerationEngine {
             )
         }
 
-        // 5. فحص التنمر والمضايقة
+        // 7. فحص التنمر والمضايقة
         findTermMatch(bullyingHarassmentTerms, searchHaystacks)?.let { matched ->
             return TextModerationResult(
                 decision = ModerationDecision.REJECTED,
@@ -222,12 +307,12 @@ object TextModerationEngine {
             )
         }
 
-        // 6. فحص فوري بالكود لأرقام الهواتف الجزائرية (05/06/07/+213) والروابط الخارجية (http/t.me/wa.me)
-        if (obfuscatedDzPhoneRegex.containsMatchIn(cleanedInput)) {
+        // 8. فحص فوري لأرقام الهواتف الجزائرية (المباشرة + المموهة + المنطوقة بالكلمات)
+        if (obfuscatedDzPhoneRegex.containsMatchIn(cleanedInput) || containsSpokenDzPhoneNumber(cleanedInput)) {
             return TextModerationResult(
                 decision = ModerationDecision.REJECTED,
                 category = TextModerationCategory.SCAM_PHISHING,
-                reasonAr = "عذراً، يُمنع نشر أرقام الهواتف الجزائرية (05، 06، 07) للحفاظ على الخصوصية والسلامة.",
+                reasonAr = "عذراً، يُمنع نشر أرقام الهواتف الجزائرية (05، 06، 07) سواء بالأرقام أو بالكلمات أو الرموز.",
                 severityScore = 7,
                 matchedRule = "dz_phone_number"
             )
@@ -242,7 +327,7 @@ object TextModerationEngine {
             )
         }
 
-        // 7. فحص الروابط المشبوهة والمموهة والاحتيال
+        // 9. فحص الروابط المشبوهة والمموهة والاحتيال
         if (ipUrlRegex.containsMatchIn(cleanedInput) ||
             disguisedUrlRegex.containsMatchIn(cleanedInput) ||
             suspiciousUrlDomains.any { cleanedInput.lowercase(Locale.ROOT).contains(it) } ||
@@ -257,8 +342,28 @@ object TextModerationEngine {
             )
         }
 
-        // 8. فحص الرسائل المزعجة المتكررة Spam
-        if (isSpamMessage(trimmed, normalizedArabic, recentMessagesByUser)) {
+        // 10. فحص النصوص المشفرة (Base64 / Hex) وإعادة تقييم محتواها المفكوك
+        if (depth == 0) {
+            for (decoded in extractDecodedPayloads(trimmed)) {
+                val decodedVerdict = evaluateInternal(
+                    rawText = decoded,
+                    customBannedWords = customBannedWords,
+                    recentMessagesByUser = emptyList(),
+                    depth = 1
+                )
+                if (decodedVerdict.decision == ModerationDecision.REJECTED ||
+                    decodedVerdict.decision == ModerationDecision.SEVERE_THREAT
+                ) {
+                    return decodedVerdict.copy(
+                        reasonAr = "عذراً، تم اكتشاف محتوى مخالف مخفي بنص مشفر (${decodedVerdict.category.labelAr}).",
+                        matchedRule = "encoded_payload:${decodedVerdict.matchedRule}"
+                    )
+                }
+            }
+        }
+
+        // 11. فحص الرسائل المزعجة المتكررة Spam
+        if (depth == 0 && isSpamMessage(trimmed, normalizedArabic, recentMessagesByUser)) {
             return TextModerationResult(
                 decision = ModerationDecision.REJECTED,
                 category = TextModerationCategory.SPAM,
@@ -268,7 +373,7 @@ object TextModerationEngine {
             )
         }
 
-        // 9. محتوى مشكوك فيه يوضع للمراجعة (بدون معاقبة تلقائية)
+        // 12. محتوى مشكوك فيه يوضع للمراجعة (بدون معاقبة تلقائية)
         findTermMatch(suspiciousReviewTerms, searchHaystacks)?.let { matched ->
             return TextModerationResult(
                 decision = ModerationDecision.SUSPICIOUS,
@@ -319,11 +424,102 @@ object TextModerationEngine {
                     '\u043D', '\u041D', '\u0397' -> 'h'
                     '\u03B2', '\u0412' -> 'b'
                     '\u0444', '\u0457' -> 'i'
+                    // حروف فارسية وأردية تستخدم للتحايل على الفلاتر العربية
+                    '\u06A9', '\u06AA' -> 'ك'
+                    '\u06CC', '\u06D2', '\u06CE' -> 'ي'
+                    '\u06AF' -> 'ق'
+                    '\u067E' -> 'ب'
+                    '\u0698' -> 'ز'
+                    '\u0686' -> 'ج'
+                    '\u06C1', '\u06BE', '\u06D5' -> 'ه'
+                    // أرقام عربية هندية وفارسية
+                    in '\u0660'..'\u0669' -> ('0'.code + (ch.code - '\u0660'.code)).toChar()
+                    in '\u06F0'..'\u06F9' -> ('0'.code + (ch.code - '\u06F0'.code)).toChar()
                     else -> ch
                 }
             )
         }
         return sb.toString()
+    }
+
+    internal fun containsSpokenDzPhoneNumber(cleanedInput: String): Boolean {
+        val normalized = normalizeArabic(cleanedInput).lowercase(Locale.ROOT)
+        val rawTokens = normalized.split(Regex("[\\s.,،؛:()\\-_/|]+")).filter { it.isNotBlank() }
+        if (rawTokens.size < 6) return false
+
+        val digitRuns = mutableListOf<String>()
+        val currentRun = StringBuilder()
+
+        fun flushRun() {
+            if (currentRun.isNotEmpty()) {
+                digitRuns.add(currentRun.toString())
+                currentRun.setLength(0)
+            }
+        }
+
+        for (tok in rawTokens) {
+            val mappedDigit = spokenDigitTokens[tok]
+            when {
+                mappedDigit != null -> currentRun.append(mappedDigit)
+                tok.all { it.isDigit() } -> currentRun.append(tok)
+                else -> flushRun()
+            }
+        }
+        flushRun()
+
+        return digitRuns.any { run ->
+            Regex("^(?:2130?|0)[567]\\d{8}$").matches(run)
+        }
+    }
+
+    private fun extractDecodedPayloads(rawText: String): List<String> {
+        val decodedList = mutableListOf<String>()
+
+        base64CandidateRegex.findAll(rawText).forEach { match ->
+            val token = match.value
+            if (token.length in 8..512 && token.length % 4 == 0) {
+                runCatching {
+                    val bytes = java.util.Base64.getDecoder().decode(token)
+                    decodePrintableUtf8(bytes)?.let { decodedList.add(it) }
+                }
+            }
+        }
+
+        spacedHexCandidateRegex.findAll(rawText).forEach { match ->
+            val hexClean = match.value.replace(Regex("0x|[\\s,:-]+", RegexOption.IGNORE_CASE), "")
+            if (hexClean.length >= 10 && hexClean.length % 2 == 0) {
+                decodeHexBytes(hexClean)?.let { decodedList.add(it) }
+            }
+        }
+
+        compactHexCandidateRegex.findAll(rawText).forEach { match ->
+            val hexClean = match.groupValues[1]
+            if (hexClean.length in 10..512 && hexClean.length % 2 == 0) {
+                decodeHexBytes(hexClean)?.let { decodedList.add(it) }
+            }
+        }
+
+        return decodedList.distinct()
+    }
+
+    private fun decodeHexBytes(hexClean: String): String? = runCatching {
+        val bytes = ByteArray(hexClean.length / 2) { i ->
+            hexClean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        decodePrintableUtf8(bytes)
+    }.getOrNull()
+
+    private fun decodePrintableUtf8(bytes: ByteArray): String? {
+        if (bytes.size < 4 || bytes.size > 512) return null
+        val text = bytes.toString(Charsets.UTF_8).trim()
+        if (text.length < 4 || text.contains('\uFFFD')) return null
+        val readableCount = text.count { it.isLetterOrDigit() || it.isWhitespace() || it in ".:/-_@" }
+        return if (readableCount >= (text.length * 0.75)) text else null
+    }
+
+    private fun reverseLongTokens(text: String): String {
+        val tokens = text.split(Regex("\\s+")).filter { it.length >= 4 }
+        return if (tokens.isEmpty()) "" else tokens.joinToString(" ") { it.reversed() }
     }
 
     internal fun normalizeArabic(input: String): String {
@@ -367,7 +563,7 @@ object TextModerationEngine {
     }
 
     internal fun normalizeLatin(input: String): String {
-        val noDiacritics = diacriticsRegex.replace(input.lowercase(Locale.ROOT), "")
+        val noDiacritics = diacriticsRegex.replace(foldHomoglyphsAndStripHidden(input).lowercase(Locale.ROOT), "")
         val cleaned = noDiacritics
             .replace('@', 'a')
             .replace('$', 's')
@@ -414,14 +610,25 @@ object TextModerationEngine {
         return builder.toString().trim()
     }
 
-    private fun findTermMatch(terms: List<String>, haystacks: List<String>): String? {
+    private fun findTermMatch(
+        terms: List<String>,
+        haystacks: List<String>,
+        stripHistorical: Boolean = false
+    ): String? {
         for (term in terms) {
             val normTerm = normalizeArabic(term)
             val normLatinTerm = normalizeLatin(term)
             val targets = listOf(normTerm, normLatinTerm).distinct().filter { it.isNotBlank() }
 
             for (haystack in haystacks) {
-                val filteredHaystack = removeWhitelistedWords(haystack)
+                var filteredHaystack = removeWhitelistedWords(haystack)
+                if (stripHistorical) {
+                    safeEducationalPhrases.forEach { phrase ->
+                        filteredHaystack = filteredHaystack
+                            .replace(normalizeArabic(phrase), " ")
+                            .replace(normalizeLatin(phrase), " ")
+                    }
+                }
                 for (target in targets) {
                     if (target.contains(" ")) {
                         if (filteredHaystack.contains(target)) {

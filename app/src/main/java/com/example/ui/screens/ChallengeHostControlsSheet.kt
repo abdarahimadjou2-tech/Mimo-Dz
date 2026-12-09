@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Block
@@ -25,26 +27,33 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,11 +97,14 @@ fun ChallengeHostControlsSheet(
     onToggleSpeakerMicMute: (uid: String, mute: Boolean) -> Unit,
     onDemoteSpeakerToViewer: (String) -> Unit,
     onKickParticipant: (String) -> Unit,
-    onDeleteRoom: () -> Unit
+    onDeleteRoom: () -> Unit,
+    onLaunchQuizRound: (question: String, options: List<String>, correctIndex: Int, durationSec: Long) -> Unit = { _, _, _, _ -> },
+    onAwardPoints: (uid: String, delta: Long) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
+    var showQuizDialog by remember { mutableStateOf(false) }
 
     val topicPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -209,6 +221,20 @@ fun ChallengeHostControlsSheet(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("إرسال نداء للعامة", maxLines = 1)
                         }
+                    }
+
+                    Button(
+                        onClick = { showQuizDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("host_launch_quiz_button")
+                    ) {
+                        Icon(Icons.Filled.Quiz, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("طرح سؤال مسابقة مباشر (موقوت + XP)", maxLines = 1)
                     }
                 }
             }
@@ -331,6 +357,18 @@ fun ChallengeHostControlsSheet(
                                 text = if (isSelfHost) "صاحب الغرفة" else if (isMuted) "مايك مكتوم" else "متحدث",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isMuted) DangerRed else MutedSlate
+                            )
+                        }
+                        IconButton(
+                            onClick = { onAwardPoints(uid, 5L) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("award_points_$uid")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.EmojiEvents,
+                                contentDescription = "منح +5 نقاط",
+                                tint = Color(0xFFD97706)
                             )
                         }
                         if (!isSelfHost) {
@@ -472,4 +510,130 @@ fun ChallengeHostControlsSheet(
             }
         )
     }
+
+    if (showQuizDialog) {
+        LaunchChallengeQuizDialog(
+            onDismiss = { showQuizDialog = false },
+            onLaunch = { q, opts, correctIdx, dur ->
+                onLaunchQuizRound(q, opts, correctIdx, dur)
+                showQuizDialog = false
+                onDismiss()
+            }
+        )
+    }
+}
+
+@Composable
+fun LaunchChallengeQuizDialog(
+    onDismiss: () -> Unit,
+    onLaunch: (question: String, options: List<String>, correctIndex: Int, durationSec: Long) -> Unit
+) {
+    var question by remember { mutableStateOf("") }
+    var opt1 by remember { mutableStateOf("") }
+    var opt2 by remember { mutableStateOf("") }
+    var opt3 by remember { mutableStateOf("") }
+    var opt4 by remember { mutableStateOf("") }
+    var correctIdx by remember { mutableIntStateOf(0) }
+    var durationSec by remember { mutableLongStateOf(60L) }
+
+    val cleanedOptions = listOf(opt1, opt2, opt3, opt4).map { it.trim() }.filter { it.isNotBlank() }
+    val valid = question.trim().length >= 3 && cleanedOptions.size >= 2
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "إطلاق سؤال مسابقة مباشر",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = { if (it.length <= 240) question = it },
+                    label = { Text("نص السؤال أو التمرين السريع") },
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quiz_question_input")
+                )
+
+                Text(
+                    text = "الخيارات (اختر الدائرة بجانب الإجابة الصحيحة):",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = SlateText
+                )
+
+                listOf(
+                    0 to (opt1 to { v: String -> if (v.length <= 90) opt1 = v }),
+                    1 to (opt2 to { v: String -> if (v.length <= 90) opt2 = v }),
+                    2 to (opt3 to { v: String -> if (v.length <= 90) opt3 = v }),
+                    3 to (opt4 to { v: String -> if (v.length <= 90) opt4 = v })
+                ).forEach { (idx, pair) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = correctIdx == idx,
+                            onClick = { correctIdx = idx }
+                        )
+                        OutlinedTextField(
+                            value = pair.first,
+                            onValueChange = pair.second,
+                            label = { Text("الخيار ${idx + 1}" + if (idx >= 2) " (اختياري)" else "") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "مدة الجولة:",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = SlateText
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(30L, 60L, 90L).forEach { sec ->
+                        FilterChip(
+                            selected = durationSec == sec,
+                            onClick = { durationSec = sec },
+                            label = { Text("${sec}ث") }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val rawOpts = listOf(opt1, opt2, opt3, opt4)
+                    val nonEmpty = mutableListOf<String>()
+                    var mappedCorrect = -1
+                    rawOpts.forEachIndexed { rawI, rawText ->
+                        val cleaned = rawText.trim()
+                        if (cleaned.isNotBlank()) {
+                            if (rawI == correctIdx) mappedCorrect = nonEmpty.size
+                            nonEmpty.add(cleaned)
+                        }
+                    }
+                    onLaunch(question, nonEmpty, mappedCorrect, durationSec)
+                },
+                enabled = valid,
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                modifier = Modifier.testTag("confirm_launch_quiz_button")
+            ) {
+                Text("إطلاق الجولة الآن")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        }
+    )
 }

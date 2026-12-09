@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,22 +23,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +68,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.AlgerianData
+import com.example.model.ChallengeDifficulty
 import com.example.model.ChallengeRoom
 import com.example.model.ChallengeRoomMode
 import com.example.model.Post
@@ -77,7 +88,57 @@ import com.example.ui.theme.RoyalBlueDark
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
 import com.example.ui.theme.UserAvatar
+import com.example.ui.theme.VerifiedGold
+import com.example.ui.theme.VerifiedGoldContainer
 import com.example.util.rememberAsyncBase64Bitmap
+
+private data class QuickArenaTemplate(
+    val id: String,
+    val title: String,
+    val subject: String,
+    val badge: String,
+    val difficulty: ChallengeDifficulty
+)
+
+private val QUICK_ARENA_TEMPLATES = listOf(
+    QuickArenaTemplate(
+        id = "math_rush",
+        title = "سباق الدوال والمتتاليات السريع",
+        subject = "رياضيات",
+        badge = "+30 XP • نخبة",
+        difficulty = ChallengeDifficulty.HARD
+    ),
+    QuickArenaTemplate(
+        id = "phys_olympiad",
+        title = "أولمبياد الميكانيك والكهرباء",
+        subject = "فيزياء",
+        badge = "+20 XP • متوسط",
+        difficulty = ChallengeDifficulty.MEDIUM
+    ),
+    QuickArenaTemplate(
+        id = "sci_quiz",
+        title = "تحدي الإنزيمات والاتصال العصبي",
+        subject = "علوم طبيعية",
+        badge = "+20 XP • متوسط",
+        difficulty = ChallengeDifficulty.MEDIUM
+    ),
+    QuickArenaTemplate(
+        id = "lang_debate",
+        title = "مراجعة سريعة للغات والأدب",
+        subject = "لغة عربية",
+        badge = "+10 XP • مبتدئ",
+        difficulty = ChallengeDifficulty.EASY
+    )
+)
+
+private fun arenaRankForPoints(points: Long): Triple<String, Long, Float> {
+    return when {
+        points >= 500L -> Triple("نخبة البكالوريا 🏆", 500L, 1f)
+        points >= 200L -> Triple("متفوق الساحة ⭐", 500L, ((points - 200L) / 300f).coerceIn(0f, 1f))
+        points >= 50L -> Triple("منافس نشط 🔥", 200L, ((points - 50L) / 150f).coerceIn(0f, 1f))
+        else -> Triple("مبتدئ الساحة 🚀", 50L, (points / 50f).coerceIn(0f, 1f))
+    }
+}
 
 @Composable
 fun ChallengesHubScreen(
@@ -92,7 +153,9 @@ fun ChallengesHubScreen(
         description: String,
         topicImageBase64: String,
         mode: ChallengeRoomMode,
-        allowSpectators: Boolean
+        allowSpectators: Boolean,
+        difficulty: String,
+        rewardPoints: Long
     ) -> Unit,
     onJoinByCode: (String) -> Unit,
     onOpenChallengeRoom: (String) -> Unit,
@@ -102,25 +165,69 @@ fun ChallengesHubScreen(
     var inviteCodeInput by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
     var createInitialMode by remember { mutableStateOf(ChallengeRoomMode.INVITE_CODE) }
+    var presetTitle by remember { mutableStateOf("") }
+    var presetSubject by remember { mutableStateOf("") }
+    var presetDifficulty by remember { mutableStateOf(ChallengeDifficulty.MEDIUM) }
+    var selectedSubjectFilter by remember { mutableStateOf("الكل") }
 
-    val myRooms = (myChallengesState as? UiState.Success)?.data.orEmpty()
-    val discoverPublicRooms = remember(publicChallengesState, currentUser.uid) {
+    val allMyRooms = (myChallengesState as? UiState.Success)?.data.orEmpty()
+    val allDiscoverPublicRooms = remember(publicChallengesState, currentUser.uid) {
         (publicChallengesState as? UiState.Success)?.data
             ?.filter { it.publicInvite && !it.isStopped() && currentUser.uid !in it.speakerIds }
             .orEmpty()
     }
 
+    val discoverPublicRooms = remember(allDiscoverPublicRooms, selectedSubjectFilter) {
+        if (selectedSubjectFilter == "الكل") allDiscoverPublicRooms
+        else allDiscoverPublicRooms.filter { it.subject == selectedSubjectFilter }
+    }
+
+    val myRooms = remember(allMyRooms, selectedSubjectFilter) {
+        if (selectedSubjectFilter == "الكل") allMyRooms
+        else allMyRooms.filter { it.subject == selectedSubjectFilter }
+    }
+
+    val topArenaLeaders = remember(allMyRooms, allDiscoverPublicRooms) {
+        val mergedScores = linkedMapOf<String, Pair<String, Long>>()
+        (allMyRooms + allDiscoverPublicRooms).forEach { room ->
+            room.scoreboard.forEach { (uid, pts) ->
+                if (pts > 0L) {
+                    val name = room.participantNames[uid].orEmpty().ifBlank {
+                        if (uid == room.hostId) room.hostName else "متنافس"
+                    }
+                    val prev = mergedScores[uid]?.second ?: 0L
+                    mergedScores[uid] = name to (prev + pts)
+                }
+            }
+        }
+        mergedScores.entries
+            .map { Triple(it.key, it.value.first, it.value.second) }
+            .sortedByDescending { it.third }
+            .take(3)
+    }
+
+    val subjectFilterOptions = remember {
+        listOf("الكل") + AlgerianData.subjects.take(8)
+    }
+
+    val (rankTitle, nextRankGoal, rankProgress) = remember(currentUser.studyPoints) {
+        arenaRankForPoints(currentUser.studyPoints)
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceBackground),
+            .background(SurfaceBackground)
+            .testTag("competition_arena_hub"),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Hero Create Challenge CTA Card
-        item(key = "challenges_hero_cta") {
+        // Arena Player Rank & XP Banner
+        item(key = "arena_rank_banner") {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("arena_player_rank_card"),
                 shape = RoundedCornerShape(18.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent)
@@ -137,34 +244,67 @@ fun ChallengesHubScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
                             color = Color.White.copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.GraphicEq,
+                                imageVector = Icons.Filled.EmojiEvents,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = Color(0xFFFDE68A),
                                 modifier = Modifier
-                                    .padding(8.dp)
-                                    .size(22.dp)
+                                    .padding(10.dp)
+                                    .size(24.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "تحديات الدراسة والغرف الصوتية المباشرة",
+                                text = "ساحة المنافسات والتحديات المباشرة",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White
                             )
                             Text(
-                                text = "شارك صورة موضوع، كبّر ودوّر الشاشة، وناقش زملاءك بالصوت والتعليقات",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.9f)
+                                text = "رتبتك: $rankTitle • ${currentUser.studyPoints} XP",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFFFDE68A)
                             )
                         }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "${allDiscoverPublicRooms.size + allMyRooms.size} غرفة",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { rankProgress },
+                            color = Color(0xFFFDE68A),
+                            trackColor = Color.White.copy(alpha = 0.22f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                        Text(
+                            text = if (currentUser.studyPoints >= 500L) {
+                                "بلغت أعلى رتبة في الساحة! واصل صدارة الترتيب مع زملائك."
+                            } else {
+                                "اكسب نقاط XP عبر الأسئلة الموقوتة والتحديات (الهدف التالي: $nextRankGoal XP)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
                     }
 
                     Row(
@@ -173,6 +313,9 @@ fun ChallengesHubScreen(
                     ) {
                         Button(
                             onClick = {
+                                presetTitle = ""
+                                presetSubject = ""
+                                presetDifficulty = ChallengeDifficulty.MEDIUM
                                 createInitialMode = ChallengeRoomMode.INVITE_CODE
                                 showCreateDialog = true
                             },
@@ -197,6 +340,9 @@ fun ChallengesHubScreen(
 
                         Button(
                             onClick = {
+                                presetTitle = ""
+                                presetSubject = ""
+                                presetDifficulty = ChallengeDifficulty.MEDIUM
                                 createInitialMode = ChallengeRoomMode.PUBLIC_CALL
                                 showCreateDialog = true
                             },
@@ -217,6 +363,152 @@ fun ChallengesHubScreen(
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Start Competition Templates
+        item(key = "quick_templates_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = VerifiedGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "قوالب منافسة سريعة (بنقرة واحدة)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = SlateText
+                    )
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(QUICK_ARENA_TEMPLATES, key = { it.id }) { tpl ->
+                        Surface(
+                            onClick = {
+                                presetTitle = tpl.title
+                                presetSubject = tpl.subject
+                                presetDifficulty = tpl.difficulty
+                                createInitialMode = ChallengeRoomMode.PUBLIC_CALL
+                                showCreateDialog = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = CardWhite,
+                            border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .width(200.dp)
+                                .testTag("arena_template_${tpl.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Surface(
+                                    color = VerifiedGoldContainer,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${tpl.subject} • ${tpl.badge}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFF92400E),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    text = tpl.title,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top Live Arena Podium Card
+        if (topArenaLeaders.isNotEmpty()) {
+            item(key = "arena_podium_card") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, VerifiedGold.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                        .testTag("arena_podium_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.EmojiEvents,
+                                contentDescription = null,
+                                tint = VerifiedGold,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "أبطال التحديات الآن",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SlateText
+                            )
+                        }
+                        topArenaLeaders.forEachIndexed { idx, (_, name, score) ->
+                            val medal = when (idx) {
+                                0 -> "🥇"
+                                1 -> "🥈"
+                                else -> "🥉"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (idx == 0) VerifiedGoldContainer.copy(alpha = 0.55f) else SurfaceBackground)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(text = medal, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = SlateText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    color = RoyalBlueContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "$score XP",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = RoyalBlue,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -289,6 +581,33 @@ fun ChallengesHubScreen(
             }
         }
 
+        // Subject Filter Chips
+        item(key = "arena_subject_filters") {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(subjectFilterOptions, key = { "subj_$it" }) { subj ->
+                    val selected = selectedSubjectFilter == subj
+                    FilterChip(
+                        selected = selected,
+                        onClick = { selectedSubjectFilter = subj },
+                        label = {
+                            Text(
+                                text = subj,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = RoyalBlueContainer,
+                            selectedLabelColor = RoyalBlue
+                        )
+                    )
+                }
+            }
+        }
+
         // Live Public Challenges section
         item(key = "public_challenges_header") {
             Row(
@@ -357,7 +676,7 @@ fun ChallengesHubScreen(
                                     color = SlateText
                                 )
                                 Text(
-                                    text = "ابدأ تحدياً جديداً الآن وأرسل نداءً عاماً لزملائك لحل تمرين معاً!",
+                                    text = "اختر قالباً سريعاً من الأعلى أو أنشئ غرفة جديدة وأطلق سؤالاً مباشراً!",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MutedSlate
                                 )
@@ -406,7 +725,7 @@ fun ChallengesHubScreen(
                             tint = RoyalBlue
                         )
                         Text(
-                            text = "لم تنضم أو تنشئ تحدياً بعد. أنشئ تحدياً واختر صورة الموضوع للمناقشة!",
+                            text = "لم تنضم أو تنشئ تحدياً بعد. ابدأ تحدياً وادعُ زملاءك بالرمز أو النداء العام!",
                             style = MaterialTheme.typography.bodySmall,
                             color = MutedSlate
                         )
@@ -436,10 +755,13 @@ fun ChallengesHubScreen(
             currentUser = currentUser,
             recentPostsWithImages = recentPostsWithImages,
             initialMode = createInitialMode,
+            initialTitle = presetTitle,
+            initialSubject = presetSubject,
+            initialDifficulty = presetDifficulty,
             isBusy = isBusy,
             onDismiss = { showCreateDialog = false },
-            onCreateChallenge = { title, subject, desc, img, mode, allowSpec ->
-                onCreateChallenge(title, subject, desc, img, mode, allowSpec)
+            onCreateChallenge = { title, subject, desc, img, mode, allowSpec, diff, pts ->
+                onCreateChallenge(title, subject, desc, img, mode, allowSpec, diff, pts)
                 showCreateDialog = false
             }
         )
@@ -453,6 +775,7 @@ private fun PublicChallengeCard(
     onWatchSpectator: () -> Unit
 ) {
     val thumbBitmap = rememberAsyncBase64Bitmap(room.topicImageBase64)
+    val diff = room.difficultyEnum()
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -501,6 +824,42 @@ private fun PublicChallengeCard(
                         color = EmeraldGreen,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = VerifiedGoldContainer,
+                    shape = RoundedCornerShape(7.dp)
+                ) {
+                    Text(
+                        text = "${diff.labelAr}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color(0xFF92400E),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+                if (room.hasActiveQuiz()) {
+                    Surface(
+                        color = RoyalBlueContainer,
+                        shape = RoundedCornerShape(7.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.Quiz, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(13.dp))
+                            Text(
+                                text = "جولة سؤال #${room.roundNumber.coerceAtLeast(1L)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = RoyalBlue
+                            )
+                        }
+                    }
                 }
             }
 
@@ -637,7 +996,7 @@ private fun MyChallengeRoomCard(
                     }
                 }
                 Text(
-                    text = "${room.subject} • ${if (isHost) "أنت صاحب الغرفة" else room.hostName} • ${room.speakerIds.size} متحدث • ${room.viewerIds.size} مشاهد",
+                    text = "${room.subject} • ${room.rewardPoints} XP • ${room.speakerIds.size} متحدث • ${room.viewerIds.size} مشاهد",
                     style = MaterialTheme.typography.labelSmall,
                     color = MutedSlate,
                     maxLines = 1,
@@ -671,3 +1030,4 @@ private fun MyChallengeRoomCard(
         }
     }
 }
+

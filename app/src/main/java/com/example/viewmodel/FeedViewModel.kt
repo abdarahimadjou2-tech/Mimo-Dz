@@ -393,7 +393,7 @@ class FeedViewModel(
                     pollOptions = pollOptions,
                     pollCorrectIndex = pollCorrectIndex
                 )
-                res.onSuccess {
+                res.onSuccess { createdPostId ->
                     _actionMessage.value = if (reelPost && uploadedVideoUrl.isNotBlank()) {
                         "تم نشر فيديو الريلز بنجاح 🎬"
                     } else if (uploadedVideoUrl.isNotBlank()) {
@@ -402,6 +402,25 @@ class FeedViewModel(
                         "تم نشر مشاركتك بنجاح"
                     }
                     onDone()
+
+                    if (videoFile == null && imageBase64.isBlank() && imagesBase64.isEmpty()) {
+                        val combinedText = listOf(title, content, pollQuestion, pollOptions.joinToString("\n"))
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n")
+                        if (combinedText.isNotBlank()) {
+                            viewModelScope.launch {
+                                val verdict = repository.moderation().moderateTextAsyncWithGemini(
+                                    sender = author,
+                                    sourceLocation = ModerationSourceLocation.POST,
+                                    textContent = combinedText
+                                )
+                                if (!verdict.safe && !verdict.isServiceFailure) {
+                                    repository.deletePost(createdPostId)
+                                    _actionMessage.value = "تم حذف المنشور تلقائياً لمخالفة المعايير: ${verdict.reason}"
+                                }
+                            }
+                        }
+                    }
                 }.onFailure { err ->
                     if (err is QueuedForModerationNotice) onDone()
                     _actionMessage.value = err.localizedMessage ?: "تعذر النشر"

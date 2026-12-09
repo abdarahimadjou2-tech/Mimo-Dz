@@ -151,6 +151,8 @@ class ChallengeViewModel(
         topicImageBase64: String,
         mode: ChallengeRoomMode,
         allowSpectators: Boolean,
+        difficulty: String = com.example.model.ChallengeDifficulty.MEDIUM.name,
+        rewardPoints: Long = 20L,
         onCreated: (ChallengeRoom) -> Unit
     ) {
         if (_busyAction.value) return
@@ -163,7 +165,9 @@ class ChallengeViewModel(
                 description = description,
                 topicImageBase64 = topicImageBase64,
                 mode = mode,
-                allowSpectators = allowSpectators
+                allowSpectators = allowSpectators,
+                difficulty = difficulty,
+                rewardPoints = rewardPoints
             )
             _busyAction.value = false
             res.onSuccess { room ->
@@ -420,6 +424,60 @@ class ChallengeViewModel(
         viewModelScope.launch {
             repository.toggleChallengeMessageReaction(roomId, message, emoji)
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر تحديث التفاعل" }
+        }
+    }
+
+    fun launchQuizRound(
+        room: ChallengeRoom,
+        host: UserProfile,
+        question: String,
+        options: List<String>,
+        correctOptionIndex: Int,
+        durationSec: Long = 60L,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.launchQuizRound(room, host, question, options, correctOptionIndex, durationSec)
+                .onSuccess {
+                    _statusMessage.value = "تم إطلاق الجولة #${room.roundNumber + 1L} بنجاح!"
+                    onDone()
+                }
+                .onFailure {
+                    _statusMessage.value = it.localizedMessage ?: "تعذر إطلاق جولة المسابقة"
+                }
+        }
+    }
+
+    fun submitQuizAnswer(
+        room: ChallengeRoom,
+        optionIndex: Int,
+        user: UserProfile
+    ) {
+        viewModelScope.launch {
+            repository.submitQuizAnswer(room, optionIndex, user)
+                .onSuccess { isCorrect ->
+                    _statusMessage.value = when {
+                        room.correctOptionIndex < 0 -> "تم تسجيل تصويتك (+5 XP)"
+                        isCorrect -> "إجابة صحيحة! أحسنت (+${room.rewardPoints} XP)"
+                        else -> "إجابة مسجلة! واصل المحاولة (+2 XP للمشاركة)"
+                    }
+                }
+                .onFailure {
+                    _statusMessage.value = it.localizedMessage ?: "تعذر تسجيل الإجابة"
+                }
+        }
+    }
+
+    fun awardParticipantPoints(room: ChallengeRoom, targetUid: String, delta: Long) {
+        viewModelScope.launch {
+            repository.awardParticipantPoints(room, targetUid, delta)
+                .onSuccess {
+                    val name = room.participantNames[targetUid].orEmpty().ifBlank { "المشارك" }
+                    _statusMessage.value = "تم منح $name +$delta نقطة تشجيعية"
+                }
+                .onFailure {
+                    _statusMessage.value = it.localizedMessage ?: "تعذر منح النقاط"
+                }
         }
     }
 

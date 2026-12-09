@@ -242,7 +242,7 @@ service cloud.firestore {
              isValidId(data.actorId) &&
              isValidString(data.actorName, 1, 90) &&
              (!('actorAvatarBase64' in data) || isValidString(data.actorAvatarBase64, 0, 160000)) &&
-             data.type in ['LIKE', 'COMMENT', 'FOLLOW', 'ROOM_INVITE', 'CHALLENGE_INVITE'] &&
+             data.type in ['LIKE', 'COMMENT', 'FOLLOW', 'ROOM_INVITE', 'CHALLENGE_INVITE', 'MESSAGE', 'NEW_POST'] &&
              isValidString(data.message, 1, 300) &&
              (!('referenceId' in data) || isValidString(data.referenceId, 0, 128)) &&
              data.read is bool &&
@@ -1240,6 +1240,8 @@ service cloud.firestore {
              data.publicInvite is bool &&
              data.allowSpectators is bool &&
              data.status in ['ACTIVE', 'STOPPED'] &&
+             (!('difficulty' in data) || data.difficulty in ['EASY', 'MEDIUM', 'HARD']) &&
+             (!('rewardPoints' in data) || (data.rewardPoints is int && data.rewardPoints >= 5 && data.rewardPoints <= 100)) &&
              data.micLockedAll is bool &&
              (!('activeSpeakerUid' in data) || isValidString(data.activeSpeakerUid, 0, 128)) &&
              (!('activeSpeakerName' in data) || isValidString(data.activeSpeakerName, 0, 90)) &&
@@ -1250,6 +1252,13 @@ service cloud.firestore {
              data.kickedIds is list && data.kickedIds.size() <= 200 &&
              (!('participantNames' in data) || (data.participantNames is map && data.participantNames.size() <= 250)) &&
              (!('participantVerified' in data) || (data.participantVerified is map && data.participantVerified.size() <= 250)) &&
+             (!('scoreboard' in data) || (data.scoreboard is map && data.scoreboard.size() <= 250)) &&
+             (!('activeQuestion' in data) || isValidString(data.activeQuestion, 0, 240)) &&
+             (!('quizOptions' in data) || (data.quizOptions is list && data.quizOptions.size() <= 4)) &&
+             (!('correctOptionIndex' in data) || (data.correctOptionIndex is int && data.correctOptionIndex >= -1 && data.correctOptionIndex <= 3)) &&
+             (!('quizAnswers' in data) || (data.quizAnswers is map && data.quizAnswers.size() <= 250)) &&
+             (!('roundEndsAtMs' in data) || (data.roundEndsAtMs is int && data.roundEndsAtMs >= 0)) &&
+             (!('roundNumber' in data) || (data.roundNumber is int && data.roundNumber >= 0 && data.roundNumber <= 10000)) &&
              (!('broadcastSentAtMs' in data) || (data.broadcastSentAtMs is int && data.broadcastSentAtMs >= 0)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -1316,38 +1325,50 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(inviteCode) && (existing().hostId == request.auth.uid || isAdmin());
     }
 
-    function canChallengeJoinOrWatch(inc, ex, changed, uid) {
-      let namesOk = !('participantNames' in inc) || !('participantNames' in ex) || inc.participantNames.diff(ex.participantNames).affectedKeys().hasOnly([uid]);
-      let verifiedOk = !('participantVerified' in inc) || !('participantVerified' in ex) || inc.participantVerified.diff(ex.participantVerified).affectedKeys().hasOnly([uid]);
-      return isNotSuspended() && namesOk && verifiedOk && (
+    function canChallengeJoinOrWatch(inc, ex, uid) {
+      return isNotSuspended() &&
+             ex.status == 'ACTIVE' &&
+             !(uid in ex.kickedIds) &&
+             inc.updatedAt is timestamp && inc.updatedAt <= request.time &&
+             inc.diff(ex).affectedKeys().hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt']) &&
+             (!('participantNames' in inc) || (inc.participantNames is map && inc.participantNames.size() <= 250 && (!('participantNames' in ex) || inc.participantNames.diff(ex.participantNames).affectedKeys().hasOnly([uid])))) &&
+             (!('participantVerified' in inc) || (inc.participantVerified is map && inc.participantVerified.size() <= 250 && (!('participantVerified' in ex) || inc.participantVerified.diff(ex.participantVerified).affectedKeys().hasOnly([uid])))) && (
         // 2. Peer joins via Invite Code as speaker
         (ex.mode == 'INVITE_CODE' &&
+         inc.viewerIds == ex.viewerIds &&
+         inc.requestSpeakerIds == ex.requestSpeakerIds &&
          ex.speakerIds.size() < 12 &&
+         inc.speakerIds is list && inc.speakerIds.size() <= 12 &&
          (uid in inc.speakerIds) &&
          inc.speakerIds.hasAll(ex.speakerIds) &&
-         inc.speakerIds.size() <= ex.speakerIds.size() + 1 &&
-         changed.hasOnly(['speakerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+         inc.speakerIds.size() <= ex.speakerIds.size() + 1) ||
         // 3. Peer accepts public call / joins PUBLIC_CALL room as speaker (up to 8)
         (ex.publicInvite == true &&
          ex.speakerIds.size() < 8 &&
+         inc.speakerIds is list && inc.speakerIds.size() <= 12 &&
          (uid in inc.speakerIds) &&
          inc.speakerIds.hasAll(ex.speakerIds) &&
          inc.speakerIds.size() <= ex.speakerIds.size() + 1 &&
          !(uid in inc.viewerIds) &&
          !(uid in inc.requestSpeakerIds) &&
-         changed.hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+         ex.viewerIds.hasAll(inc.viewerIds) &&
+         ex.requestSpeakerIds.hasAll(inc.requestSpeakerIds)) ||
         // 4. User enters a public room as Spectator / Viewer
         (ex.publicInvite == true &&
          ex.allowSpectators == true &&
+         inc.speakerIds == ex.speakerIds &&
+         inc.requestSpeakerIds == ex.requestSpeakerIds &&
          !(uid in ex.speakerIds) &&
          ex.viewerIds.size() < 200 &&
+         inc.viewerIds is list && inc.viewerIds.size() <= 200 &&
          (uid in inc.viewerIds) &&
          inc.viewerIds.hasAll(ex.viewerIds) &&
-         inc.viewerIds.size() <= ex.viewerIds.size() + 1 &&
-         changed.hasOnly(['viewerIds', 'participantNames', 'participantVerified', 'updatedAt'])) ||
+         inc.viewerIds.size() <= ex.viewerIds.size() + 1) ||
         // 5. Spectator submits or cancels stage speak request
         (!(uid in ex.speakerIds) &&
-         changed.hasOnly(['requestSpeakerIds', 'participantNames', 'participantVerified', 'updatedAt']) && (
+         inc.speakerIds == ex.speakerIds &&
+         inc.viewerIds == ex.viewerIds &&
+         inc.requestSpeakerIds is list && inc.requestSpeakerIds.size() <= 50 && (
            (!(uid in ex.requestSpeakerIds) &&
             (uid in inc.requestSpeakerIds) &&
             ex.requestSpeakerIds.size() < 50 &&
@@ -1361,40 +1382,83 @@ service cloud.firestore {
       );
     }
 
-    function canChallengeParticipantLeave(inc, ex, changed, uid) {
+    function canChallengeParticipantLeave(inc, ex, uid) {
       return uid != ex.hostId &&
-             changed.hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
-             !(uid in inc.speakerIds) &&
-             !(uid in inc.viewerIds) &&
-             !(uid in inc.requestSpeakerIds) &&
+             (!(uid in inc.speakerIds) && !(uid in inc.viewerIds) && !(uid in inc.requestSpeakerIds)) &&
+             inc.updatedAt is timestamp && inc.updatedAt <= request.time &&
+             inc.diff(ex).affectedKeys().hasOnly(['speakerIds', 'viewerIds', 'requestSpeakerIds', 'activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
+             inc.speakerIds is list && inc.speakerIds.size() >= 1 &&
+             inc.viewerIds is list &&
+             inc.requestSpeakerIds is list &&
              ex.speakerIds.hasAll(inc.speakerIds) &&
              ex.viewerIds.hasAll(inc.viewerIds) &&
              ex.requestSpeakerIds.hasAll(inc.requestSpeakerIds) &&
              (inc.activeSpeakerUid == ex.activeSpeakerUid || (ex.activeSpeakerUid == uid && inc.activeSpeakerUid == '' && inc.activeSpeakerName == ''));
     }
 
-    function canUpdateChallengeRoom() {
-      let inc = request.resource.data;
-      let ex = resource.data;
-      let changed = inc.diff(ex).affectedKeys();
-      let uid = request.auth.uid;
-      return inc.hostId == ex.hostId &&
-             inc.inviteCode == ex.inviteCode &&
-             inc.createdAt == ex.createdAt &&
-             isValidChallengeRoom(inc) && (
-               ((uid == ex.hostId || isAdmin()) &&
-                changed.hasOnly(['title', 'description', 'topicImageBase64', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'broadcastSentAtMs', 'updatedAt'])) ||
-               (ex.status == 'ACTIVE' &&
-                !(uid in ex.kickedIds) && (
-                  ((uid in ex.speakerIds) &&
-                   !ex.micLockedAll &&
-                   !(uid in ex.mutedSpeakerIds) &&
-                   changed.hasOnly(['activeSpeakerUid', 'activeSpeakerName', 'updatedAt']) &&
-                   (inc.activeSpeakerUid == uid || ((ex.activeSpeakerUid == uid || ex.activeSpeakerUid == '') && inc.activeSpeakerUid == ''))) ||
-                  canChallengeJoinOrWatch(inc, ex, changed, uid)
-                )) ||
-               canChallengeParticipantLeave(inc, ex, changed, uid)
-             );
+    function canHostUpdateChallengeRoom() {
+      return request.resource.data.hostId == resource.data.hostId &&
+             request.resource.data.inviteCode == resource.data.inviteCode &&
+             request.resource.data.createdAt == resource.data.createdAt &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'description', 'topicImageBase64', 'mode', 'publicInvite', 'allowSpectators', 'status', 'difficulty', 'rewardPoints', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'scoreboard', 'activeQuestion', 'quizOptions', 'correctOptionIndex', 'quizAnswers', 'roundEndsAtMs', 'roundNumber', 'broadcastSentAtMs', 'updatedAt']) &&
+             isValidChallengeRoom(request.resource.data);
+    }
+
+    function canStageUpdateChallengeRoom() {
+      return (resource.data.status == 'ACTIVE' &&
+              !(request.auth.uid in resource.data.kickedIds) &&
+              (request.auth.uid in resource.data.speakerIds) &&
+              !resource.data.micLockedAll &&
+              !(request.auth.uid in resource.data.mutedSpeakerIds) &&
+              request.resource.data.activeSpeakerUid != resource.data.activeSpeakerUid &&
+              request.resource.data.updatedAt is timestamp && request.resource.data.updatedAt <= request.time &&
+              isValidString(request.resource.data.activeSpeakerUid, 0, 128) &&
+              isValidString(request.resource.data.activeSpeakerName, 0, 90) &&
+              (request.resource.data.activeSpeakerUid == request.auth.uid || ((resource.data.activeSpeakerUid == request.auth.uid || resource.data.activeSpeakerUid == '') && request.resource.data.activeSpeakerUid == '')) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeSpeakerUid', 'activeSpeakerName', 'updatedAt'])) ||
+             canChallengeJoinOrWatch(request.resource.data, resource.data, request.auth.uid) ||
+             canChallengeParticipantLeave(request.resource.data, resource.data, request.auth.uid);
+    }
+
+    function canQuizAnswerChallengeRoom() {
+      return resource.data.status == 'ACTIVE' &&
+             !(request.auth.uid in resource.data.kickedIds) &&
+             (request.auth.uid in resource.data.speakerIds || request.auth.uid in resource.data.viewerIds) &&
+             request.resource.data.updatedAt is timestamp &&
+             request.resource.data.updatedAt <= request.time &&
+             'activeQuestion' in resource.data &&
+             resource.data.activeQuestion is string &&
+             resource.data.activeQuestion.size() >= 3 &&
+             'quizOptions' in resource.data &&
+             resource.data.quizOptions is list &&
+             resource.data.quizOptions.size() >= 2 &&
+             'quizAnswers' in request.resource.data &&
+             request.resource.data.quizAnswers is map &&
+             request.resource.data.quizAnswers.size() <= 250 &&
+             (!('quizAnswers' in resource.data)
+               ? request.resource.data.quizAnswers.keys().hasOnly([request.auth.uid])
+               : (!(request.auth.uid in resource.data.quizAnswers) && request.resource.data.quizAnswers.diff(resource.data.quizAnswers).affectedKeys().hasOnly([request.auth.uid]))) &&
+             request.resource.data.quizAnswers[request.auth.uid] is int &&
+             request.resource.data.quizAnswers[request.auth.uid] >= 0 &&
+             request.resource.data.quizAnswers[request.auth.uid] < resource.data.quizOptions.size() &&
+             (
+               (!('scoreboard' in resource.data) && !('scoreboard' in request.resource.data)) ||
+               ('scoreboard' in resource.data && request.resource.data.scoreboard == resource.data.scoreboard) ||
+               (
+                 'scoreboard' in request.resource.data &&
+                 request.resource.data.scoreboard is map &&
+                 request.resource.data.scoreboard.size() <= 250 &&
+                 (!('scoreboard' in resource.data)
+                   ? request.resource.data.scoreboard.keys().hasOnly([request.auth.uid])
+                   : request.resource.data.scoreboard.diff(resource.data.scoreboard).affectedKeys().hasOnly([request.auth.uid])) &&
+                 request.resource.data.scoreboard[request.auth.uid] is int &&
+                 request.resource.data.scoreboard[request.auth.uid] >= (('scoreboard' in resource.data && request.auth.uid in resource.data.scoreboard) ? resource.data.scoreboard[request.auth.uid] : 0) &&
+                 request.resource.data.scoreboard[request.auth.uid] <= (('scoreboard' in resource.data && request.auth.uid in resource.data.scoreboard) ? resource.data.scoreboard[request.auth.uid] : 0) + (('rewardPoints' in resource.data) ? resource.data.rewardPoints : 50)
+               )
+             ) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quizAnswers', 'scoreboard', 'updatedAt']) &&
+             isNotSuspended() &&
+             !isMessagingRestricted(request.auth.uid);
     }
 
     match /challenge_rooms/{roomId} {
@@ -1425,10 +1489,12 @@ service cloud.firestore {
                        isNotSuspended() &&
                        !isMessagingRestricted(request.auth.uid) &&
                        incoming().keys().hasAll(['hostId', 'hostName', 'hostVerifiedTeacher', 'title', 'subject', 'inviteCode', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['hostId', 'hostName', 'hostAvatarBase64', 'hostVerifiedTeacher', 'title', 'subject', 'cohortKey', 'description', 'topicImageBase64', 'inviteCode', 'mode', 'publicInvite', 'allowSpectators', 'status', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'broadcastSentAtMs', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['hostId', 'hostName', 'hostAvatarBase64', 'hostVerifiedTeacher', 'title', 'subject', 'cohortKey', 'description', 'topicImageBase64', 'inviteCode', 'mode', 'publicInvite', 'allowSpectators', 'status', 'difficulty', 'rewardPoints', 'micLockedAll', 'activeSpeakerUid', 'activeSpeakerName', 'speakerIds', 'viewerIds', 'requestSpeakerIds', 'mutedSpeakerIds', 'kickedIds', 'participantNames', 'participantVerified', 'scoreboard', 'activeQuestion', 'quizOptions', 'correctOptionIndex', 'quizAnswers', 'roundEndsAtMs', 'roundNumber', 'broadcastSentAtMs', 'createdAt', 'updatedAt']) &&
                        isValidChallengeRoom(incoming());
 
-      allow update: if isSignedIn() && isValidId(roomId) && canUpdateChallengeRoom();
+      allow update: if isSignedIn() && isValidId(roomId) && (request.auth.uid == resource.data.hostId || isAdmin()) && canHostUpdateChallengeRoom();
+      allow update: if isSignedIn() && isValidId(roomId) && 'quizAnswers' in request.resource.data && (!('quizAnswers' in resource.data) || request.resource.data.quizAnswers != resource.data.quizAnswers) && canQuizAnswerChallengeRoom();
+      allow update: if isSignedIn() && isValidId(roomId) && canStageUpdateChallengeRoom();
 
       allow delete: if isSignedIn() && isValidId(roomId) && (existing().hostId == request.auth.uid || isAdmin());
 

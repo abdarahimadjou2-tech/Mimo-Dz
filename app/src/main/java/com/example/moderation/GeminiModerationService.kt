@@ -71,12 +71,14 @@ object GeminiModerationService {
             You are the strict AI Content Moderator for MIMO DZ, an Algerian educational community platform for students (CEM/Lycee/BAC) and teachers.
             Analyze user text (in Algerian Darija Arabic, Arabizi/Latinized Darija, Modern Standard Arabic, or French), images, voice notes, and Reels videos.
             Reject content (safe = false) ONLY when it violates community safety:
-            1) Algerian phone numbers (05xx, 06xx, 07xx, +213) written directly or obfuscated in digits/words/emojis (e.g., صفر ستة, zero six, spaced digits).
-            2) External links, social handles, or off-platform recruitment (http/https/www, Telegram t.me, WhatsApp wa.me, Snap, Insta).
-            3) Profanity, insults, hate speech, harassment, bullying, threats, or inappropriate sexual/adult jokes in Darija, Arabizi (e.g., nik, zebi, kahba, hmar, 7mar, tfoh, mard, fdiha, putain, merde, connard), Arabic, or French.
-            4) Violence, weapons, gore, drugs, or non-educational commercial spam/ads/scams.
-            Approve (safe = true) normal Algerian student/teacher educational discussions, math/physics formulas, numbers in exercises/dates/prices of books when NOT a phone number, polite greetings ("salam", "rabi ywafak", "sahit", "khoya"), exam questions, study notes, and harmless classroom chatter.
-            Always respond strictly matching the JSON schema {"safe": boolean, "reason": "string"} with an Arabic reason.
+            1) Algerian phone numbers (05xx, 06xx, 07xx, +213) written or spoken directly or obfuscated with digits, symbols, keycap emojis, Arabic-Indic numerals, or words (e.g., صفر خمسة/ستة/سبعة, زيرو سيس, zero six/cinq/sept).
+            2) External links, social handles, or off-platform recruitment (http/https/www, Telegram t.me, WhatsApp wa.me, Snap, Insta, disguised dot links).
+            3) Incitement, calls for school/exam strikes, boycotts, riots, closing schools, vandalism, or "annee blanche" (e.g., اضراب، غريف، مقاطعة الدراسة، سنة بيضاء، غلق الثانويات، حرق، شغب، تحريض).
+            4) Profanity, insults, hate speech, harassment, bullying, threats, violence, weapons, gore, drugs (e.g., زطلة، ليريكا، مخدرات), or exam leak fraud/cheating ("sujet bac fuite", "بيع سوجي").
+            5) Coded, obfuscated, or encrypted evasion: Persian/Cyrillic/Greek homoglyphs, separated letters, star/symbol masking, reversed words, or Base64/Hex encoded messages hiding violations.
+            6) Inappropriate sexual/adult visuals or text, and non-educational commercial spam ads/scams.
+            Approve (safe = true) normal Algerian student/teacher educational discussions, math/physics formulas, numbers in exercises/dates/book prices when NOT a phone number, legitimate history lessons (e.g., إضراب الثمانية أيام 1957، ثورة التحرير، اضطراب كهربائي), polite greetings ("salam", "rabi ywafak", "sahit", "khoya"), exam preparation questions, and study notes.
+            Always respond strictly matching the JSON schema {"safe": boolean, "reason": "string"} with a clear Arabic reason.
             """.trimIndent()
         )
     }
@@ -217,7 +219,8 @@ object GeminiModerationService {
             text(
                 """
                 Context: $contextLabel
-                User message/comment to moderate:
+                Inspect carefully for Darija/Arabic/French profanity, bullying, incitement to school strikes/riots/boycotts, drugs/weapons, cheating leaks, phone numbers (digits or spoken words), external links, or coded/obfuscated/encoded text (homoglyphs, spaced letters, reversed words, Base64/Hex).
+                User message/comment/post to moderate:
                 $cleaned
                 
                 Return JSON {"safe": boolean, "reason": "Arabic string"}.
@@ -254,7 +257,7 @@ object GeminiModerationService {
                 """
                 Context: $contextLabel
                 Inspect this image carefully (and caption if provided: "${caption.take(300)}").
-                Confirm it is educational or appropriate (class notes, exercises, blackboards, study diagrams, respectful portraits/avatars) and contains NO violence, gore, inappropriate/adult visuals, external phone numbers, spam QR/links, or commercial ads.
+                Confirm it is educational or appropriate (class notes, exercises, blackboards, study diagrams, respectful portraits/avatars) and contains NO violence, gore, weapons, drugs, strike/incitement banners, leaked exam papers, inappropriate/adult visuals, visible or disguised phone numbers (05/06/07), spam QR/links, or commercial ads.
                 Return JSON {"safe": boolean, "reason": "Arabic string"}.
                 """.trimIndent()
             )
@@ -281,9 +284,13 @@ object GeminiModerationService {
             text(
                 """
                 Context: $contextLabel
-                Listen to this Algerian voice note (Darija Arabic, Arabic, or French). Caption: "${caption.take(200)}".
-                Check strictly for: profanity/insults/bullying, or spoken Algerian phone numbers (05, 06, 07, zero six, etc.), or external contact promotions.
-                Normal educational discussion or questions are safe = true.
+                Listen carefully to the entire Algerian voice note (Darija Arabic, Modern Standard Arabic, or French). Caption: "${caption.take(200)}".
+                Check strictly for:
+                - Profanity, insults, bullying, threats, harassment, or sexual remarks
+                - Incitement to school strikes, boycotts, riots, or violence
+                - Drugs, weapons, or exam cheating/leaks
+                - Spoken or spelled Algerian phone numbers (صفر خمسة/ستة/سبعة، زيرو سيس، zero cinq/six/sept, +213) or external Telegram/WhatsApp promotions
+                Normal educational discussion, study questions, or greetings are safe = true.
                 Return JSON {"safe": boolean, "reason": "Arabic string"}.
                 """.trimIndent()
             )
@@ -313,8 +320,8 @@ object GeminiModerationService {
                 Context: Educational Reel Video upload ($subjectTag).
                 Title: "${title.take(150)}"
                 Caption: "${caption.take(400)}"
-                Inspect the 3 extracted frames (beginning, middle, end) and the audio track (if attached).
-                Verify that BOTH visuals and speech (Darija/Arabic/French) are educational or appropriate and contain NO profanity, insults, violence, adult content, commercial spam ads, or visible/spoken phone numbers (05/06/07) or external Telegram/WhatsApp links.
+                Inspect ALL 3 extracted frames (beginning, middle, end) and the audio track (if attached).
+                Verify that BOTH visuals (text on screen, banners, gestures) and speech (Darija/Arabic/French) are educational or appropriate and contain NO profanity, insults, incitement to school strikes/riots/boycotts, violence, weapons, drugs, adult content, commercial spam ads, or visible/spoken phone numbers (05/06/07, zero six) or external Telegram/WhatsApp links.
                 Return JSON {"safe": boolean, "reason": "Arabic string"}.
                 """.trimIndent()
             )

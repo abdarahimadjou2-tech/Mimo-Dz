@@ -815,7 +815,7 @@ class FirestoreRepository(
         pollQuestion: String = "",
         pollOptions: List<String> = emptyList(),
         pollCorrectIndex: Int = -1
-    ): Result<Unit> {
+    ): Result<String> {
         var docPath = "posts"
         return try {
             val uid = requireUserId()
@@ -826,6 +826,9 @@ class FirestoreRepository(
             val cleanVideoUrl = videoUrl.trim().take(2048)
             val cleanVideoThumb = videoThumbnailBase64.trim().take(180_000)
             val resolvedCohort = targetCohortKey.trim().ifBlank { author.cohortKey }
+            val cleanPollQuestion = pollQuestion.trim().take(240)
+            val cleanPollOptions = pollOptions.map { it.trim().take(100) }.filter { it.isNotBlank() }.take(4)
+            val hasValidPoll = cleanPollQuestion.isNotBlank() && cleanPollOptions.size >= 2
             require(cleanContent.isNotEmpty() || cleanVideoUrl.isNotEmpty()) { "لا يمكن نشر منشور فارغ" }
 
             val normalizedImages = imagesBase64
@@ -839,11 +842,23 @@ class FirestoreRepository(
             }
             val primaryImage = normalizedImages.firstOrNull().orEmpty()
 
+            val fullModeratedText = buildString {
+                append(cleanTitle)
+                append('\n')
+                append(cleanContent)
+                if (cleanPollQuestion.isNotBlank()) {
+                    append('\n').append(cleanPollQuestion)
+                }
+                if (cleanPollOptions.isNotEmpty()) {
+                    append('\n').append(cleanPollOptions.joinToString("\n"))
+                }
+            }.trim()
+
             when (val gate = moderationRepo.evaluateAndEnforce(
                 sender = author,
                 sourceLocation = ModerationSourceLocation.POST,
                 targetParentId = resolvedCohort,
-                textContent = "$cleanTitle\n$cleanContent",
+                textContent = fullModeratedText,
                 imageBase64 = primaryImage,
                 extraImagesBase64 = normalizedImages.drop(1)
             )) {
@@ -853,10 +868,6 @@ class FirestoreRepository(
                     return Result.failure(QueuedForModerationNotice(gate.noticeAr))
                 ModerationGateOutcome.Approved -> Unit
             }
-
-            val cleanPollQuestion = pollQuestion.trim().take(240)
-            val cleanPollOptions = pollOptions.map { it.trim().take(100) }.filter { it.isNotBlank() }.take(4)
-            val hasValidPoll = cleanPollQuestion.isNotBlank() && cleanPollOptions.size >= 2
 
             val postRef = db.collection("posts").document()
             docPath = postRef.path
@@ -934,7 +945,48 @@ class FirestoreRepository(
                 )
             )
             batch.commit().await()
-            Result.success(Unit)
+
+            runCatching {
+                val followersSnap = db.collection("follows")
+                    .whereEqualTo("targetId", uid)
+                    .limit(25)
+                    .get()
+                    .await()
+                val followerIds = followersSnap.documents
+                    .mapNotNull { it.getString("followerId") }
+                    .filter { it.isNotBlank() && it != uid }
+                    .distinct()
+                if (followerIds.isNotEmpty()) {
+                    val subjectLabel = subjectTag.ifBlank { "عام" }.take(40)
+                    val summary = when {
+                        reelPost -> "نشر ${author.fullName} ريلز تعليمي جديد في $subjectLabel"
+                        cleanTitle.isNotBlank() -> "نشر ${author.fullName} منشوراً جديداً في $subjectLabel: ${cleanTitle.take(90)}"
+                        else -> "نشر ${author.fullName} منشوراً جديداً في $subjectLabel: ${cleanContent.take(90)}"
+                    }.take(300)
+                    val notifBatch = db.batch()
+                    followerIds.forEach { followerId ->
+                        val notifRef = db.collection("users").document(followerId)
+                            .collection("notifications").document()
+                        val notifPayload = mutableMapOf<String, Any>(
+                            "targetUserId" to followerId,
+                            "actorId" to uid,
+                            "actorName" to author.fullName.ifBlank { "مستخدم" }.take(90),
+                            "type" to NotificationType.NEW_POST.name,
+                            "message" to summary,
+                            "referenceId" to postRef.id,
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                        if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 160_000) {
+                            notifPayload["actorAvatarBase64"] = author.avatarBase64
+                        }
+                        notifBatch.set(notifRef, notifPayload)
+                    }
+                    notifBatch.commit().await()
+                }
+            }
+
+            Result.success(postRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2279,6 +2331,24 @@ class FirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
+            if (resolvedPeerUid.isNotBlank() && resolvedPeerUid != uid) {
+                val notifRef = db.collection("users").document(resolvedPeerUid)
+                    .collection("notifications").document()
+                val notifPayload = mutableMapOf<String, Any>(
+                    "targetUserId" to resolvedPeerUid,
+                    "actorId" to uid,
+                    "actorName" to sender.fullName.ifBlank { "مستخدم" }.take(90),
+                    "type" to NotificationType.MESSAGE.name,
+                    "message" to "رسالة جديدة من ${sender.fullName}: ${previewSummary.take(140)}".take(300),
+                    "referenceId" to convId,
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                if (sender.avatarBase64.isNotBlank() && sender.avatarBase64.length <= 160_000) {
+                    notifPayload["actorAvatarBase64"] = sender.avatarBase64
+                }
+                batch.set(notifRef, notifPayload)
+            }
             batch.commit().await()
             Result.success(msgRef.id)
         } catch (e: CancellationException) {

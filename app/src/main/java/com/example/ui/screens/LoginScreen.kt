@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +60,7 @@ import com.example.R
 import com.example.data.AuthRepository
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
 import com.example.ui.theme.MimoDzLogo
@@ -80,8 +85,15 @@ fun LoginScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showAdminDialog by remember { mutableStateOf(false) }
+    var acceptedPrivacyPolicy by remember { mutableStateOf(false) }
+    var consentHighlightError by remember { mutableStateOf(false) }
 
     fun launchGoogleSignIn(isAdminFlow: Boolean) {
+        if (!acceptedPrivacyPolicy) {
+            consentHighlightError = true
+            errorMessage = "يجب الموافقة على سياسة الخصوصية أولاً للمتابعة"
+            return
+        }
         if (isLoading) return
         isLoading = true
         errorMessage = null
@@ -204,6 +216,73 @@ fun LoginScreen(
                         }
                     }
 
+                    Surface(
+                        color = when {
+                            consentHighlightError && !acceptedPrivacyPolicy -> MaterialTheme.colorScheme.errorContainer
+                            acceptedPrivacyPolicy -> RoyalBlueContainer.copy(alpha = 0.55f)
+                            else -> SurfaceBackground
+                        },
+                        border = BorderStroke(
+                            1.2.dp,
+                            when {
+                                consentHighlightError && !acceptedPrivacyPolicy -> DangerRed
+                                acceptedPrivacyPolicy -> RoyalBlue
+                                else -> DividerGray
+                            }
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                acceptedPrivacyPolicy = !acceptedPrivacyPolicy
+                                if (acceptedPrivacyPolicy) {
+                                    consentHighlightError = false
+                                    if (errorMessage == "يجب الموافقة على سياسة الخصوصية أولاً للمتابعة") {
+                                        errorMessage = null
+                                    }
+                                }
+                            }
+                            .testTag("privacy_consent_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = acceptedPrivacyPolicy,
+                                onCheckedChange = { checked ->
+                                    acceptedPrivacyPolicy = checked
+                                    if (checked) {
+                                        consentHighlightError = false
+                                        if (errorMessage == "يجب الموافقة على سياسة الخصوصية أولاً للمتابعة") {
+                                            errorMessage = null
+                                        }
+                                    }
+                                },
+                                colors = CheckboxDefaults.colors(checkedColor = RoyalBlue),
+                                modifier = Modifier.testTag("privacy_consent_checkbox")
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "أوافق على سياسة الخصوصية وشروط الاستخدام (إجباري)",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText
+                                )
+                                Text(
+                                    text = "قراءة مركز الخصوصية (القانون 18-07)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = RoyalBlue,
+                                    modifier = Modifier
+                                        .clickable { onOpenAboutPrivacy(1) }
+                                        .padding(top = 2.dp)
+                                        .testTag("consent_read_privacy_link")
+                                )
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = { launchGoogleSignIn(isAdminFlow = false) },
                         enabled = !isLoading,
@@ -261,7 +340,14 @@ fun LoginScreen(
                     }
 
                     OutlinedButton(
-                        onClick = { showAdminDialog = true },
+                        onClick = {
+                            if (!acceptedPrivacyPolicy) {
+                                consentHighlightError = true
+                                errorMessage = "يجب الموافقة على سياسة الخصوصية أولاً للمتابعة"
+                            } else {
+                                showAdminDialog = true
+                            }
+                        },
                         enabled = !isLoading,
                         modifier = Modifier
                             .fillMaxWidth()

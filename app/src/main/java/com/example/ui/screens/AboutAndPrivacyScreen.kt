@@ -24,11 +24,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -66,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -95,10 +98,13 @@ fun AboutAndPrivacyScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    val privacyCenterUrl = "https://mimo-dz-privacy-center.lovable.app/"
 
     Scaffold(
         containerColor = SurfaceBackground,
@@ -177,7 +183,7 @@ fun AboutAndPrivacyScreen(
                                 shape = RoundedCornerShape(20.dp)
                             ) {
                                 Text(
-                                    text = "الإصدار 1.0 • منصة خفيفة وآمنة",
+                                    text = "الإصدار 1.0.8 (8) • منصة تعليمية آمنة",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = RoyalBlue,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -295,11 +301,11 @@ fun AboutAndPrivacyScreen(
                         icon = Icons.Filled.Info,
                         iconTint = RoyalBlue,
                         title = "مميزات وخفة التطبيق",
-                        body = "• تغطية كاملة لـ 58 ولاية جزائرية ولكل أطوار المتوسط والثانوي.\n• فصل ذكي للبيانات حسب الشعبة والولاية لتقليل استهلاك الإنترنت.\n• توثيق تلقائي للأساتذة مع غرف خاصة وإضافة التلاميذ بالمعرف #DZ-XXXX.\n• عدم تضمين مكتبات إعلانية أو متتبعات خارجية حفاظاً على الخفة والبطارية."
+                        body = "• تغطية كاملة لـ 58 ولاية جزائرية ولكل أطوار المتوسط والثانوي.\n• ساحة منافسات تفاعلية بأسئلة موقوتة ونقاط خبرة XP ومكالمات دراسية.\n• فصل ذكي للبيانات حسب الشعبة والولاية وتنبيهات فورية للرسائل والمتابعين.\n• رقابة ذكية متكاملة لحماية التلاميذ والأساتذة ومنع المحتوى التحريضي والمسيء."
                     )
                 }
             } else {
-                // Privacy Policy Tab (Algerian Law 18-07 & 09-04 Compliant)
+                // Official Online Privacy Center Card
                 item {
                     Card(
                         modifier = Modifier
@@ -308,28 +314,53 @@ fun AboutAndPrivacyScreen(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = RoyalBlueContainer)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Gavel,
-                                contentDescription = null,
-                                tint = RoyalBlue,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "متوافقة مع التشريع الجزائري",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = RoyalBlue
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Gavel,
+                                    contentDescription = null,
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(28.dp)
                                 )
-                                Text(
-                                    text = "القانون رقم 18-07 (حماية المعطيات الشخصية) والقانون رقم 09-04 (الجرائم السيبرانية)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = SlateText
-                                )
+                                Column {
+                                    Text(
+                                        text = "مركز الخصوصية الرسمي — MIMO DZ",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = RoyalBlue
+                                    )
+                                    Text(
+                                        text = "متوافقة مع القانون الجزائري 18-07 (حماية المعطيات الشخصية) والقانون 09-04",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = SlateText
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    runCatching { uriHandler.openUri(privacyCenterUrl) }
+                                        .onFailure {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("الرابط الرسمي: $privacyCenterUrl")
+                                            }
+                                        }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("open_privacy_center_web_button")
+                            ) {
+                                Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("فتح مركز الخصوصية عبر الويب")
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -339,8 +370,8 @@ fun AboutAndPrivacyScreen(
                     PolicySectionCard(
                         icon = Icons.Filled.PrivacyTip,
                         iconTint = RoyalBlue,
-                        title = "1. مبدأ تقليل المعطيات (الحد الأدنى الضروري)",
-                        body = "عملاً بمبدأ التناسب في القانون الجزائري 18-07، يجمع تطبيق MIMO DZ فقط المعلومات الأساسية التي تُدخلها بإرادتك الصريحة لتشغيل حسابك الدراسي: الاسم، اللقب، الولاية، الطور أو الشعبة، ومعرّفاً تقنياً عشوائياً (#DZ-XXXX). لا يطلب التطبيق أي صلاحيات حساسة مثل الموقع الجغرافي (GPS)، جهات الاتصال، الميكروفون، أو ملفات الجهاز الخاصة."
+                        title = "1. البيانات التي نجمعها ومبدأ التناسب (القانون 18-07)",
+                        body = "يجمع تطبيق MIMO DZ الحد الأدنى الضروري لتشغيل حسابك التعليمي عبر تسجيل الدخول بـ Google: الاسم، اللقب، الولاية، الطور أو الشعبة، الصورة الاختيارية، ومعرّف #DZ-XXXX، بالإضافة إلى منشوراتك ونتائجك في ساحة المنافسات. لا يطلب التطبيق أبداً الموقع الجغرافي (GPS) أو جهات الاتصال أو الوصول المفتوح لملفات جهازك."
                     )
                 }
 
@@ -348,8 +379,8 @@ fun AboutAndPrivacyScreen(
                     PolicySectionCard(
                         icon = Icons.Filled.VerifiedUser,
                         iconTint = EmeraldGreen,
-                        title = "2. الغرض التعليمي ومنع الاستغلال التجاري",
-                        body = "تُستخدم معطياتك حصرياً لربطك بمجتمعك الدراسي (شعبتك وولايتك) وتمكينك من الانضمام إلى غرف الأساتذة وتلقّي الإشعارات التعليمية. يُمنع منعاً باتاً بيع معطيات المستخدمين أو تأجيرها أو مشاركتها مع أي شبكات إعلانية أو أطراف تجارية ثالثة."
+                        title = "2. الأذونات الاختيارية والشفافية",
+                        body = "• الميكروفون (RECORD_AUDIO): يُستخدم فقط عند ضغطك لتسجيل رسالة صوتية أو المشاركة في غرفة تحدي صوتية.\n• الإشعارات (POST_NOTIFICATIONS): لتنبيهك بالرسائل الخاصة والمتابعين الجدد ومنشورات من تتابعهم.\n• منتقي الصور (Photo Picker): لاختيار الصورة التي تحددها فقط دون منح صلاحية قراءة كامل المعرض."
                     )
                 }
 
@@ -357,8 +388,8 @@ fun AboutAndPrivacyScreen(
                     PolicySectionCard(
                         icon = Icons.Filled.Security,
                         iconTint = RoyalBlue,
-                        title = "3. الأمن السيبراني وحماية القُصّر",
-                        body = "تُحمى جميع الاتصالات بتشفير HTTPS/TLS وقواعد وصول صارمة في قاعدة البيانات تمنع أي مستخدم من تعديل بيانات غيره أو الوصول إلى غرف خاصة غير مُضاف إليها، كما تم تعطيل النسخ الاحتياطي غير المشفر للجهاز. ووفق القانون 09-04 وقواعد المجتمع، يُمنع السب أو التنمر أو أي خطاب عنفي، ويخضع المحتوى المُبلغ عنه للمراجعة والإزالة الفورية."
+                        title = "3. الأمان والرقابة الذكية والإعلانات",
+                        body = "تُحمى الاتصالات بتشفير HTTPS/TLS وقواعد صارمة في Firebase تمنع أي شخص من تعديل بيانات غيره. كما يعتمد التطبيق فحصاً محلياً وذكياً للنصوص والصور والصوتيات والريلز لمنع التحريض والألفاظ المسيئة وحماية القُصّر وفق القانون 09-04. قد يعرض التطبيق إعلانات تعليمية أو Google AdMob لدعم استمرارية المنصة مجاناً دون بيع بياناتك الشخصية أبداً."
                     )
                 }
 
@@ -366,8 +397,8 @@ fun AboutAndPrivacyScreen(
                     PolicySectionCard(
                         icon = Icons.Filled.DeleteForever,
                         iconTint = DangerRed,
-                        title = "4. حقوقك القانونية (الولوج، التصحيح، والمحو)",
-                        body = "يكفل لك القانون 18-07 حق الاطلاع على معطياتك وتصحيحها في أي وقت عبر زر «تعديل الملف»، كما يضمن لك حق الاعتراض والمحو النهائي لحسابك وبياناتك الشخصية دون قيود. يمكنك أيضاً مراسلة مسؤول المعالجة (عجو عبد الرحيم) عبر: ${AuthRepository.BOOTSTRAPPED_ADMIN_EMAIL}"
+                        title = "4. حقوقك (الاطلاع، التصحيح، والمحو النهائي)",
+                        body = "وفق القانون 18-07، يمكنك تعديل بياناتك في أي وقت أو حذف حسابك نهائياً من الزر أدناه، كما يمكنك زيارة مركز الخصوصية ($privacyCenterUrl) أو مراسلة مسؤول المعالجة (عجو عبد الرحيم) عبر: ${AuthRepository.BOOTSTRAPPED_ADMIN_EMAIL}"
                     )
                 }
 

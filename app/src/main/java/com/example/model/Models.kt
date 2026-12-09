@@ -34,7 +34,9 @@ enum class NotificationType {
     COMMENT,
     FOLLOW,
     ROOM_INVITE,
-    CHALLENGE_INVITE
+    CHALLENGE_INVITE,
+    MESSAGE,
+    NEW_POST
 }
 
 sealed interface UiState<out T> {
@@ -675,6 +677,15 @@ enum class ChallengeRoomStatus(val labelAr: String) {
     STOPPED("متوقفة")
 }
 
+enum class ChallengeDifficulty(
+    val labelAr: String,
+    val defaultPoints: Long
+) {
+    EASY("مبتدئ (+10 XP)", 10L),
+    MEDIUM("متوسط (+20 XP)", 20L),
+    HARD("نخبة (+30 XP)", 30L)
+}
+
 @Keep
 @IgnoreExtraProperties
 data class ChallengeRoom(
@@ -693,6 +704,8 @@ data class ChallengeRoom(
     val publicInvite: Boolean = false,
     val allowSpectators: Boolean = true,
     val status: String = ChallengeRoomStatus.ACTIVE.name,
+    val difficulty: String = ChallengeDifficulty.MEDIUM.name,
+    val rewardPoints: Long = 20L,
     val micLockedAll: Boolean = false,
     val activeSpeakerUid: String = "",
     val activeSpeakerName: String = "",
@@ -703,6 +716,13 @@ data class ChallengeRoom(
     val kickedIds: List<String> = emptyList(),
     val participantNames: Map<String, String> = emptyMap(),
     val participantVerified: Map<String, Boolean> = emptyMap(),
+    val scoreboard: Map<String, Long> = emptyMap(),
+    val activeQuestion: String = "",
+    val quizOptions: List<String> = emptyList(),
+    val correctOptionIndex: Long = -1L,
+    val quizAnswers: Map<String, Long> = emptyMap(),
+    val roundEndsAtMs: Long = 0L,
+    val roundNumber: Long = 0L,
     val broadcastSentAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -712,6 +732,19 @@ data class ChallengeRoom(
     fun isPublicRoom(): Boolean = publicInvite
 
     fun totalOnlineParticipants(): Int = (speakerIds + viewerIds).distinct().size
+
+    fun difficultyEnum(): ChallengeDifficulty {
+        return ChallengeDifficulty.entries.firstOrNull { it.name == difficulty } ?: ChallengeDifficulty.MEDIUM
+    }
+
+    fun hasActiveQuiz(): Boolean = activeQuestion.isNotBlank() && quizOptions.size >= 2
+
+    fun sortedScoreboard(): List<Pair<String, Long>> {
+        val allUids = (scoreboard.keys + participantNames.keys + speakerIds + viewerIds).distinct()
+        return allUids
+            .map { uid -> uid to (scoreboard[uid] ?: 0L) }
+            .sortedByDescending { it.second }
+    }
 }
 
 @Keep

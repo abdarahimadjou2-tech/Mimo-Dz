@@ -17,6 +17,7 @@ import com.example.R
 object AppNotificationHelper {
     private const val CHANNEL_ANNOUNCEMENTS = "mimo_dz_announcements"
     private const val CHANNEL_ACTIVITY = "mimo_dz_activity"
+    const val CHANNEL_MESSAGES = "mimo_dz_messages"
     const val CHANNEL_UPLOADS = "mimo_dz_uploads"
     const val UPLOAD_PROGRESS_NOTIF_ID = 4401
     const val UPLOAD_DONE_NOTIF_ID = 4402
@@ -47,12 +48,20 @@ object AppNotificationHelper {
                 description = "التنبيهات الرسمية والبلاغات الموجهة من إدارة MIMO DZ"
             }
 
+            val messagesChannel = NotificationChannel(
+                CHANNEL_MESSAGES,
+                "الرسائل المباشرة",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "تنبيهات الرسائل الواردة والدردشات الخاصة الفورية"
+            }
+
             val activityChannel = NotificationChannel(
                 CHANNEL_ACTIVITY,
                 "النشاط والتفاعلات",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "الإعجابات والتعليقات والمتابعات ودعوات الغرف"
+                description = "المنشورات الجديدة والمتابعات والإعجابات والتعليقات ودعوات المنافسات"
             }
 
             val uploadsChannel = NotificationChannel(
@@ -64,6 +73,7 @@ object AppNotificationHelper {
             }
 
             manager.createNotificationChannel(announcementsChannel)
+            manager.createNotificationChannel(messagesChannel)
             manager.createNotificationChannel(activityChannel)
             manager.createNotificationChannel(uploadsChannel)
         }
@@ -74,7 +84,8 @@ object AppNotificationHelper {
         uniqueKey: String,
         title: String,
         body: String,
-        isAnnouncement: Boolean
+        isAnnouncement: Boolean,
+        channelOverride: String? = null
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -94,8 +105,12 @@ object AppNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val channelId = if (isAnnouncement) CHANNEL_ANNOUNCEMENTS else CHANNEL_ACTIVITY
-        val priority = if (isAnnouncement) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT
+        val channelId = channelOverride ?: if (isAnnouncement) CHANNEL_ANNOUNCEMENTS else CHANNEL_ACTIVITY
+        val priority = if (isAnnouncement || channelId == CHANNEL_MESSAGES) {
+            NotificationCompat.PRIORITY_HIGH
+        } else {
+            NotificationCompat.PRIORITY_DEFAULT
+        }
 
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher_round)
