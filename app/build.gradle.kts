@@ -13,11 +13,11 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
     defaultConfig {
-    applicationId = "com.aistudio.mimodz.kxpqrz"
+    applicationId = "com.mimodz.app"
     minSdk = 24
     targetSdk = 36
     versionCode = 8
-    versionName = "1.0.7"
+    versionName = "1.0.8"
 
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
