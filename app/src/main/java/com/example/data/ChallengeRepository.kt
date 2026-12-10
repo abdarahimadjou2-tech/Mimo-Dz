@@ -94,6 +94,21 @@ class ChallengeRepository(
         )
     }
 
+    fun observeAllChallengeRoomsAdmin(limitCount: Long = 30L): Flow<List<ChallengeRoom>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("challenge_rooms")
+                .limit(limitCount.coerceIn(1L, 80L))
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull {
+                        it.toObject(ChallengeRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.sortedByDescending { it.updatedAt ?: it.createdAt ?: com.google.firebase.Timestamp(0, 0) }
+                }
+                .handleStreamErrors(OperationType.LIST, "challenge_rooms", uid)
+        )
+    }
+
     fun observeChallengeRoom(roomId: String): Flow<ChallengeRoom?> = flow {
         val uid = requireUserId()
         emitAll(

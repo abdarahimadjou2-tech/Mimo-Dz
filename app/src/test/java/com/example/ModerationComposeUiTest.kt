@@ -1,10 +1,17 @@
 package com.example
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import com.example.model.DirectConversation
 import com.example.model.DirectMessage
 import com.example.model.Report
@@ -138,9 +145,12 @@ class ModerationComposeUiTest {
 
         composeRule.setContent {
             MimoDzTheme {
+                var selectedSection by remember { mutableIntStateOf(0) }
                 RoomsScreen(
                     currentUser = teacher,
                     roomsState = UiState.Success(emptyList()),
+                    selectedSectionIndex = selectedSection,
+                    onSelectSectionIndex = { selectedSection = it },
                     onOpenRoom = {},
                     onOpenGeneralChat = {},
                     onCreateRoom = { _, _, _, _, _ -> },
@@ -148,6 +158,8 @@ class ModerationComposeUiTest {
                 )
             }
         }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rooms_section_tab_1").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("rooms_open_teacher_group").assertIsDisplayed()
@@ -236,13 +248,16 @@ class ModerationComposeUiTest {
                 )
             }
         }
-        composeRule.waitForIdle()
-
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("report_card_image_r1").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("report_card_image_r1").assertIsDisplayed()
-        composeRule.onNodeWithTag("admin_tab_5").performClick()
+        composeRule.onNodeWithTag("admin_tab_4").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("admin_images_tab_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("admin_images_tab_list")
+            .performScrollToNode(hasTestTag("admin_uploaded_image_post_1"))
         composeRule.onNodeWithTag("admin_uploaded_image_post_1").assertIsDisplayed()
     }
 }

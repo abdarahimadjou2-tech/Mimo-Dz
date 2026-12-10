@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
+import com.example.data.formatFirestoreUserMessage
 import com.example.model.AlgerianData
 import com.example.model.CohortOption
 import com.example.model.Post
@@ -127,7 +128,7 @@ class SearchViewModel(
             _uiState.update { it.copy(isInitialLoading = true, errorMessage = null) }
             val (result, scholarsResult) = coroutineScope {
                 val snapshotDef = async { repository.fetchDirectorySnapshot(profile.wilayaCode) }
-                val scholarsDef = async { repository.fetchTopScholarsLeaderboard(80L) }
+                val scholarsDef = async { repository.fetchTopScholarsLeaderboard(30L) }
                 snapshotDef.await() to scholarsDef.await()
             }
             scholarsResult.onSuccess { scholars ->
@@ -144,7 +145,7 @@ class SearchViewModel(
                 _uiState.update {
                     it.copy(
                         isInitialLoading = false,
-                        errorMessage = err.localizedMessage ?: "تعذر تحميل دليل البحث"
+                        errorMessage = formatFirestoreUserMessage(err, "تعذر تحميل دليل البحث")
                     )
                 }
                 recomputeResults()

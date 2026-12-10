@@ -86,6 +86,8 @@ import com.example.model.AdminRoleRecord
 import com.example.model.AlgerianData
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
+import com.example.model.ChallengeRoom
+import com.example.model.ChallengeRoomStatus
 import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.SponsoredAd
@@ -122,14 +124,20 @@ fun AdminControlUsersPostsRoomsTab(
     usersState: UiState<List<UserProfile>>,
     postsState: UiState<List<Post>>,
     roomsState: UiState<List<PrivateRoom>>,
+    challengeRoomsState: UiState<List<ChallengeRoom>> = UiState.Success(emptyList()),
     onSuspendUser: (String, Boolean) -> Unit,
     onVerifyTeacher: (String, Boolean) -> Unit,
     onDeleteUser: (UserProfile) -> Unit,
     onDeletePost: (String) -> Unit,
     onDeleteRoom: (String) -> Unit,
+    onDeleteChallengeRoom: (ChallengeRoom) -> Unit = {},
+    onOpenCohortChat: (String) -> Unit = {},
+    onOpenTeacherGroup: (String, String) -> Unit = { _, _ -> },
+    onOpenRoom: (String) -> Unit = {},
+    onOpenChallengeRoom: (String) -> Unit = {},
     onToggleSupervisor: (UserProfile, Boolean) -> Unit = { _, _ -> }
 ) {
-    var subTab by remember { mutableIntStateOf(0) } // 0: Users, 1: Posts, 2: Rooms
+    var subTab by remember { mutableIntStateOf(0) } // 0: Users, 1: Posts, 2: Rooms & Chats
     var search by remember { mutableStateOf("") }
     var pendingDeleteUser by remember { mutableStateOf<UserProfile?>(null) }
 
@@ -146,7 +154,7 @@ fun AdminControlUsersPostsRoomsTab(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val sections = listOf("المستخدمون", "المنشورات", "الغرف الخاصة")
+                    val sections = listOf("المستخدمون", "المنشورات", "الدردشات والغرف")
                     items(sections.size) { idx ->
                         FilterChip(
                             selected = subTab == idx,
@@ -434,23 +442,227 @@ fun AdminControlUsersPostsRoomsTab(
             }
 
             else -> {
-                when (roomsState) {
-                    is UiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                        CircularProgressIndicator(color = RoyalBlue)
-                    }
-                    is UiState.Error -> Text(roomsState.message, color = DangerRed, modifier = Modifier.padding(16.dp))
-                    is UiState.Success -> {
-                        val q = search.trim()
-                        val filtered = if (q.isBlank()) roomsState.data else roomsState.data.filter {
-                            it.title.contains(q, true) ||
-                                it.teacherName.contains(q, true) ||
-                                it.subject.contains(q, true)
-                        }
-                        LazyColumn(
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                var selectedCohortId by remember {
+                    mutableStateOf(AlgerianData.allChatCohorts.first().id)
+                }
+                var selectedTeacherSubject by remember {
+                    mutableStateOf(AlgerianData.subjects.first())
+                }
+                var selectedTeacherCycle by remember {
+                    mutableStateOf(AlgerianData.teacherCycles.last())
+                }
+
+                val q = search.trim()
+                val loadedRooms = (roomsState as? UiState.Success)?.data.orEmpty()
+                val filteredRooms = if (q.isBlank()) loadedRooms else loadedRooms.filter {
+                    it.title.contains(q, true) ||
+                        it.teacherName.contains(q, true) ||
+                        it.subject.contains(q, true)
+                }
+                val loadedChallenges = (challengeRoomsState as? UiState.Success)?.data.orEmpty()
+                val filteredChallenges = if (q.isBlank()) loadedChallenges else loadedChallenges.filter {
+                    it.title.contains(q, true) ||
+                        it.hostName.contains(q, true) ||
+                        it.subject.contains(q, true) ||
+                        it.inviteCode.contains(q, true)
+                }
+
+                LazyColumn(
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // 1. Enter Any General Cohort Chat
+                    item(key = "admin_enter_general_chat") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite)
                         ) {
-                            items(filtered, key = { it.id }) { room ->
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "مراقبة الدردشات العامة (الشعب والمستويات)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText
+                                )
+                                SelectorDropdown(
+                                    label = "اختر الشعبة / المستوى",
+                                    selectedText = AlgerianData.cohortLabel(selectedCohortId),
+                                    options = AlgerianData.allChatCohorts.map { it.labelAr },
+                                    onOptionSelected = { idx ->
+                                        selectedCohortId = AlgerianData.allChatCohorts[idx].id
+                                    },
+                                    testTag = "admin_cohort_chat_picker"
+                                )
+                                Button(
+                                    onClick = { onOpenCohortChat(selectedCohortId) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_enter_cohort_chat_button"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("دخول إلى الدردشة العامة للمراقبة", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Enter Any Teacher Group Chat
+                    item(key = "admin_enter_teacher_group") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "مراقبة مجموعات الأساتذة",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateText
+                                )
+                                SelectorDropdown(
+                                    label = "المادة",
+                                    selectedText = selectedTeacherSubject,
+                                    options = AlgerianData.subjects,
+                                    onOptionSelected = { idx ->
+                                        selectedTeacherSubject = AlgerianData.subjects[idx]
+                                    },
+                                    testTag = "admin_teacher_subject_picker"
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AlgerianData.teacherCycles.forEach { cycleOption ->
+                                        FilterChip(
+                                            selected = selectedTeacherCycle == cycleOption,
+                                            onClick = { selectedTeacherCycle = cycleOption },
+                                            label = { Text(AlgerianData.teacherCycleLabelAr(cycleOption)) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = EmeraldGreen,
+                                                selectedLabelColor = Color.White
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = { onOpenTeacherGroup(selectedTeacherSubject, selectedTeacherCycle) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_enter_teacher_group_button"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("دخول إلى مجموعة الأساتذة للمراقبة", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Challenge Rooms Section
+                    item(key = "admin_challenges_header") {
+                        Text(
+                            text = "غرف التحدي (${filteredChallenges.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = RoyalBlue,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+
+                    if (challengeRoomsState is UiState.Loading) {
+                        item(key = "admin_challenges_loading") {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
+                                CircularProgressIndicator(color = RoyalBlue)
+                            }
+                        }
+                    } else if (filteredChallenges.isEmpty()) {
+                        item(key = "admin_challenges_empty") {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = CardWhite)
+                            ) {
+                                Text(
+                                    text = "لا توجد غرف تحدي مطابقة حالياً.",
+                                    color = MutedSlate,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredChallenges, key = { "challenge_${it.id}" }) { cRoom ->
+                            val isActive = cRoom.status == ChallengeRoomStatus.ACTIVE.name
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = CardWhite)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cRoom.title,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = SlateText
+                                        )
+                                        Text(
+                                            text = "المضيف: ${cRoom.hostName} • ${cRoom.subject} • رمز ${cRoom.inviteCode} • ${if (isActive) "نشطة" else "متوقفة"} • ${cRoom.totalOnlineParticipants()} مشارك",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MutedSlate
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onOpenChallengeRoom(cRoom.id) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("دخول", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onDeleteChallengeRoom(cRoom) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Filled.DeleteForever, contentDescription = "حذف التحدي", tint = DangerRed, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Private / Public Rooms Section
+                    item(key = "admin_rooms_header") {
+                        Text(
+                            text = "الغرف الدراسية العامة والخاصة (${filteredRooms.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = SlateText,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+
+                    when (roomsState) {
+                        is UiState.Loading -> item(key = "admin_rooms_loading") {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
+                                CircularProgressIndicator(color = RoyalBlue)
+                            }
+                        }
+                        is UiState.Error -> item(key = "admin_rooms_err") {
+                            Text(roomsState.message, color = DangerRed, modifier = Modifier.padding(16.dp))
+                        }
+                        is UiState.Success -> {
+                            items(filteredRooms, key = { "room_${it.id}" }) { room ->
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
@@ -461,24 +673,34 @@ fun AdminControlUsersPostsRoomsTab(
                                             .fillMaxWidth()
                                             .padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Filled.Groups, null, tint = RoyalBlue, modifier = Modifier.size(28.dp))
+                                        Icon(Icons.Filled.Groups, null, tint = RoyalBlue, modifier = Modifier.size(26.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = room.title,
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = SlateText
                                             )
+                                            val kind = if (room.publicRoom) "عامة" else "خاصة"
                                             Text(
-                                                text = "الأستاذ: ${room.teacherName} • ${room.subject} • ${room.memberIds.size} أعضاء",
+                                                text = "الأستاذ: ${room.teacherName} • ${room.subject} • ($kind) • ${room.memberIds.size} أعضاء",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MutedSlate
                                             )
                                         }
+                                        Button(
+                                            onClick = { onOpenRoom(room.id) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("دخول", style = MaterialTheme.typography.labelSmall)
+                                        }
                                         OutlinedButton(
                                             onClick = { onDeleteRoom(room.id) },
-                                            shape = RoundedCornerShape(8.dp)
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                                         ) {
                                             Icon(Icons.Filled.DeleteForever, contentDescription = "حذف الغرفة", tint = DangerRed, modifier = Modifier.size(16.dp))
                                         }

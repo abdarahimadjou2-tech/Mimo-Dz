@@ -1,15 +1,30 @@
 package com.example.util
 
 import android.content.Context
-import android.media.AudioAttributes
+import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes as Media3AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 data class RecordedVoiceClip(
     val audioBase64: String,
@@ -101,9 +116,17 @@ class VoiceRecorderController(private val appContext: Context) {
     }
 }
 
-class VoicePlayerController(private val appContext: Context) {
-    private var player: MediaPlayer? = null
+class VoicePlayerController(context: Context) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val playToken = AtomicLong(0L)
+
+    private var prepareJob: Job? = null
+    private var exoPlayer: ExoPlayer? = null
+    private var fallbackMediaPlayer: MediaPlayer? = null
     private var currentFile: File? = null
+
+    @Volatile
     var activeMessageId: String? = null
         private set
 
@@ -114,66 +137,246 @@ class VoicePlayerController(private val appContext: Context) {
         onCompleted: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
-        stop()
+        stopInternal(resetToken = false)
+        val token = playToken.incrementAndGet()
         if (audioBase64.isBlank()) {
-            onError("ملف صوتي فارغ")
+            onError("المقطع الصوتي فارغ")
+            return
+        }
+
+        activeMessageId = messageId
+        prepareJob = scope.launch {
+            val fileResult = withContext(Dispatchers.IO) {
+                decodeAndPersistAudio(audioBase64, token)
+            }
+
+            if (token != playToken.get()) {
+                fileResult.getOrNull()?.let { runCatching { it.delete() } }
+                return@launch
+            }
+
+            fileResult.onSuccess { audioFile ->
+                currentFile = audioFile
+                startWithExoPlayer(
+                    token = token,
+                    audioFile = audioFile,
+                    onPrepared = onPrepared,
+                    onCompleted = onCompleted,
+                    onError = onError
+                )
+            }.onFailure { err ->
+                stopInternal(resetToken = false)
+                onError(err.localizedMessage ?: "تعذر فك تشفير الملف الصوتي")
+            }
+        }
+    }
+
+    private fun decodeAndPersistAudio(rawBase64: String, token: Long): Result<File> {
+        return try {
+            val stripped = rawBase64.trim()
+                .substringAfter("base64,", rawBase64.trim())
+                .filterNot { it.isWhitespace() }
+            if (stripped.isBlank()) {
+                return Result.failure(IllegalArgumentException("بيانات الصوت فارغة"))
+            }
+
+            val bytes = runCatching { Base64.decode(stripped, Base64.NO_WRAP) }
+                .recoverCatching { Base64.decode(stripped, Base64.DEFAULT) }
+                .recoverCatching { Base64.decode(stripped, Base64.URL_SAFE) }
+                .getOrThrow()
+
+            if (bytes.size < 32) {
+                return Result.failure(IllegalStateException("المقطع الصوتي تالف أو قصير جداً"))
+            }
+
+            val voiceDir = File(appContext.cacheDir, "voice_playback").apply {
+                if (!exists()) mkdirs()
+                listFiles()?.forEach { old ->
+                    if (System.currentTimeMillis() - old.lastModified() > 20 * 60 * 1000L) {
+                        runCatching { old.delete() }
+                    }
+                }
+            }
+            val outFile = File(voiceDir, "play_voice_${token}_${UUID.randomUUID()}.m4a")
+            FileOutputStream(outFile).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!outFile.exists() || outFile.length() < 32L) {
+                runCatching { outFile.delete() }
+                return Result.failure(IllegalStateException("تعذر حفظ الملف الصوتي مؤقتاً للتشغيل"))
+            }
+            Result.success(outFile)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun startWithExoPlayer(
+        token: Long,
+        audioFile: File,
+        onPrepared: () -> Unit,
+        onCompleted: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        var didNotifyPrepared = false
+        var finishedOrFailed = false
+        try {
+            val audioAttrs = Media3AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                .build()
+
+            val player = ExoPlayer.Builder(appContext)
+                .setAudioAttributes(audioAttrs, true)
+                .setHandleAudioBecomingNoisy(true)
+                .build()
+
+            player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (token != playToken.get() || finishedOrFailed) return
+                    when (playbackState) {
+                        Player.STATE_READY -> {
+                            if (!didNotifyPrepared) {
+                                didNotifyPrepared = true
+                                onPrepared()
+                            }
+                        }
+                        Player.STATE_ENDED -> {
+                            finishedOrFailed = true
+                            stop()
+                            onCompleted()
+                        }
+                        else -> Unit
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    if (token != playToken.get() || finishedOrFailed) return
+                    exoPlayer = null
+                    runCatching { player.release() }
+                    // Fallback to platform MediaPlayer on the exact same synced file
+                    startWithPlatformFallback(
+                        token = token,
+                        audioFile = audioFile,
+                        onPrepared = onPrepared,
+                        onCompleted = onCompleted,
+                        onError = onError
+                    )
+                }
+            })
+
+            exoPlayer = player
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(audioFile)))
+            player.prepare()
+            player.playWhenReady = true
+        } catch (_: Exception) {
+            if (token == playToken.get()) {
+                startWithPlatformFallback(
+                    token = token,
+                    audioFile = audioFile,
+                    onPrepared = onPrepared,
+                    onCompleted = onCompleted,
+                    onError = onError
+                )
+            }
+        }
+    }
+
+    private fun startWithPlatformFallback(
+        token: Long,
+        audioFile: File,
+        onPrepared: () -> Unit,
+        onCompleted: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (token != playToken.get() || !audioFile.exists()) {
+            stop()
+            onError("تعذر تشغيل المقطع الصوتي")
             return
         }
         try {
-            val bytes = Base64.decode(audioBase64, Base64.DEFAULT)
-            val temp = File(appContext.cacheDir, "play_voice_${UUID.randomUUID()}.m4a")
-            temp.writeBytes(bytes)
-
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    PlatformAudioAttributes.Builder()
+                        .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                        .setContentType(PlatformAudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(temp.absolutePath)
+                setDataSource(audioFile.absolutePath)
                 setOnPreparedListener {
+                    if (token != playToken.get()) return@setOnPreparedListener
                     it.start()
                     onPrepared()
                 }
                 setOnCompletionListener {
+                    if (token != playToken.get()) return@setOnCompletionListener
                     stop()
                     onCompleted()
                 }
                 setOnErrorListener { _, _, _ ->
+                    if (token != playToken.get()) return@setOnErrorListener true
                     stop()
-                    onError("تعذر تشغيل المقطع الصوتي")
+                    onError("تعذر فتح أو تشغيل المقطع الصوتي")
                     true
                 }
                 prepareAsync()
             }
-            player = mp
-            currentFile = temp
-            activeMessageId = messageId
+            fallbackMediaPlayer = mp
         } catch (e: Exception) {
             stop()
-            onError(e.localizedMessage ?: "تعذر تشغيل الصوت")
+            onError(e.localizedMessage ?: "تعذر تشغيل المقطع الصوتي")
         }
     }
 
     fun currentPositionFraction(): Float {
-        val p = player ?: return 0f
+        exoPlayer?.let { exo ->
+            return runCatching {
+                val dur = exo.duration
+                if (dur > 0L && dur != C.TIME_UNSET) {
+                    (exo.currentPosition.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+            }.getOrDefault(0f)
+        }
+        val mp = fallbackMediaPlayer ?: return 0f
         return runCatching {
-            val dur = p.duration
-            if (dur > 0) (p.currentPosition.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+            val dur = mp.duration
+            if (dur > 0) (mp.currentPosition.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
         }.getOrDefault(0f)
     }
 
     fun stop() {
-        val p = player
-        val file = currentFile
-        player = null
-        currentFile = null
-        activeMessageId = null
-        runCatching {
-            if (p?.isPlaying == true) p.stop()
+        stopInternal(resetToken = true)
+    }
+
+    private fun stopInternal(resetToken: Boolean) {
+        if (resetToken) {
+            playToken.incrementAndGet()
         }
-        runCatching { p?.release() }
-        runCatching { file?.delete() }
+        prepareJob?.cancel()
+        prepareJob = null
+        activeMessageId = null
+
+        val exo = exoPlayer
+        exoPlayer = null
+        if (exo != null) {
+            runCatching { exo.stop() }
+            runCatching { exo.release() }
+        }
+
+        val mp = fallbackMediaPlayer
+        fallbackMediaPlayer = null
+        if (mp != null) {
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
+
+        val file = currentFile
+        currentFile = null
+        if (file != null) {
+            runCatching { file.delete() }
+        }
     }
 }

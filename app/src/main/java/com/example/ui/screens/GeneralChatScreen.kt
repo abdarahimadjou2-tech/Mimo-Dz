@@ -91,7 +91,8 @@ fun GeneralChatScreen(
     hasMoreOlder: Boolean = false,
     isLoadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
-    onSendVoice: ((audioBase64: String, durationSec: Long, reply: PendingChatReply?, onSent: () -> Unit) -> Unit)? = null
+    onSendVoice: ((audioBase64: String, durationSec: Long, reply: PendingChatReply?, onSent: () -> Unit) -> Unit)? = null,
+    isAdmin: Boolean = false
 ) {
     val context = LocalContext.current
     var messageText by remember { mutableStateOf("") }
@@ -138,7 +139,8 @@ fun GeneralChatScreen(
     }
 
     val isCohortBlockedForStudent =
-        !currentUser.isTeacherRole &&
+        !isAdmin &&
+            !currentUser.isTeacherRole &&
             currentUser.cohortKey.isNotBlank() &&
             activeCohortId != currentUser.cohortKey
 
@@ -149,11 +151,11 @@ fun GeneralChatScreen(
             Column {
                 TopAppBar(
                     title = {
-                        val effectiveCohort = if (!currentUser.isTeacherRole && currentUser.cohortKey.isNotBlank()) {
+                        val effectiveCohort = if (!isAdmin && !currentUser.isTeacherRole && currentUser.cohortKey.isNotBlank()) {
                             currentUser.cohortKey
                         } else activeCohortId
                         MessengerTopBarHeader(
-                            title = "الدردشة العامة",
+                            title = if (isAdmin) "الدردشة العامة (مراقبة)" else "الدردشة العامة",
                             subtitle = "${AlgerianData.cohortLabel(effectiveCohort)} • نشط الآن",
                             icon = Icons.Filled.Forum
                         )
@@ -275,10 +277,10 @@ fun GeneralChatScreen(
                 }
             }
 
-            if (currentUser.isTeacherRole) {
+            if (currentUser.isTeacherRole || isAdmin) {
                 Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                     SelectorDropdown(
-                        label = "تغيير الشعبة / السنة (للأساتذة)",
+                        label = if (isAdmin) "تبديل الشعبة / السنة (وضع المراقبة)" else "تغيير الشعبة / السنة (للأساتذة)",
                         selectedText = AlgerianData.cohortLabel(activeCohortId),
                         options = AlgerianData.allChatCohorts.map { it.labelAr },
                         onOptionSelected = { idx ->
@@ -435,7 +437,7 @@ fun GeneralChatScreen(
                                                 }
                                             )
                                         },
-                                        onDeleteClick = if (isMine) {
+                                        onDeleteClick = if (isMine || isAdmin) {
                                             { onDeleteMessage(msg.id) }
                                         } else null,
                                         onReportImage = if (msg.imageBase64.isNotBlank()) {

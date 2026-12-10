@@ -33,13 +33,48 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+data class ModerationDeletionNotice(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val locationLabel: String,
+    val itemPreview: String,
+    val reason: String
+)
+
+object ModerationNoticeBus {
+    private val _currentNotice = MutableStateFlow<ModerationDeletionNotice?>(null)
+    val currentNotice: StateFlow<ModerationDeletionNotice?> = _currentNotice.asStateFlow()
+
+    fun emit(
+        title: String,
+        locationLabel: String,
+        itemPreview: String,
+        reason: String
+    ) {
+        _currentNotice.value = ModerationDeletionNotice(
+            title = title,
+            locationLabel = locationLabel,
+            itemPreview = itemPreview.trim().take(400),
+            reason = reason.trim().ifBlank { "مخالفة سياسات التطبيق التعليمية" }
+        )
+    }
+
+    fun dismiss() {
+        _currentNotice.value = null
+    }
+}
 
 sealed interface ModerationGateOutcome {
     data object Approved : ModerationGateOutcome
@@ -52,9 +87,7 @@ class ModerationRepository(
     private val auth: FirebaseAuth = Firebase.auth
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        MimoFirestoreProvider.get(context)
     )
 
     private data class CachedWarningEntry(
@@ -423,12 +456,6 @@ class ModerationRepository(
                 "حسابك معلق حالياً قيد المراجعة الإدارية. يمكنك إرسال اعتراض من شاشة حالة الحساب."
             )
         }
-        if (existingWarning != null && existingWarning.restrictedUntilMs > nowMs) {
-            val mins = existingWarning.remainingRestrictionMinutes(nowMs)
-            return ModerationGateOutcome.Rejected(
-                "تم تقييد إرسال الرسائل مؤقتاً لمدة $mins دقيقة بسبب تكرار المخالفات. يمكنك تقديم اعتراض للمراجعة."
-            )
-        }
 
         // Slow Mode: منع إرسال أكثر من رسالة/تعليق كل 3 ثوانٍ
         val lastSentAt = lastSentAtByUid[uid] ?: 0L
@@ -462,21 +489,25 @@ class ModerationRepository(
             writeModerationLog(
                 uid = uid,
                 userName = sender.fullName,
+                userShortId = sender.shortId,
+                userWilaya = sender.wilayaName,
+                targetParentId = targetParentId,
                 contentType = ModerationContentType.TEXT,
                 sourceLocation = sourceLocation,
                 decision = textResult.decision,
                 category = textResult.category.name,
                 reason = textResult.reasonAr,
-                preview = textContent.take(160),
+                preview = textContent.take(1500),
                 severityScore = textResult.severityScore,
                 actionTaken = actionTaken
             )
-            val politeSuffix = when (actionTaken) {
-                "SUSPENDED" -> "\nتم تعليق الحساب مؤقتاً للمراجعة بسبب خطورة أو تكرار المخالفات."
-                "RESTRICTED" -> "\nملاحظة: تم تقييد الإرسال مؤقتاً لمدة ${config.restrictionMinutes} دقيقة لتكرار المخالفات."
-                else -> "\nتنبيه أولي: يُرجى الالتزام بقواعد الاحترام داخل التطبيق."
-            }
-            return ModerationGateOutcome.Rejected("${textResult.reasonAr}$politeSuffix")
+            ModerationNoticeBus.emit(
+                title = "تم منع إرسال المحتوى المخالف",
+                locationLabel = sourceLocation.labelAr,
+                itemPreview = textContent,
+                reason = textResult.reasonAr
+            )
+            return ModerationGateOutcome.Rejected("تم منع النشر: ${textResult.reasonAr}")
         }
 
         // 4. فحص جميع الصور المرفقة محلياً + عبر Gemini AI قبل النشر
@@ -500,18 +531,25 @@ class ModerationRepository(
                 writeModerationLog(
                     uid = uid,
                     userName = sender.fullName,
+                    userShortId = sender.shortId,
+                    userWilaya = sender.wilayaName,
+                    targetParentId = targetParentId,
                     contentType = ModerationContentType.IMAGE,
                     sourceLocation = sourceLocation,
                     decision = ModerationDecision.REJECTED,
                     category = "UNSAFE_IMAGE",
                     reason = imageResult.reasonAr,
-                    preview = "صورة مرفوضة (${(imageResult.skinRatio * 100).toInt()}%)",
+                    preview = "صورة مرفوضة (${(imageResult.skinRatio * 100).toInt()}%) • ${textContent.take(300)}".trim(),
                     severityScore = 8,
                     actionTaken = actionTaken
                 )
-                return ModerationGateOutcome.Rejected(
-                    "${imageResult.reasonAr}\n${imageResult.disclaimerAr}"
+                ModerationNoticeBus.emit(
+                    title = "تم منع نشر الصورة المخالفة",
+                    locationLabel = sourceLocation.labelAr,
+                    itemPreview = textContent.ifBlank { "صورة مرفقة" },
+                    reason = imageResult.reasonAr
                 )
+                return ModerationGateOutcome.Rejected("تم رفض الصورة: ${imageResult.reasonAr}")
             }
 
             val aiImageVerdict = GeminiModerationService.moderateImageBase64(
@@ -532,20 +570,26 @@ class ModerationRepository(
                     writeModerationLog(
                         uid = uid,
                         userName = sender.fullName,
+                        userShortId = sender.shortId,
+                        userWilaya = sender.wilayaName,
+                        targetParentId = targetParentId,
                         contentType = ModerationContentType.IMAGE,
                         sourceLocation = sourceLocation,
                         decision = ModerationDecision.REJECTED,
                         category = "GEMINI_AI_IMAGE",
                         reason = aiImageVerdict.reason,
-                        preview = "صورة مرفوضة بالذكاء الاصطناعي",
+                        preview = "صورة مرفوضة بالذكاء الاصطناعي • ${textContent.take(300)}".trim(),
                         severityScore = 8,
                         actionTaken = actionTaken
                     )
-                    val strikeNote = if (actionTaken == "SUSPENDED") {
-                        "\nتم حظر الحساب تلقائياً لبلوغ الحد الأقصى للمخالفات."
-                    } else ""
+                    ModerationNoticeBus.emit(
+                        title = "تم منع الصورة بواسطة الرقابة الذكية",
+                        locationLabel = sourceLocation.labelAr,
+                        itemPreview = textContent.ifBlank { "صورة مرفقة" },
+                        reason = aiImageVerdict.reason
+                    )
                     return ModerationGateOutcome.Rejected(
-                        "تم رفض الصورة بواسطة الرقابة الذكية: ${aiImageVerdict.reason}$strikeNote"
+                        "تم رفض الصورة بواسطة الرقابة الذكية: ${aiImageVerdict.reason}"
                     )
                 }
             } else if (imageResult.decision == ImageSafetyDecision.UNCERTAIN) {
@@ -567,12 +611,15 @@ class ModerationRepository(
                 writeModerationLog(
                     uid = uid,
                     userName = sender.fullName,
+                    userShortId = sender.shortId,
+                    userWilaya = sender.wilayaName,
+                    targetParentId = targetParentId,
                     contentType = ModerationContentType.IMAGE,
                     sourceLocation = sourceLocation,
                     decision = ModerationDecision.SUSPICIOUS,
                     category = "UNCERTAIN_IMAGE",
                     reason = imageResult.reasonAr,
-                    preview = "صورة محوّلة للمراجعة",
+                    preview = "صورة محوّلة للمراجعة • ${textContent.take(300)}".trim(),
                     severityScore = 3,
                     actionTaken = "QUEUED"
                 )
@@ -602,12 +649,15 @@ class ModerationRepository(
             writeModerationLog(
                 uid = uid,
                 userName = sender.fullName,
+                userShortId = sender.shortId,
+                userWilaya = sender.wilayaName,
+                targetParentId = targetParentId,
                 contentType = ModerationContentType.TEXT,
                 sourceLocation = sourceLocation,
                 decision = ModerationDecision.SUSPICIOUS,
                 category = textResult.category.name,
                 reason = textResult.reasonAr,
-                preview = textContent.take(160),
+                preview = textContent.take(1500),
                 severityScore = textResult.severityScore,
                 actionTaken = "QUEUED"
             )
@@ -629,7 +679,8 @@ class ModerationRepository(
     suspend fun moderateTextAsyncWithGemini(
         sender: UserProfile,
         sourceLocation: ModerationSourceLocation,
-        textContent: String
+        textContent: String,
+        targetParentId: String = ""
     ): AiModerationVerdict {
         val cleaned = textContent.trim()
         if (cleaned.isBlank()) {
@@ -651,14 +702,23 @@ class ModerationRepository(
             writeModerationLog(
                 uid = uid,
                 userName = sender.fullName,
+                userShortId = sender.shortId,
+                userWilaya = sender.wilayaName,
+                targetParentId = targetParentId,
                 contentType = ModerationContentType.TEXT,
                 sourceLocation = sourceLocation,
                 decision = ModerationDecision.REJECTED,
                 category = "GEMINI_AI_TEXT",
                 reason = verdict.reason,
-                preview = cleaned.take(160),
+                preview = cleaned.take(1500),
                 severityScore = 7,
                 actionTaken = actionTaken
+            )
+            ModerationNoticeBus.emit(
+                title = "تم حذف المحتوى المخالف تلقائياً",
+                locationLabel = sourceLocation.labelAr,
+                itemPreview = cleaned,
+                reason = verdict.reason
             )
         }
         return verdict
@@ -669,7 +729,8 @@ class ModerationRepository(
         sourceLocation: ModerationSourceLocation,
         audioBase64: String,
         durationSec: Long,
-        caption: String = ""
+        caption: String = "",
+        targetParentId: String = ""
     ): AiModerationVerdict {
         val cleanedAudio = audioBase64.trim()
         if (cleanedAudio.isBlank()) {
@@ -692,17 +753,28 @@ class ModerationRepository(
                 reason = verdict.reason,
                 isSevereThreat = false
             )
+            val voicePreview = "رسالة صوتية (${durationSec.coerceAtLeast(1L)}ث)" +
+                if (caption.isNotBlank()) " • ${caption.take(300)}" else ""
             writeModerationLog(
                 uid = uid,
                 userName = sender.fullName,
+                userShortId = sender.shortId,
+                userWilaya = sender.wilayaName,
+                targetParentId = targetParentId,
                 contentType = ModerationContentType.VOICE,
                 sourceLocation = sourceLocation,
                 decision = ModerationDecision.REJECTED,
                 category = "GEMINI_AI_VOICE",
                 reason = verdict.reason,
-                preview = "رسالة صوتية مرفوضة (${durationSec.coerceAtLeast(1L)}ث)",
+                preview = voicePreview,
                 severityScore = 7,
                 actionTaken = actionTaken
+            )
+            ModerationNoticeBus.emit(
+                title = "تم حذف الرسالة الصوتية تلقائياً",
+                locationLabel = sourceLocation.labelAr,
+                itemPreview = voicePreview,
+                reason = verdict.reason
             )
         }
         return verdict
@@ -737,17 +809,28 @@ class ModerationRepository(
                 reason = verdict.reason,
                 isSevereThreat = false
             )
+            val reelPreview = listOf(title, caption).filter { it.isNotBlank() }
+                .joinToString(" • ").ifBlank { "فيديو ريلز" }.take(1000)
             writeModerationLog(
                 uid = uid,
                 userName = sender.fullName,
+                userShortId = sender.shortId,
+                userWilaya = sender.wilayaName,
+                targetParentId = subjectTag.take(128),
                 contentType = ModerationContentType.VIDEO,
                 sourceLocation = ModerationSourceLocation.POST,
                 decision = ModerationDecision.REJECTED,
                 category = "GEMINI_AI_REEL",
                 reason = verdict.reason,
-                preview = title.ifBlank { caption }.ifBlank { "فيديو ريلز" }.take(160),
+                preview = reelPreview,
                 severityScore = 8,
                 actionTaken = actionTaken
+            )
+            ModerationNoticeBus.emit(
+                title = "تم رفض نشر فيديو الريلز",
+                locationLabel = "فيديو ريلز ($subjectTag)",
+                itemPreview = reelPreview,
+                reason = verdict.reason
             )
         }
         return verdict
@@ -783,23 +866,10 @@ class ModerationRepository(
         val nowMs = System.currentTimeMillis()
         val prevCount = existingWarning?.warningsCount ?: 0L
         val newCount = prevCount + 1L
-        val effectiveSuspendStrikes = config.autoSuspendStrikes.coerceIn(2L, 3L)
-        val shouldSuspend = isSevereThreat || newCount >= effectiveSuspendStrikes
-        val shouldRestrict = !shouldSuspend && newCount >= config.autoRestrictStrikes
-        val newRestrictedUntil = when {
-            shouldSuspend -> existingWarning?.restrictedUntilMs ?: 0L
-            shouldRestrict -> maxOf(
-                existingWarning?.restrictedUntilMs ?: 0L,
-                nowMs + config.restrictionMinutes.coerceIn(1L, 10080L) * 60_000L
-            )
-            else -> existingWarning?.restrictedUntilMs ?: 0L
-        }
-
-        val actionTaken = when {
-            shouldSuspend -> "SUSPENDED"
-            shouldRestrict -> "RESTRICTED"
-            else -> "WARNING"
-        }
+        // Never auto-ban or auto-restrict: delete/block violating item only while logging strikes for Admin review
+        val preservedSuspended = existingWarning?.suspended == true
+        val preservedRestrictedUntil = existingWarning?.restrictedUntilMs ?: 0L
+        val actionTaken = "DELETED"
 
         val warningRef = db.collection("user_warnings").document(uid)
         val cleanReason = reason.trim().take(350)
@@ -810,8 +880,8 @@ class ModerationRepository(
                         "uid" to uid,
                         "userName" to userName.trim().take(90),
                         "warningsCount" to newCount,
-                        "restrictedUntilMs" to newRestrictedUntil,
-                        "suspended" to shouldSuspend,
+                        "restrictedUntilMs" to 0L,
+                        "suspended" to false,
                         "lastViolationReason" to cleanReason,
                         "lastViolationAtMs" to nowMs,
                         "appealText" to "",
@@ -825,18 +895,10 @@ class ModerationRepository(
                     mapOf(
                         "userName" to userName.trim().take(90),
                         "warningsCount" to newCount,
-                        "restrictedUntilMs" to newRestrictedUntil,
-                        "suspended" to (existingWarning.suspended || shouldSuspend),
+                        "restrictedUntilMs" to preservedRestrictedUntil,
+                        "suspended" to preservedSuspended,
                         "lastViolationReason" to cleanReason,
                         "lastViolationAtMs" to nowMs,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
-            if (shouldSuspend) {
-                db.collection("users").document(uid).update(
-                    mapOf(
-                        "suspended" to true,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -853,6 +915,9 @@ class ModerationRepository(
     private suspend fun writeModerationLog(
         uid: String,
         userName: String,
+        userShortId: String = "",
+        userWilaya: String = "",
+        targetParentId: String = "",
         contentType: ModerationContentType,
         sourceLocation: ModerationSourceLocation,
         decision: ModerationDecision,
@@ -863,21 +928,23 @@ class ModerationRepository(
         actionTaken: String
     ) {
         try {
-            db.collection("moderation_logs").document().set(
-                mapOf(
-                    "userId" to uid,
-                    "userName" to userName.ifBlank { "مستخدم" }.take(90),
-                    "contentType" to contentType.name,
-                    "sourceLocation" to sourceLocation.name,
-                    "decision" to decision.name,
-                    "category" to category.take(60),
-                    "reason" to reason.ifBlank { "مخالفة سياسات المحتوى" }.take(350),
-                    "contentPreview" to preview.take(220),
-                    "severityScore" to severityScore.coerceIn(0, 10).toLong(),
-                    "actionTaken" to actionTaken.take(40),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "userName" to userName.ifBlank { "مستخدم" }.take(90),
+                "contentType" to contentType.name,
+                "sourceLocation" to sourceLocation.name,
+                "decision" to decision.name,
+                "category" to category.take(60),
+                "reason" to reason.ifBlank { "مخالفة سياسات المحتوى" }.take(480),
+                "contentPreview" to preview.take(1800),
+                "severityScore" to severityScore.coerceIn(0, 10).toLong(),
+                "actionTaken" to actionTaken.take(40),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (userShortId.isNotBlank()) payload["userShortId"] = userShortId.take(24)
+            if (userWilaya.isNotBlank()) payload["userWilaya"] = userWilaya.take(60)
+            if (targetParentId.isNotBlank()) payload["targetParentId"] = targetParentId.take(128)
+            db.collection("moderation_logs").document().set(payload).await()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -929,7 +996,7 @@ class ModerationRepository(
 
     // --- ADMIN MODERATION CENTER ---
 
-    fun observeAllModerationLogs(limitCount: Long = 100L): Flow<List<ModerationLogEntry>> = flow {
+    fun observeAllModerationLogs(limitCount: Long = 60L): Flow<List<ModerationLogEntry>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("moderation_logs")
@@ -945,7 +1012,7 @@ class ModerationRepository(
         )
     }
 
-    fun observeModerationQueue(limitCount: Long = 80L): Flow<List<ModerationQueueItem>> = flow {
+    fun observeModerationQueue(limitCount: Long = 40L): Flow<List<ModerationQueueItem>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("moderation_queue")
@@ -961,7 +1028,7 @@ class ModerationRepository(
         )
     }
 
-    fun observeAllUserWarnings(limitCount: Long = 100L): Flow<List<UserWarningStatus>> = flow {
+    fun observeAllUserWarnings(limitCount: Long = 50L): Flow<List<UserWarningStatus>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("user_warnings")

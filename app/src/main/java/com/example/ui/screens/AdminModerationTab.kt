@@ -25,12 +25,15 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +61,7 @@ import com.example.model.ModerationDecision
 import com.example.model.ModerationLogEntry
 import com.example.model.ModerationQueueItem
 import com.example.model.ModerationQueueStatus
+import com.example.model.ModerationSourceLocation
 import com.example.model.UiState
 import com.example.model.UserWarningStatus
 import com.example.moderation.ImageModerationResult
@@ -108,6 +112,8 @@ fun AdminModerationTab(
         warnings.filter { it.suspended }
     }
     var aiSampleInput by remember { mutableStateOf("") }
+    var logsSearch by remember { mutableStateOf("") }
+    var selectedLogType by remember { mutableStateOf("ALL") }
 
     val rejectedTextCount = remember(logs) {
         logs.count {
@@ -212,7 +218,7 @@ fun AdminModerationTab(
                     }
 
                     Text(
-                        text = "يفحص التعليقات والرسائل والصور وفيديوهات الريلز والصوتيات بالدارجة والعربية والفرنسية بصيغة JSON، مع وضع بطيء (3ث) وحظر تلقائي عند 3 مخالفات.",
+                        text = "يفحص التعليقات والرسائل والصور وفيديوهات الريلز والصوتيات بالدارجة والعربية والفرنسية، ويحذف المخالفات فوراً مع إظهار السبب للمستخدم وللإدارة (بدون حظر تلقائي للحساب).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlate
                     )
@@ -591,64 +597,160 @@ fun AdminModerationTab(
             }
         }
 
-        // Recent Automated Moderation Logs
+        // Full Moderation Logs with Search & Type Filter
         item(key = "logs_header") {
-            Text(
-                text = "سجل القرارات التلقائية الأخير (${logs.size})",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = SlateText,
-                modifier = Modifier.padding(top = 6.dp)
-            )
-        }
-
-        items(logs.take(30), key = { it.id }) { entry ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = CardWhite)
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
+            val typeOptions = remember {
+                listOf(
+                    "ALL" to "الكل",
+                    ModerationContentType.TEXT.name to "نصوص",
+                    ModerationContentType.IMAGE.name to "صور",
+                    ModerationContentType.VOICE.name to "صوتيات",
+                    ModerationContentType.VIDEO.name to "فيديو"
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "سجل المخالفات والمحذوفات الكامل (${logs.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = SlateText,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "${entry.userName} • ${entry.contentType}/${entry.sourceLocation}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = SlateText
-                        )
-                        Surface(
-                            color = if (entry.decision == ModerationDecision.SUSPICIOUS.name) VerifiedGoldContainer else DangerRedContainer,
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                text = entry.decision,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (entry.decision == ModerationDecision.SUSPICIOUS.name) Color(0xFF92400E) else DangerRed,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    typeOptions.forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedLogType == key,
+                            onClick = { selectedLogType = key },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RoyalBlue,
+                                selectedLabelColor = Color.White
                             )
-                        }
-                    }
-                    Text(
-                        text = entry.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MutedSlate
-                    )
-                    if (entry.contentPreview.isNotBlank()) {
-                        Text(
-                            text = entry.contentPreview,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateText
                         )
                     }
+                }
+                OutlinedTextField(
+                    value = logsSearch,
+                    onValueChange = { logsSearch = it },
+                    placeholder = { Text("ابحث بالاسم، المعرف #DZ-، الولاية، السبب أو نص المخالفة...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_logs_search_input")
+                )
+            }
+        }
+
+        val qLog = logsSearch.trim().removePrefix("#")
+        val filteredLogs = logs.filter { entry ->
+            val typeOk = selectedLogType == "ALL" || entry.contentType == selectedLogType
+            val qOk = qLog.isBlank() ||
+                entry.userName.contains(qLog, true) ||
+                entry.userShortId.contains(qLog, true) ||
+                entry.userId.contains(qLog, true) ||
+                entry.userWilaya.contains(qLog, true) ||
+                entry.reason.contains(qLog, true) ||
+                entry.contentPreview.contains(qLog, true) ||
+                entry.sourceLocation.contains(qLog, true)
+            typeOk && qOk
+        }
+
+        if (filteredLogs.isEmpty()) {
+            item(key = "logs_empty") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
                     Text(
-                        text = formatTimestampAr(entry.createdAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MutedSlate
+                        text = "لا توجد سجلات مطابقة للبحث حالياً.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSlate,
+                        modifier = Modifier.padding(14.dp)
                     )
+                }
+            }
+        } else {
+            items(filteredLogs, key = { it.id }) { entry ->
+                val locLabel = ModerationSourceLocation.entries
+                    .firstOrNull { it.name == entry.sourceLocation }?.labelAr
+                    ?: entry.sourceLocation
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val shortPart = entry.userShortId.takeIf { it.isNotBlank() }?.let { " (#$it)" }.orEmpty()
+                            Text(
+                                text = "${entry.userName.ifBlank { entry.userId }}$shortPart",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SlateText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                color = if (entry.decision == ModerationDecision.SUSPICIOUS.name) VerifiedGoldContainer else DangerRedContainer,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = "${entry.decision} • ${entry.actionTaken.ifBlank { "DELETED" }}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (entry.decision == ModerationDecision.SUSPICIOUS.name) Color(0xFF92400E) else DangerRed,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        val meta = buildList {
+                            add("النوع: ${entry.contentType}")
+                            add("المكان: $locLabel")
+                            if (entry.userWilaya.isNotBlank()) add("الولاية: ${entry.userWilaya}")
+                            if (entry.targetParentId.isNotBlank()) add("المعرف: ${entry.targetParentId}")
+                        }.joinToString(" • ")
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RoyalBlue
+                        )
+
+                        Text(
+                            text = "السبب: ${entry.reason}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = DangerRed
+                        )
+
+                        if (entry.contentPreview.isNotBlank()) {
+                            Surface(
+                                color = InputBackground,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = entry.contentPreview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateText,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "UID: ${entry.userId} • ${formatTimestampAr(entry.createdAt)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedSlate
+                        )
+                    }
                 }
             }
         }

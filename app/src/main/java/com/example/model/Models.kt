@@ -577,6 +577,9 @@ data class ModerationLogEntry(
     @DocumentId val id: String = "",
     val userId: String = "",
     val userName: String = "",
+    val userShortId: String = "",
+    val userWilaya: String = "",
+    val targetParentId: String = "",
     val contentType: String = ModerationContentType.TEXT.name,
     val sourceLocation: String = ModerationSourceLocation.DM.name,
     val decision: String = ModerationDecision.REJECTED.name,
@@ -584,7 +587,7 @@ data class ModerationLogEntry(
     val reason: String = "",
     val contentPreview: String = "",
     val severityScore: Long = 0L,
-    val actionTaken: String = "WARNING",
+    val actionTaken: String = "DELETED",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -781,3 +784,20 @@ data class ChallengeMessage(
 ) {
     fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
 }
+
+@Keep
+@IgnoreExtraProperties
+data class DailyVisitRecord(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val dateKey: String = "",
+    val shortId: String = "",
+    val fullName: String = "",
+    val role: String = UserRole.STUDENT.name,
+    val wilayaName: String = "",
+    val cohortKey: String = "",
+    val visitCount: Long = 1L,
+    val lastSeenAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

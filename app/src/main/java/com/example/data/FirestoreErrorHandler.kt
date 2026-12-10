@@ -55,3 +55,33 @@ fun handleFirestoreError(
     Log.e("FirestoreError", "Firestore Error: $jsonString")
     return jsonString
 }
+
+fun formatFirestoreUserMessage(error: Throwable?, fallback: String): String {
+    if (error == null) return fallback
+    val causes = generateSequence(error) { it.cause }.toList()
+    val firestoreEx = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+    val combinedMsg = causes.mapNotNull { it.message }.joinToString(" ").lowercase()
+
+    if (firestoreEx?.code == FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED ||
+        combinedMsg.contains("quota exceeded") ||
+        combinedMsg.contains("resource_exhausted") ||
+        combinedMsg.contains("free daily read units")
+    ) {
+        return "تم بلوغ الحد اليومي المجاني لقاعدة البيانات مؤقتاً (حصة الخطة المجانية). سيتم إعادة تصفير الحصة تلقائياً غداً، أو يمكن للإدارة ترقية خطة Firebase."
+    }
+    if (firestoreEx?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+        combinedMsg.contains("permission_denied") ||
+        combinedMsg.contains("missing or insufficient permissions")
+    ) {
+        return "تعذر إتمام العملية بسبب قيود الصلاحيات الحالية."
+    }
+    if (firestoreEx?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+        firestoreEx?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+        combinedMsg.contains("unavailable") ||
+        combinedMsg.contains("offline")
+    ) {
+        return "الاتصال بقاعدة البيانات غير متاح حالياً، تحقق من الإنترنت وحاول مجدداً."
+    }
+    return (firestoreEx ?: error).localizedMessage?.takeIf { it.isNotBlank() } ?: fallback
+}
+

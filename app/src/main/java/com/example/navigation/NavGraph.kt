@@ -10,8 +10,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -71,6 +73,7 @@ import com.example.data.AuthRepository
 import com.example.data.ChallengeRepository
 import com.example.data.FirestoreRepository
 import com.example.data.ModerationRepository
+import com.example.data.formatFirestoreUserMessage
 import com.example.model.AdPlacement
 import com.example.model.AppealStatus
 import com.example.model.Post
@@ -78,16 +81,24 @@ import com.example.model.ReportTargetType
 import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.example.data.MimoFirestoreProvider
+import com.example.data.ModerationNoticeBus
 import com.example.model.AlgerianData
 import com.example.model.NotificationType
+import com.example.service.BackgroundNotificationScheduler
 import com.example.service.MediaUploadCoordinator
 import com.example.service.VideoPublishRequest
 import com.example.ui.components.IncomingChallengeCallOverlay
@@ -114,6 +125,8 @@ import com.example.ui.screens.RoomDetailScreen
 import com.example.ui.screens.TeacherGroupChatScreen
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
+import com.example.ui.theme.InputBackground
 import com.example.ui.theme.MimoDzLogo
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.ReportModalDialog
@@ -132,7 +145,6 @@ import com.example.viewmodel.SessionViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -165,6 +177,13 @@ private sealed interface UserListSheetMode {
     data class Likers(val post: Post) : UserListSheetMode
     data class Followers(val uid: String, val name: String) : UserListSheetMode
     data class Following(val uid: String, val name: String) : UserListSheetMode
+}
+
+private sealed interface AdminNavTarget {
+    data class Cohort(val cohortId: String) : AdminNavTarget
+    data class TeacherGroup(val subject: String, val cycle: String) : AdminNavTarget
+    data class Room(val roomId: String) : AdminNavTarget
+    data class Challenge(val roomId: String) : AdminNavTarget
 }
 
 @Composable
@@ -222,6 +241,7 @@ fun AppNavigation() {
                 currentUserId = user.uid,
                 initialAdminPortal = preferAdminPortal,
                 onSignOut = {
+                    BackgroundNotificationScheduler.cancelAll(context.applicationContext)
                     scope.launch {
                         AuthRepository.signOut(credentialManagerProvider.value)
                     }
@@ -268,7 +288,7 @@ private fun AuthenticatedAppRoot(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val db = MimoFirestoreProvider.get(app)
                 SessionViewModel(FirestoreRepository(db), db, currentUserId, deviceHash)
             }
         }
@@ -283,6 +303,7 @@ private fun AuthenticatedAppRoot(
     val deviceLockBlocked by sessionVm.deviceLockBlocked.collectAsStateWithLifecycle()
 
     var showDirectAdminPortal by remember(initialAdminPortal) { mutableStateOf(initialAdminPortal) }
+    var pendingAdminNavTarget by remember { mutableStateOf<AdminNavTarget?>(null) }
 
     if (showDirectAdminPortal && isAdmin) {
         val adminVm: AdminViewModel = viewModel(
@@ -290,7 +311,7 @@ private fun AuthenticatedAppRoot(
             factory = viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[APPLICATION_KEY])
-                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                    val db = MimoFirestoreProvider.get(app)
                     AdminViewModel(FirestoreRepository(db), isSuperAdmin)
                 }
             }
@@ -304,6 +325,9 @@ private fun AuthenticatedAppRoot(
         val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
         val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
         val roomsState by adminVm.allRoomsState.collectAsStateWithLifecycle()
+        val challengeRoomsState by adminVm.allChallengeRoomsState.collectAsStateWithLifecycle()
+        val dailyVisitsState by adminVm.dailyVisitsState.collectAsStateWithLifecycle()
+        val selectedVisitDateKey by adminVm.selectedVisitDateKey.collectAsStateWithLifecycle()
         val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
         val adsState by adminVm.adsState.collectAsStateWithLifecycle()
         val adSettings by adminVm.adSettingsState.collectAsStateWithLifecycle()
@@ -317,6 +341,19 @@ private fun AuthenticatedAppRoot(
         val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
         val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
         val aiTestState by adminVm.aiTestState.collectAsStateWithLifecycle()
+        val navigateFromDirectAdmin: (AdminNavTarget) -> Unit = { target ->
+            val loadedProfile = (profileState as? UiState.Success)?.data
+            if (loadedProfile != null && !loadedProfile.suspended) {
+                pendingAdminNavTarget = target
+                showDirectAdminPortal = false
+            } else {
+                android.widget.Toast.makeText(
+                    appContext,
+                    "يرجى إكمال بيانات الحساب للدخول إلى شاشات المراقبة التفاعلية",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
         BackHandler { showDirectAdminPortal = false }
         AdminDashboardScreen(
             isAdmin = isAdmin,
@@ -365,9 +402,19 @@ private fun AuthenticatedAppRoot(
             supervisorsState = supervisorsState,
             supervisorLogsState = supervisorLogsState,
             onToggleSupervisor = { targetUser, enable -> adminVm.setSupervisorStatus(targetUser, enable) },
+            onSeedCommunity = { adminVm.seedCommunityContent() },
             aiTestState = aiTestState,
             onRunAiModerationTest = { adminVm.runAiModerationTest(it) },
-            onClearAiTestResult = { adminVm.clearAiTestResult() }
+            onClearAiTestResult = { adminVm.clearAiTestResult() },
+            challengeRoomsState = challengeRoomsState,
+            dailyVisitsState = dailyVisitsState,
+            selectedVisitDateKey = selectedVisitDateKey,
+            onSelectVisitDateKey = { adminVm.selectVisitDateKey(it) },
+            onDeleteChallengeRoom = { adminVm.deleteChallengeRoom(it) },
+            onOpenCohortChat = { cohortId -> navigateFromDirectAdmin(AdminNavTarget.Cohort(cohortId)) },
+            onOpenTeacherGroup = { subject, cycle -> navigateFromDirectAdmin(AdminNavTarget.TeacherGroup(subject, cycle)) },
+            onOpenRoom = { roomId -> navigateFromDirectAdmin(AdminNavTarget.Room(roomId)) },
+            onOpenChallengeRoom = { roomId -> navigateFromDirectAdmin(AdminNavTarget.Challenge(roomId)) }
         )
         return
     }
@@ -529,6 +576,8 @@ private fun AuthenticatedAppRoot(
                     isAdmin = isAdmin,
                     isSuperAdmin = isSuperAdmin,
                     sessionVm = sessionVm,
+                    pendingAdminNavTarget = pendingAdminNavTarget,
+                    onConsumeAdminNavTarget = { pendingAdminNavTarget = null },
                     onSignOut = onSignOut
                 )
             }
@@ -579,6 +628,8 @@ private fun MainNavHost(
     isAdmin: Boolean,
     isSuperAdmin: Boolean = false,
     sessionVm: SessionViewModel,
+    pendingAdminNavTarget: AdminNavTarget? = null,
+    onConsumeAdminNavTarget: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -594,7 +645,7 @@ private fun MainNavHost(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val db = MimoFirestoreProvider.get(app)
                 FeedViewModel(FirestoreRepository(db), currentUser.uid)
             }
         }
@@ -605,7 +656,7 @@ private fun MainNavHost(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val db = MimoFirestoreProvider.get(app)
                 RoomsChatViewModel(FirestoreRepository(db), currentUser.uid)
             }
         }
@@ -616,7 +667,7 @@ private fun MainNavHost(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val db = MimoFirestoreProvider.get(app)
                 val prefs = app.getSharedPreferences(
                     "mimo_dz_search_prefs_${currentUser.uid}",
                     Context.MODE_PRIVATE
@@ -631,7 +682,7 @@ private fun MainNavHost(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val db = MimoFirestoreProvider.get(app)
                 ChallengeViewModel(
                     repository = ChallengeRepository(db, ModerationRepository(db)),
                     currentUserId = currentUser.uid
@@ -639,6 +690,39 @@ private fun MainNavHost(
             }
         }
     )
+
+    var adminTeacherSubject by remember { mutableStateOf("") }
+    var adminTeacherCycle by remember { mutableStateOf("") }
+
+    LaunchedEffect(currentUser.uid) {
+        BackgroundNotificationScheduler.schedulePeriodic(context.applicationContext)
+        FirestoreRepository(feedVm.firestoreDb()).recordDailyAppEntry(currentUser)
+    }
+
+    LaunchedEffect(pendingAdminNavTarget, currentUser.uid) {
+        val target = pendingAdminNavTarget ?: return@LaunchedEffect
+        when (target) {
+            is AdminNavTarget.Cohort -> {
+                roomsChatVm.setCohortId(target.cohortId, currentUser, bypassStudentLock = true)
+                navController.navigate(ROUTE_GENERAL_CHAT)
+            }
+            is AdminNavTarget.TeacherGroup -> {
+                adminTeacherSubject = target.subject
+                adminTeacherCycle = target.cycle
+                roomsChatVm.setTeacherGroup(target.subject, target.cycle, bypassSubjectLock = true)
+                navController.navigate(ROUTE_TEACHER_GROUP)
+            }
+            is AdminNavTarget.Room -> {
+                roomsChatVm.openRoom(target.roomId)
+                navController.navigate("room_detail/${target.roomId}")
+            }
+            is AdminNavTarget.Challenge -> {
+                challengeVm.openChallenge(target.roomId)
+                navController.navigate("challenge_detail/${target.roomId}")
+            }
+        }
+        onConsumeAdminNavTarget()
+    }
 
     LaunchedEffect(
         currentUser.role,
@@ -648,7 +732,7 @@ private fun MainNavHost(
         currentUser.level
     ) {
         feedVm.syncProfileFilters(currentUser)
-        roomsChatVm.setCohortId(currentUser.cohortKey, currentUser)
+        roomsChatVm.setCohortId(currentUser.cohortKey, currentUser, bypassStudentLock = isAdmin)
         roomsChatVm.syncTeacherGroupFromProfile(currentUser)
     }
 
@@ -688,7 +772,11 @@ private fun MainNavHost(
     val selectedSubjectFilter by feedVm.selectedSubjectFilter.collectAsStateWithLifecycle()
     val activeCohortFilter by feedVm.activeCohortFilter.collectAsStateWithLifecycle()
     val feedState by feedVm.feedPostsState.collectAsStateWithLifecycle()
-    val reelsState by feedVm.reelsPostsState.collectAsStateWithLifecycle()
+    val reelsState by if (selectedBottomTab == MainBottomTab.REELS) {
+        feedVm.reelsPostsState.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf<UiState<List<Post>>>(UiState.Loading) }
+    }
     val likedPostIds by feedVm.likedPostIds.collectAsStateWithLifecycle()
     val bookmarkedPostIds by feedVm.bookmarkedPostIds.collectAsStateWithLifecycle()
     val followingIds by feedVm.followingIds.collectAsStateWithLifecycle()
@@ -743,12 +831,16 @@ private fun MainNavHost(
     val unreadMessagesCount = remember(conversationsState, currentUser.uid) {
         (conversationsState as? UiState.Success)?.data?.count { currentUser.uid in it.unreadBy } ?: 0
     }
+    var attemptedPeerUids by remember(currentUser.uid) { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(conversationsState, currentUser.uid) {
         val convs = (conversationsState as? UiState.Success)?.data.orEmpty()
         val peerUids = convs.mapNotNull { c ->
             c.participantIds.firstOrNull { it != currentUser.uid }
         }.distinct()
-        peerUids.filter { it !in peerProfilesMap }.forEach { uid ->
+        val pendingUids = peerUids.filter { it !in peerProfilesMap && it !in attemptedPeerUids }
+        if (pendingUids.isEmpty()) return@LaunchedEffect
+        attemptedPeerUids = attemptedPeerUids + pendingUids
+        pendingUids.forEach { uid ->
             val fetched = feedVm.loadUserProfile(uid)
             if (fetched != null) {
                 peerProfilesMap = peerProfilesMap + (uid to fetched)
@@ -1331,12 +1423,12 @@ private fun MainNavHost(
                     }
                 },
                 onOpenCohortChat = { cohortId ->
-                    if (!currentUser.isTeacherRole && cohortId != currentUser.cohortKey) {
+                    if (!currentUser.isTeacherRole && !isAdmin && cohortId != currentUser.cohortKey) {
                         scope.launch {
                             snackbarHostState.showSnackbar("لا يمكنك الدخول إلى دردشة مستوى أو شعبة أخرى")
                         }
                     } else {
-                        roomsChatVm.setCohortId(cohortId, currentUser)
+                        roomsChatVm.setCohortId(cohortId, currentUser, bypassStudentLock = isAdmin)
                         navController.navigate(ROUTE_GENERAL_CHAT)
                     }
                 },
@@ -1479,7 +1571,8 @@ private fun MainNavHost(
                         replyToPreview = reply?.preview.orEmpty(),
                         onSent = onSent
                     )
-                }
+                },
+                isAdmin = isAdmin
             )
         }
 
@@ -1585,7 +1678,8 @@ private fun MainNavHost(
                     } else {
                         navController.navigate("peer_profile/$uid")
                     }
-                }
+                },
+                isAdmin = isAdmin
             )
         }
 
@@ -1595,8 +1689,8 @@ private fun MainNavHost(
             val hasMoreOlderCohort by roomsChatVm.hasMoreOlderCohort.collectAsStateWithLifecycle()
             val isLoadingOlderCohort by roomsChatVm.isLoadingOlderCohort.collectAsStateWithLifecycle()
 
-            LaunchedEffect(currentUser.role, currentUser.cohortKey, activeCohortId) {
-                if (!currentUser.isTeacherRole && currentUser.cohortKey.isNotBlank() && activeCohortId != currentUser.cohortKey) {
+            LaunchedEffect(currentUser.role, currentUser.cohortKey, activeCohortId, isAdmin) {
+                if (!currentUser.isTeacherRole && !isAdmin && currentUser.cohortKey.isNotBlank() && activeCohortId != currentUser.cohortKey) {
                     roomsChatVm.setCohortId(currentUser.cohortKey, currentUser)
                 }
             }
@@ -1606,7 +1700,7 @@ private fun MainNavHost(
                 activeCohortId = activeCohortId,
                 messagesState = cohortMessagesState,
                 onBack = { navController.popBackStack() },
-                onSelectCohort = { roomsChatVm.setCohortId(it, currentUser) },
+                onSelectCohort = { roomsChatVm.setCohortId(it, currentUser, bypassStudentLock = isAdmin) },
                 onSendMessage = { content, imageBase64, reply, onSent ->
                     roomsChatVm.sendCohortMessage(
                         author = currentUser,
@@ -1615,6 +1709,7 @@ private fun MainNavHost(
                         replyToId = reply?.messageId.orEmpty(),
                         replyToAuthorName = reply?.authorName.orEmpty(),
                         replyToPreview = reply?.preview.orEmpty(),
+                        bypassStudentLock = isAdmin,
                         onSent = onSent
                     )
                 },
@@ -1669,9 +1764,11 @@ private fun MainNavHost(
                         replyToId = reply?.messageId.orEmpty(),
                         replyToAuthorName = reply?.authorName.orEmpty(),
                         replyToPreview = reply?.preview.orEmpty(),
+                        bypassStudentLock = isAdmin,
                         onSent = onSent
                     )
-                }
+                },
+                isAdmin = isAdmin
             )
         }
 
@@ -1679,7 +1776,7 @@ private fun MainNavHost(
             val teacherMsgsState by roomsChatVm.teacherGroupMessagesState.collectAsStateWithLifecycle()
             val hasMoreOlderTeacher by roomsChatVm.hasMoreOlderTeacherGroup.collectAsStateWithLifecycle()
             val isLoadingOlderTeacher by roomsChatVm.isLoadingOlderTeacherGroup.collectAsStateWithLifecycle()
-            if (!currentUser.isTeacherRole) {
+            if (!currentUser.isTeacherRole && !isAdmin) {
                 Scaffold(
                     containerColor = SurfaceBackground,
                     topBar = {
@@ -1716,7 +1813,9 @@ private fun MainNavHost(
                     messagesState = teacherMsgsState,
                     onBack = { navController.popBackStack() },
                     onSelectGroup = { subject, levelCode ->
-                        roomsChatVm.setTeacherGroup(subject, levelCode)
+                        adminTeacherSubject = subject
+                        adminTeacherCycle = levelCode
+                        roomsChatVm.setTeacherGroup(subject, levelCode, bypassSubjectLock = isAdmin)
                     },
                     onSendMessage = { content, imageBase64, reply, onSent ->
                         roomsChatVm.sendTeacherGroupMessage(
@@ -1782,7 +1881,10 @@ private fun MainNavHost(
                             replyToPreview = reply?.preview.orEmpty(),
                             onSent = onSent
                         )
-                    }
+                    },
+                    isAdmin = isAdmin,
+                    initialSubject = adminTeacherSubject,
+                    initialCycle = adminTeacherCycle
                 )
             }
         }
@@ -1979,20 +2081,38 @@ private fun MainNavHost(
             arguments = listOf(navArgument("userId") { type = NavType.StringType })
         ) { backStackEntry ->
             val targetUid = backStackEntry.arguments?.getString("userId").orEmpty()
-            var targetProfile by remember(targetUid) { mutableStateOf<UserProfile?>(null) }
+            var profileState by remember(targetUid) { mutableStateOf<UiState<UserProfile?>>(UiState.Loading) }
+            var retryNonce by remember(targetUid) { mutableIntStateOf(0) }
             val peerPostsFlow = remember(targetUid) { feedVm.observeUserPosts(targetUid) }
             val peerPosts by peerPostsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
             val loadedConversations = (conversationsState as? UiState.Success)?.data.orEmpty()
 
-            LaunchedEffect(targetUid) {
-                targetProfile = feedVm.loadUserProfile(targetUid)
+            LaunchedEffect(targetUid, retryNonce) {
+                val cached = peerProfilesMap[targetUid]
+                if (cached != null && retryNonce == 0) {
+                    profileState = UiState.Success(cached)
+                } else {
+                    profileState = UiState.Loading
+                }
+                val res = feedVm.loadUserProfileResult(targetUid)
+                res.onSuccess { fetched ->
+                    profileState = UiState.Success(fetched)
+                }.onFailure { err ->
+                    if (cached == null) {
+                        profileState = UiState.Error(
+                            formatFirestoreUserMessage(err, "تعذر تحميل الملف الشخصي")
+                        )
+                    }
+                }
             }
+
+            val loaded = (profileState as? UiState.Success)?.data
 
             Scaffold(
                 containerColor = SurfaceBackground,
                 topBar = {
                     TopAppBar(
-                        title = { Text(targetProfile?.fullName ?: "الملف الشخصي") },
+                        title = { Text(loaded?.fullName ?: "الملف الشخصي") },
                         navigationIcon = {
                             IconButton(onClick = { navController.popBackStack() }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
@@ -2003,104 +2123,196 @@ private fun MainNavHost(
                 }
             ) { inner ->
                 Box(modifier = Modifier.padding(inner)) {
-                    val loaded = targetProfile
-                    if (loaded == null) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = RoyalBlue)
+                    when (val state = profileState) {
+                        is UiState.Loading -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = RoyalBlue)
+                            }
                         }
-                    } else {
-                        ProfileScreen(
-                            profile = loaded,
-                            currentUser = currentUser,
-                            isOwnProfile = false,
-                            isAdmin = isAdmin,
-                            isFollowing = targetUid in followingIds,
-                            userPosts = peerPosts,
-                            bookmarkedPosts = emptyList(),
-                            likedPostIds = likedPostIds,
-                            bookmarkedPostIds = bookmarkedPostIds,
-                            onCopyIdFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                            onToggleFollow = {
-                                feedVm.toggleFollow(currentUser, targetUid) {
-                                    scope.launch { targetProfile = feedVm.loadUserProfile(targetUid) }
-                                }
-                            },
-                            onMessagePeerClick = {
-                                val existing = loadedConversations.firstOrNull {
-                                    targetUid in it.participantIds && currentUser.uid in it.participantIds
-                                }
-                                if (existing != null) {
-                                    roomsChatVm.openDirectConversation(existing.id)
-                                    navController.navigate("direct_chat/${existing.id}")
-                                } else {
-                                    roomsChatVm.startDirectChatWithUser(currentUser, loaded) { convId ->
-                                        navController.navigate("direct_chat/$convId")
+
+                        is UiState.Error -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Card(
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "تعذر فتح الملف الشخصي",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DangerRed
+                                        )
+                                        Text(
+                                            text = state.message,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SlateText,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Button(
+                                            onClick = { retryNonce++ },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("إعادة المحاولة")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { navController.popBackStack() },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("رجوع")
+                                        }
                                     }
                                 }
-                            },
-                            onUpdateBioAndName = { _, _, _ -> },
-                            onOpenAdminDashboard = {},
-                            onOpenAboutPrivacy = { tab -> navController.navigate("about_privacy/$tab") },
-                            onSignOut = {},
-                            onAuthorClick = {},
-                            onLikeClick = { post -> feedVm.toggleLike(post, currentUser) },
-                            onCommentClick = { post -> feedVm.openComments(post) },
-                            onBookmarkClick = { postId -> feedVm.toggleBookmark(postId) },
-                            onReportClick = { post ->
-                                pendingReport = PendingReportTarget(
-                                    targetType = ReportTargetType.POST,
-                                    targetId = post.id,
-                                    parentId = "",
-                                    targetAuthorId = post.authorId,
-                                    targetAuthorName = post.authorName,
-                                    preview = post.content,
-                                    imageBase64 = post.imageBase64
+                            }
+                        }
+
+                        is UiState.Success -> {
+                            val peer = state.data
+                            if (peer == null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Card(
+                                        shape = RoundedCornerShape(20.dp),
+                                        colors = CardDefaults.cardColors(containerColor = CardWhite)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Text(
+                                                text = "لم يتم العثور على هذا الملف الشخصي",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            OutlinedButton(
+                                                onClick = { navController.popBackStack() },
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("رجوع")
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                ProfileScreen(
+                                    profile = peer,
+                                    currentUser = currentUser,
+                                    isOwnProfile = false,
+                                    isAdmin = isAdmin,
+                                    isFollowing = targetUid in followingIds,
+                                    userPosts = peerPosts,
+                                    bookmarkedPosts = emptyList(),
+                                    likedPostIds = likedPostIds,
+                                    bookmarkedPostIds = bookmarkedPostIds,
+                                    onCopyIdFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                                    onToggleFollow = {
+                                        feedVm.toggleFollow(currentUser, targetUid) {
+                                            scope.launch {
+                                                feedVm.loadUserProfileResult(targetUid).onSuccess { refreshed ->
+                                                    if (refreshed != null) {
+                                                        profileState = UiState.Success(refreshed)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onMessagePeerClick = {
+                                        val existing = loadedConversations.firstOrNull {
+                                            targetUid in it.participantIds && currentUser.uid in it.participantIds
+                                        }
+                                        if (existing != null) {
+                                            roomsChatVm.openDirectConversation(existing.id)
+                                            navController.navigate("direct_chat/${existing.id}")
+                                        } else {
+                                            roomsChatVm.startDirectChatWithUser(currentUser, peer) { convId ->
+                                                navController.navigate("direct_chat/$convId")
+                                            }
+                                        }
+                                    },
+                                    onUpdateBioAndName = { _, _, _ -> },
+                                    onOpenAdminDashboard = {},
+                                    onOpenAboutPrivacy = { tab -> navController.navigate("about_privacy/$tab") },
+                                    onSignOut = {},
+                                    onAuthorClick = {},
+                                    onLikeClick = { post -> feedVm.toggleLike(post, currentUser) },
+                                    onCommentClick = { post -> feedVm.openComments(post) },
+                                    onBookmarkClick = { postId -> feedVm.toggleBookmark(postId) },
+                                    onReportClick = { post ->
+                                        pendingReport = PendingReportTarget(
+                                            targetType = ReportTargetType.POST,
+                                            targetId = post.id,
+                                            parentId = "",
+                                            targetAuthorId = post.authorId,
+                                            targetAuthorName = post.authorName,
+                                            preview = post.content,
+                                            imageBase64 = post.imageBase64
+                                        )
+                                    },
+                                    onDeleteClick = {},
+                                    onLoadBookmarks = {},
+                                    followsYou = targetUid in followerIds,
+                                    isBlockedByMe = targetUid in blockedByMeIds,
+                                    isBlockedByPeer = targetUid in blockedMeIds,
+                                    onToggleBlock = {
+                                        feedVm.toggleBlockUser(targetUid, peer.fullName)
+                                    },
+                                    onReportUser = {
+                                        pendingReport = PendingReportTarget(
+                                            targetType = ReportTargetType.USER,
+                                            targetId = targetUid,
+                                            parentId = "",
+                                            targetAuthorId = targetUid,
+                                            targetAuthorName = peer.fullName,
+                                            preview = "إبلاغ عن الملف الشخصي"
+                                        )
+                                    },
+                                    onReportPostImage = { post ->
+                                        pendingReport = PendingReportTarget(
+                                            targetType = ReportTargetType.IMAGE,
+                                            targetId = post.id,
+                                            parentId = "post:${post.id}",
+                                            targetAuthorId = post.authorId,
+                                            targetAuthorName = post.authorName,
+                                            preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}",
+                                            imageBase64 = post.imageBase64
+                                        )
+                                    },
+                                    firestoreDb = feedVm.firestoreDb(),
+                                    onOpenVideoInReels = { post ->
+                                        focusedReelPostId = post.id
+                                        selectedBottomTab = MainBottomTab.REELS
+                                        navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                                    },
+                                    onOpenFollowers = {
+                                        userListMode = UserListSheetMode.Followers(peer.uid, peer.fullName)
+                                    },
+                                    onOpenFollowing = {
+                                        userListMode = UserListSheetMode.Following(peer.uid, peer.fullName)
+                                    },
+                                    onShowLikersClick = { post -> userListMode = UserListSheetMode.Likers(post) },
+                                    onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) }
                                 )
-                            },
-                            onDeleteClick = {},
-                            onLoadBookmarks = {},
-                            followsYou = targetUid in followerIds,
-                            isBlockedByMe = targetUid in blockedByMeIds,
-                            isBlockedByPeer = targetUid in blockedMeIds,
-                            onToggleBlock = {
-                                feedVm.toggleBlockUser(targetUid, loaded.fullName)
-                            },
-                            onReportUser = {
-                                pendingReport = PendingReportTarget(
-                                    targetType = ReportTargetType.USER,
-                                    targetId = targetUid,
-                                    parentId = "",
-                                    targetAuthorId = targetUid,
-                                    targetAuthorName = loaded.fullName,
-                                    preview = "إبلاغ عن الملف الشخصي"
-                                )
-                            },
-                            onReportPostImage = { post ->
-                                pendingReport = PendingReportTarget(
-                                    targetType = ReportTargetType.IMAGE,
-                                    targetId = post.id,
-                                    parentId = "post:${post.id}",
-                                    targetAuthorId = post.authorId,
-                                    targetAuthorName = post.authorName,
-                                    preview = "صورة في منشور: ${post.title.ifBlank { post.content.take(80) }}",
-                                    imageBase64 = post.imageBase64
-                                )
-                            },
-                            firestoreDb = feedVm.firestoreDb(),
-                            onOpenVideoInReels = { post ->
-                                focusedReelPostId = post.id
-                                selectedBottomTab = MainBottomTab.REELS
-                                navController.popBackStack(ROUTE_MAIN, inclusive = false)
-                            },
-                            onOpenFollowers = {
-                                userListMode = UserListSheetMode.Followers(loaded.uid, loaded.fullName)
-                            },
-                            onOpenFollowing = {
-                                userListMode = UserListSheetMode.Following(loaded.uid, loaded.fullName)
-                            },
-                            onShowLikersClick = { post -> userListMode = UserListSheetMode.Likers(post) },
-                            onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) }
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -2112,7 +2324,7 @@ private fun MainNavHost(
                 factory = viewModelFactory {
                     initializer {
                         val app = checkNotNull(this[APPLICATION_KEY])
-                        val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                        val db = MimoFirestoreProvider.get(app)
                         AdminViewModel(FirestoreRepository(db), isSuperAdmin)
                     }
                 }
@@ -2124,6 +2336,9 @@ private fun MainNavHost(
             val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
             val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
             val roomsState by adminVm.allRoomsState.collectAsStateWithLifecycle()
+            val challengeRoomsState by adminVm.allChallengeRoomsState.collectAsStateWithLifecycle()
+            val dailyVisitsState by adminVm.dailyVisitsState.collectAsStateWithLifecycle()
+            val selectedVisitDateKey by adminVm.selectedVisitDateKey.collectAsStateWithLifecycle()
             val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
             val adsState by adminVm.adsState.collectAsStateWithLifecycle()
             val adminAdSettings by adminVm.adSettingsState.collectAsStateWithLifecycle()
@@ -2187,7 +2402,30 @@ private fun MainNavHost(
                 onSeedCommunity = { adminVm.seedCommunityContent() },
                 aiTestState = aiTestState,
                 onRunAiModerationTest = { adminVm.runAiModerationTest(it) },
-                onClearAiTestResult = { adminVm.clearAiTestResult() }
+                onClearAiTestResult = { adminVm.clearAiTestResult() },
+                challengeRoomsState = challengeRoomsState,
+                dailyVisitsState = dailyVisitsState,
+                selectedVisitDateKey = selectedVisitDateKey,
+                onSelectVisitDateKey = { adminVm.selectVisitDateKey(it) },
+                onDeleteChallengeRoom = { adminVm.deleteChallengeRoom(it) },
+                onOpenCohortChat = { cohortId ->
+                    roomsChatVm.setCohortId(cohortId, currentUser, bypassStudentLock = true)
+                    navController.navigate(ROUTE_GENERAL_CHAT)
+                },
+                onOpenTeacherGroup = { subject, cycle ->
+                    adminTeacherSubject = subject
+                    adminTeacherCycle = cycle
+                    roomsChatVm.setTeacherGroup(subject, cycle, bypassSubjectLock = true)
+                    navController.navigate(ROUTE_TEACHER_GROUP)
+                },
+                onOpenRoom = { roomId ->
+                    roomsChatVm.openRoom(roomId)
+                    navController.navigate("room_detail/$roomId")
+                },
+                onOpenChallengeRoom = { roomId ->
+                    challengeVm.openChallenge(roomId)
+                    navController.navigate("challenge_detail/$roomId")
+                }
             )
         }
 
@@ -2451,6 +2689,70 @@ private fun MainNavHost(
             dismissButton = {
                 TextButton(onClick = { showAppealDialog = false }) {
                     Text("إلغاء")
+                }
+            }
+        )
+    }
+
+    val modNotice by ModerationNoticeBus.currentNotice.collectAsStateWithLifecycle()
+    modNotice?.let { notice ->
+        AlertDialog(
+            onDismissRequest = { ModerationNoticeBus.dismiss() },
+            title = {
+                Text(
+                    notice.title,
+                    color = DangerRed,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "المكان: ${notice.locationLabel}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MutedSlate
+                    )
+                    if (notice.itemPreview.isNotBlank()) {
+                        Surface(
+                            color = InputBackground,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                notice.itemPreview,
+                                modifier = Modifier.padding(10.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateText
+                            )
+                        }
+                    }
+                    Surface(
+                        color = DangerRedContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "سبب الحذف / المنع: ${notice.reason}",
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DangerRed,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        "ملاحظة: يتم حذف المحتوى المخالف فقط وإبلاغك بالسبب دون تعليق حسابك تلقائياً.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSlate
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { ModerationNoticeBus.dismiss() },
+                    modifier = Modifier.testTag("moderation_notice_dismiss_button")
+                ) {
+                    Text("فهمت")
                 }
             }
         )

@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -77,6 +78,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -174,7 +176,8 @@ fun ChallengeRoomDetailScreen(
     onAuthorClick: (String) -> Unit,
     onLaunchQuizRound: (ChallengeRoom, String, List<String>, Int, Long) -> Unit = { _, _, _, _, _ -> },
     onSubmitQuizAnswer: (ChallengeRoom, Int) -> Unit = { _, _ -> },
-    onAwardPoints: (ChallengeRoom, String, Long) -> Unit = { _, _, _ -> }
+    onAwardPoints: (ChallengeRoom, String, Long) -> Unit = { _, _, _ -> },
+    isAdmin: Boolean = false
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -195,6 +198,7 @@ fun ChallengeRoomDetailScreen(
     var isLandscapeScreen by remember { mutableStateOf(false) }
     var showTopicFullscreen by remember { mutableStateOf(false) }
     var showHostControlsSheet by remember { mutableStateOf(false) }
+    var showHostExitConfirmDialog by remember { mutableStateOf(false) }
     var showInlineQuizDialog by remember { mutableStateOf(false) }
     var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -353,9 +357,18 @@ fun ChallengeRoomDetailScreen(
         }
     }
 
+    val handleAttemptExit: () -> Unit = {
+        val roomSnapshot = loadedRoom
+        if (roomSnapshot != null && roomSnapshot.hostId == currentUser.uid) {
+            showHostExitConfirmDialog = true
+        } else {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            onBack()
+        }
+    }
+
     BackHandler {
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        onBack()
+        handleAttemptExit()
     }
 
     Scaffold(
@@ -384,10 +397,7 @@ fun ChallengeRoomDetailScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = {
-                            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                            onBack()
-                        },
+                        onClick = handleAttemptExit,
                         modifier = Modifier.testTag("challenge_room_back_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
@@ -547,8 +557,13 @@ fun ChallengeRoomDetailScreen(
                         player.playBase64(
                             messageId = msg.id,
                             audioBase64 = msg.audioBase64,
-                            onCompleted = { playingMsgId = null },
-                            onError = { playingMsgId = null }
+                            onCompleted = {
+                                if (playingMsgId == msg.id) playingMsgId = null
+                            },
+                            onError = { err ->
+                                if (playingMsgId == msg.id) playingMsgId = null
+                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                            }
                         )
                     }
                 }
@@ -715,7 +730,7 @@ fun ChallengeRoomDetailScreen(
                                     ChallengeMessageBubbleCard(
                                         message = msg,
                                         isMine = msg.authorId == currentUser.uid,
-                                        isHostViewer = isHost,
+                                        isHostViewer = isHost || isAdmin,
                                         isPlayingVoice = playingMsgId == msg.id,
                                         voiceProgress = if (playingMsgId == msg.id) voicePlayProgress else 0f,
                                         onPlayToggleVoice = { togglePlayMessage(msg) },
@@ -875,6 +890,42 @@ fun ChallengeRoomDetailScreen(
             imageBase64 = b64,
             title = title,
             onDismiss = { previewImagePair = null }
+        )
+    }
+
+    if (showHostExitConfirmDialog && loadedRoom != null && loadedRoom.hostId == currentUser.uid) {
+        AlertDialog(
+            onDismissRequest = { showHostExitConfirmDialog = false },
+            title = { Text("مغادرة وحذف غرفة التحدي") },
+            text = {
+                Text(
+                    "أنت مضيف هذه الغرفة؛ عند خروجك سيتم حذف الغرفة نهائياً وإغلاقها أمام جميع المشاركين. هل تريد الخروج وحذف الغرفة الآن؟",
+                    color = MutedSlate
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showHostExitConfirmDialog = false
+                        recorder.stopAndDiscard()
+                        player.stop()
+                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        onDeleteRoom(loadedRoom)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_host_exit_delete_room_button")
+                ) {
+                    Text("حذف والخروج")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showHostExitConfirmDialog = false },
+                    modifier = Modifier.testTag("cancel_host_exit_room_button")
+                ) {
+                    Text("البقاء في الغرفة")
+                }
+            }
         )
     }
 }

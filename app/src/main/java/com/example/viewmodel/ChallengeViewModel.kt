@@ -3,6 +3,7 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChallengeRepository
+import com.example.data.formatFirestoreUserMessage
 import com.example.model.ChallengeMessage
 import com.example.model.ChallengeRoom
 import com.example.model.ChallengeRoomMode
@@ -41,7 +42,7 @@ class ChallengeViewModel(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل غرف التحدي"))
+                emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل غرف التحدي")))
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -53,7 +54,7 @@ class ChallengeViewModel(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل التحديات العامة"))
+                emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل التحديات العامة")))
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -92,7 +93,7 @@ class ChallengeViewModel(
                             .filterIsInstance<FirebaseFirestoreException>()
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل غرفة التحدي"))
+                        emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل غرفة التحدي")))
                     }
             }
         }
@@ -110,7 +111,7 @@ class ChallengeViewModel(
                             .filterIsInstance<FirebaseFirestoreException>()
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل رسائل التحدي"))
+                        emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل رسائل التحدي")))
                     }
             }
         }
@@ -415,7 +416,7 @@ class ChallengeViewModel(
                     }
                 }
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "تعذر إرسال الرسالة"
+                _statusMessage.value = formatFirestoreUserMessage(it, "تعذر إرسال الرسالة")
             }
         }
     }

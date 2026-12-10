@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
 import com.example.data.QueuedForModerationNotice
+import com.example.data.formatFirestoreUserMessage
 import com.example.model.AlgerianData
 import com.example.model.CohortMessage
 import com.example.model.DirectConversation
@@ -44,7 +45,7 @@ class RoomsChatViewModel(
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل الغرف"))
+            emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل الغرف")))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -55,7 +56,7 @@ class RoomsChatViewModel(
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المجموعات العامة"))
+            emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل المجموعات العامة")))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -66,7 +67,7 @@ class RoomsChatViewModel(
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المحادثات"))
+            emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل المحادثات")))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -116,7 +117,7 @@ class RoomsChatViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل الدردشة العامة"))
+                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل الدردشة العامة")))
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -162,7 +163,7 @@ class RoomsChatViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل مجموعة الأساتذة"))
+                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل مجموعة الأساتذة")))
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -187,7 +188,7 @@ class RoomsChatViewModel(
                             .filterIsInstance<FirebaseFirestoreException>()
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل الغرفة"))
+                        emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل الغرفة")))
                     }
             }
         }
@@ -227,7 +228,7 @@ class RoomsChatViewModel(
                             .filterIsInstance<FirebaseFirestoreException>()
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل رسائل الغرفة"))
+                        emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل رسائل الغرفة")))
                     }
             }
         }
@@ -253,7 +254,7 @@ class RoomsChatViewModel(
                             .filterIsInstance<FirebaseFirestoreException>()
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المحادثة"))
+                        emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل المحادثة")))
                     }
             }
         }
@@ -293,7 +294,7 @@ class RoomsChatViewModel(
                             .filterIsInstance<FirebaseFirestoreException>()
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل الرسائل"))
+                        emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل الرسائل")))
                     }
             }
         }
@@ -306,10 +307,14 @@ class RoomsChatViewModel(
         _statusMessage.value = null
     }
 
-    fun setCohortId(cohortId: String, profileOverride: UserProfile? = currentUserProfile) {
+    fun setCohortId(
+        cohortId: String,
+        profileOverride: UserProfile? = currentUserProfile,
+        bypassStudentLock: Boolean = false
+    ) {
         if (cohortId.isBlank()) return
         val profile = profileOverride
-        if (profile != null && !profile.isTeacherRole && profile.cohortKey.isNotBlank() && cohortId != profile.cohortKey) {
+        if (!bypassStudentLock && profile != null && !profile.isTeacherRole && profile.cohortKey.isNotBlank() && cohortId != profile.cohortKey) {
             _activeCohortId.value = profile.cohortKey
             _statusMessage.value = "لا يمكنك الدخول إلى مجموعة مستوى أو شعبة أخرى"
             return
@@ -317,9 +322,17 @@ class RoomsChatViewModel(
         _activeCohortId.value = cohortId
     }
 
-    fun setTeacherGroup(subject: String, cycle: String) {
-        val effectiveSubject = lockedTeacherSubject?.takeIf { it.isNotBlank() }
-            ?: subject.ifBlank { AlgerianData.subjects.first() }
+    fun setTeacherGroup(
+        subject: String,
+        cycle: String,
+        bypassSubjectLock: Boolean = false
+    ) {
+        val effectiveSubject = if (bypassSubjectLock) {
+            subject.ifBlank { AlgerianData.subjects.first() }
+        } else {
+            lockedTeacherSubject?.takeIf { it.isNotBlank() }
+                ?: subject.ifBlank { AlgerianData.subjects.first() }
+        }
         _activeTeacherGroupId.value = AlgerianData.teacherGroupIdForCycle(effectiveSubject, cycle)
     }
 
@@ -360,7 +373,7 @@ class RoomsChatViewModel(
                     _hasMoreOlderCohort.value = hasMore && older.isNotEmpty()
                 }
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "تعذر تحميل رسائل أقدم"
+                _statusMessage.value = formatFirestoreUserMessage(it, "تعذر تحميل رسائل أقدم")
             }
             _isLoadingOlderCohort.value = false
         }
@@ -382,7 +395,7 @@ class RoomsChatViewModel(
                     _hasMoreOlderTeacherGroup.value = hasMore && older.isNotEmpty()
                 }
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "تعذر تحميل رسائل أقدم"
+                _statusMessage.value = formatFirestoreUserMessage(it, "تعذر تحميل رسائل أقدم")
             }
             _isLoadingOlderTeacherGroup.value = false
         }
@@ -403,7 +416,7 @@ class RoomsChatViewModel(
                     _hasMoreOlderRoom.value = hasMore && older.isNotEmpty()
                 }
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "تعذر تحميل رسائل أقدم"
+                _statusMessage.value = formatFirestoreUserMessage(it, "تعذر تحميل رسائل أقدم")
             }
             _isLoadingOlderRoom.value = false
         }
@@ -424,7 +437,7 @@ class RoomsChatViewModel(
                     _hasMoreOlderDirect.value = hasMore && older.isNotEmpty()
                 }
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "تعذر تحميل رسائل أقدم"
+                _statusMessage.value = formatFirestoreUserMessage(it, "تعذر تحميل رسائل أقدم")
             }
             _isLoadingOlderDirect.value = false
         }
@@ -447,7 +460,7 @@ class RoomsChatViewModel(
                 _activeDirectConvId.value = convId
                 onReady(convId)
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "تعذر فتح المحادثة"
+                _statusMessage.value = formatFirestoreUserMessage(it, "تعذر فتح المحادثة")
             }
         }
     }
@@ -458,7 +471,12 @@ class RoomsChatViewModel(
         onReady: (String) -> Unit
     ) {
         viewModelScope.launch {
-            val entry = repository.findUserByShortId(rawShortId).getOrNull()
+            val entryRes = repository.findUserByShortId(rawShortId)
+            if (entryRes.isFailure) {
+                _statusMessage.value = formatFirestoreUserMessage(entryRes.exceptionOrNull(), "تعذر البحث عن المستخدم")
+                return@launch
+            }
+            val entry = entryRes.getOrNull()
             if (entry == null) {
                 _statusMessage.value = "لم يتم العثور على مستخدم بالمعرف #${rawShortId.trim().removePrefix("#").uppercase()}"
                 return@launch
@@ -467,9 +485,10 @@ class RoomsChatViewModel(
                 _statusMessage.value = "لا يمكنك فتح محادثة مع نفسك"
                 return@launch
             }
-            val peer = repository.getUserProfile(entry.uid).getOrNull()
+            val peerRes = repository.getUserProfile(entry.uid)
+            val peer = peerRes.getOrNull()
             if (peer == null) {
-                _statusMessage.value = "تعذر تحميل بيانات المستخدم"
+                _statusMessage.value = formatFirestoreUserMessage(peerRes.exceptionOrNull(), "تعذر تحميل بيانات المستخدم")
                 return@launch
             }
             val res = repository.ensureConversation(currentUser, peer)
@@ -477,7 +496,7 @@ class RoomsChatViewModel(
                 _activeDirectConvId.value = convId
                 onReady(convId)
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "تعذر فتح المحادثة"
+                _statusMessage.value = formatFirestoreUserMessage(it, "تعذر فتح المحادثة")
             }
         }
     }
@@ -670,7 +689,7 @@ class RoomsChatViewModel(
                     }
                 }
             }.onFailure { err ->
-                _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                _statusMessage.value = formatFirestoreUserMessage(err, "تعذر إرسال الرسالة")
             }
             _pendingRoomMessages.value = _pendingRoomMessages.value.toMutableMap().apply {
                 val updated = get(room.id).orEmpty().filterNot { it.id == pendingId }
@@ -691,7 +710,7 @@ class RoomsChatViewModel(
                         } else olderMsg
                     }
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
+                .onFailure { _statusMessage.value = formatFirestoreUserMessage(it, "تعذر إضافة التفاعل") }
         }
     }
 
@@ -702,7 +721,7 @@ class RoomsChatViewModel(
                     _olderRoomMessages.value = _olderRoomMessages.value.filterNot { it.id == msgId }
                     _statusMessage.value = "تم حذف الرسالة"
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
+                .onFailure { _statusMessage.value = formatFirestoreUserMessage(it, "تعذر حذف الرسالة") }
         }
     }
 
@@ -715,10 +734,11 @@ class RoomsChatViewModel(
         replyToId: String = "",
         replyToAuthorName: String = "",
         replyToPreview: String = "",
+        bypassStudentLock: Boolean = false,
         onSent: () -> Unit
     ) {
         val cohortId = _activeCohortId.value
-        if (!author.isTeacherRole && cohortId != author.cohortKey) {
+        if (!bypassStudentLock && !author.isTeacherRole && cohortId != author.cohortKey) {
             _statusMessage.value = "لا يمكنك الإرسال إلا في مجموعة مستواك وشعبتك"
             return
         }
@@ -766,7 +786,8 @@ class RoomsChatViewModel(
                 audioDurationSec = audioDurationSec,
                 replyToId = replyToId,
                 replyToAuthorName = replyToAuthorName,
-                replyToPreview = replyToPreview
+                replyToPreview = replyToPreview,
+                bypassLock = bypassStudentLock
             )
             res.onSuccess { msgId ->
                 delay(350L)
@@ -799,7 +820,7 @@ class RoomsChatViewModel(
                     }
                 }
             }.onFailure { err ->
-                _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                _statusMessage.value = formatFirestoreUserMessage(err, "تعذر إرسال الرسالة")
             }
             _pendingCohortMessages.value = _pendingCohortMessages.value.toMutableMap().apply {
                 val updated = get(cohortId).orEmpty().filterNot { it.id == pendingId }
@@ -820,7 +841,7 @@ class RoomsChatViewModel(
                         } else olderMsg
                     }
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
+                .onFailure { _statusMessage.value = formatFirestoreUserMessage(it, "تعذر إضافة التفاعل") }
         }
     }
 
@@ -831,7 +852,7 @@ class RoomsChatViewModel(
                     _olderCohortMessages.value = _olderCohortMessages.value.filterNot { it.id == msgId }
                     _statusMessage.value = "تم حذف الرسالة"
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
+                .onFailure { _statusMessage.value = formatFirestoreUserMessage(it, "تعذر حذف الرسالة") }
         }
     }
 
@@ -924,7 +945,7 @@ class RoomsChatViewModel(
                     }
                 }
             }.onFailure { err ->
-                _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                _statusMessage.value = formatFirestoreUserMessage(err, "تعذر إرسال الرسالة")
             }
             _pendingTeacherGroupMessages.value = _pendingTeacherGroupMessages.value.toMutableMap().apply {
                 val updated = get(groupId).orEmpty().filterNot { it.id == pendingId }
@@ -945,7 +966,7 @@ class RoomsChatViewModel(
                         } else olderMsg
                     }
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
+                .onFailure { _statusMessage.value = formatFirestoreUserMessage(it, "تعذر إضافة التفاعل") }
         }
     }
 
@@ -956,7 +977,7 @@ class RoomsChatViewModel(
                     _olderTeacherGroupMessages.value = _olderTeacherGroupMessages.value.filterNot { it.id == msgId }
                     _statusMessage.value = "تم حذف الرسالة"
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
+                .onFailure { _statusMessage.value = formatFirestoreUserMessage(it, "تعذر حذف الرسالة") }
         }
     }
 
@@ -1050,7 +1071,7 @@ class RoomsChatViewModel(
                     }
                 }
             }.onFailure { err ->
-                _statusMessage.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                _statusMessage.value = formatFirestoreUserMessage(err, "تعذر إرسال الرسالة")
             }
             _pendingDirectMessages.value = _pendingDirectMessages.value.toMutableMap().apply {
                 val updated = get(convId).orEmpty().filterNot { it.id == pendingId }
@@ -1071,7 +1092,7 @@ class RoomsChatViewModel(
                         } else olderMsg
                     }
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر إضافة التفاعل" }
+                .onFailure { _statusMessage.value = formatFirestoreUserMessage(it, "تعذر إضافة التفاعل") }
         }
     }
 
@@ -1082,7 +1103,7 @@ class RoomsChatViewModel(
                     _olderDirectMessages.value = _olderDirectMessages.value.filterNot { it.id == msgId }
                     _statusMessage.value = "تم حذف الرسالة"
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "تعذر حذف الرسالة" }
+                .onFailure { _statusMessage.value = formatFirestoreUserMessage(it, "تعذر حذف الرسالة") }
         }
     }
 
@@ -1106,7 +1127,7 @@ class RoomsChatViewModel(
             _statusMessage.value = if (res.isSuccess) {
                 "تم إرسال البلاغ للإدارة"
             } else {
-                res.exceptionOrNull()?.localizedMessage ?: "تعذر إرسال البلاغ"
+                formatFirestoreUserMessage(res.exceptionOrNull(), "تعذر إرسال البلاغ")
             }
         }
     }

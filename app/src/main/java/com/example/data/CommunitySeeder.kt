@@ -40,6 +40,9 @@ class CommunitySeeder(
         val allTeacherGroupMessages: List<SeedChatMessageSpec> by lazy {
             CommunityChatsSeedData.teacherGroupMessages + CommunityExtraChatsSeedData.teacherGroupMessages
         }
+
+        @Volatile
+        private var autoSeedCheckedThisSession: Boolean = false
     }
 
     private data class PendingWrite(
@@ -55,7 +58,12 @@ class CommunitySeeder(
                 return Result.success(CommunitySeedResult(alreadySeeded = true))
             }
 
+            if (!force && autoSeedCheckedThisSession) {
+                return Result.success(CommunitySeedResult(alreadySeeded = true))
+            }
+
             if (!force && isAlreadyFullySeeded()) {
+                autoSeedCheckedThisSession = true
                 return Result.success(CommunitySeedResult(alreadySeeded = true))
             }
 
@@ -268,6 +276,7 @@ class CommunitySeeder(
                 batch.commit().await()
             }
 
+            autoSeedCheckedThisSession = true
             Result.success(
                 CommunitySeedResult(
                     alreadySeeded = pendingWrites.isEmpty(),
@@ -287,30 +296,20 @@ class CommunitySeeder(
     }
 
     private suspend fun isAlreadyFullySeeded(): Boolean = coroutineScope {
-        val lastPost = allSeedPosts.lastOrNull()?.id ?: "dz_post_151"
-        val lastGeneralPost = CommunityGeneralPostsSeedData.posts.lastOrNull()?.id ?: "dz_post_90"
-        val lastCohortMsg = CommunityExtraChatsSeedData.cohortMessages.lastOrNull()
-        val lastTeacherMsg = CommunityExtraChatsSeedData.teacherGroupMessages.lastOrNull()
+        val firstUser = CommunitySeedPersonas.personas.firstOrNull()?.uid ?: "dz_comm_01"
         val lastUser = CommunitySeedPersonas.personas.lastOrNull()?.uid ?: "dz_comm_42"
-        val lastAnn = CommunitySeedPersonas.announcements.lastOrNull()?.id ?: "dz_ann_05"
+        val firstPost = allSeedPosts.firstOrNull()?.id ?: "dz_post_01"
 
-        val checks = listOfNotNull(
+        val checks = listOf(
+            db.collection("users").document(firstUser),
             db.collection("users").document(lastUser),
-            db.collection("posts").document(lastPost),
-            db.collection("posts").document(lastGeneralPost),
-            lastCohortMsg?.let {
-                db.collection("cohort_chats").document(it.cohortId)
-                    .collection("messages").document(it.id)
-            },
-            lastTeacherMsg?.let {
-                db.collection("cohort_chats").document(it.cohortId)
-                    .collection("messages").document(it.id)
-            },
-            db.collection("announcements").document(lastAnn)
+            db.collection("posts").document(firstPost)
         )
+        // Propagate errors instead of defaulting to false so network/quota glitches never trigger 1,000+ filterMissing reads.
+        // Return true if any marker exists so deleting a sample post/announcement doesn't re-seed everything on startup.
         checks.map { ref ->
-            async { runCatching { ref.get().await().exists() }.getOrDefault(false) }
-        }.awaitAll().all { it }
+            async { ref.get().await().exists() }
+        }.awaitAll().any { it }
     }
 
     private suspend fun <T> filterMissing(items: List<Pair<T, DocumentReference>>): List<T> =

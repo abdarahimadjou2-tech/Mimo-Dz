@@ -84,9 +84,11 @@ import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
+import com.example.util.FirestoreBlobPrefetcher
 import com.example.util.formatFileSizeAr
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class ReelsFilter(val labelAr: String) {
     ALL("الكل"),
@@ -154,9 +156,20 @@ fun ReelsScreen(
     }
 
     LaunchedEffect(pagerState.currentPage, displayedReels) {
-        val currentPost = displayedReels.getOrNull(pagerState.currentPage)
+        val currentIdx = pagerState.currentPage
+        val currentPost = displayedReels.getOrNull(currentIdx)
         if (currentPost != null && trackedViews.add(currentPost.id)) {
             onPostViewed(currentPost)
+        }
+        val upcoming = displayedReels.getOrNull(currentIdx + 1)
+        if (upcoming != null && upcoming.videoUrl.startsWith("firestore://")) {
+            launch {
+                FirestoreBlobPrefetcher.prefetchReelHeadAndTail(
+                    context = context,
+                    db = firestoreDb,
+                    rawVideoUrl = upcoming.videoUrl
+                )
+            }
         }
     }
 

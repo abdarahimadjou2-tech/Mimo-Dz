@@ -12,6 +12,7 @@ import com.example.model.AnnouncementPriority
 import com.example.model.AppNotification
 import com.example.model.CohortMessage
 import com.example.model.Comment
+import com.example.model.DailyVisitRecord
 import com.example.model.DirectConversation
 import com.example.model.DirectMessage
 import com.example.model.ModerationSourceLocation
@@ -60,7 +61,12 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 class QueuedForModerationNotice(message: String) : Exception(message)
@@ -82,9 +88,7 @@ class FirestoreRepository(
     fun firestoreDb(): FirebaseFirestore = db
 
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        MimoFirestoreProvider.get(context)
     )
 
     private fun requireUserId(): String {
@@ -344,15 +348,26 @@ class FirestoreRepository(
 
     suspend fun updateUserPresence(online: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
-        val path = "users/$uid"
+        val nowMs = System.currentTimeMillis()
+        val previous = lastPresenceStateByUid[uid]
+        if (previous != null) {
+            val (prevOnline, prevAtMs) = previous
+            if (online && prevOnline && (nowMs - prevAtMs) < 180_000L) {
+                return Result.success(Unit)
+            }
+            if (!online && !prevOnline && (nowMs - prevAtMs) < 60_000L) {
+                return Result.success(Unit)
+            }
+        }
         return try {
             db.collection("users").document(uid).update(
                 mapOf(
                     "online" to online,
-                    "lastActiveAtMs" to System.currentTimeMillis(),
+                    "lastActiveAtMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            lastPresenceStateByUid[uid] = online to nowMs
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -532,9 +547,9 @@ class FirestoreRepository(
             }
     }
 
-    fun observeCohortPosts(cohortKey: String, limitCount: Long = 30L): Flow<List<Post>> = flow {
+    fun observeCohortPosts(cohortKey: String, limitCount: Long = 18L): Flow<List<Post>> = flow {
         val uid = requireUserId()
-        val recentGlobalWindow = maxOf(limitCount * 3L, 120L).coerceAtMost(300L)
+        val recentGlobalWindow = limitCount.coerceIn(18L, 45L)
         val recentMatching = observeRecentGlobalPosts(recentGlobalWindow)
             .map { posts -> posts.filter { it.cohortKey == cohortKey } }
         val cohortScoped = db.collection("posts")
@@ -554,9 +569,9 @@ class FirestoreRepository(
         )
     }
 
-    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 30L): Flow<List<Post>> = flow {
+    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 18L): Flow<List<Post>> = flow {
         val uid = requireUserId()
-        val recentGlobalWindow = maxOf(limitCount * 3L, 120L).coerceAtMost(300L)
+        val recentGlobalWindow = limitCount.coerceIn(18L, 45L)
         val recentMatching = observeRecentGlobalPosts(recentGlobalWindow)
             .map { posts -> posts.filter { it.wilayaCode == wilayaCode } }
         val wilayaScoped = db.collection("posts")
@@ -576,14 +591,14 @@ class FirestoreRepository(
         )
     }
 
-    fun observeFollowingPosts(followingIds: Set<String>, limitCount: Long = 30L): Flow<List<Post>> = flow {
+    fun observeFollowingPosts(followingIds: Set<String>, limitCount: Long = 18L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         if (followingIds.isEmpty()) {
             emit(emptyList())
             return@flow
         }
         val historical = fetchPostsByAuthors(followingIds.toList()).getOrDefault(emptyList())
-        val recentGlobalWindow = maxOf(limitCount * 3L, 120L).coerceAtMost(300L)
+        val recentGlobalWindow = limitCount.coerceIn(18L, 45L)
         emitAll(
             observeRecentGlobalPosts(recentGlobalWindow)
                 .map { recent ->
@@ -594,9 +609,9 @@ class FirestoreRepository(
         )
     }
 
-    fun observeReelsPosts(limitCount: Long = 40L): Flow<List<Post>> = flow {
+    fun observeReelsPosts(limitCount: Long = 20L): Flow<List<Post>> = flow {
         val uid = requireUserId()
-        val recentGlobalWindow = maxOf(limitCount * 3L, 120L).coerceAtMost(300L)
+        val recentGlobalWindow = limitCount.coerceIn(20L, 45L)
         val recentVideos = observeRecentGlobalPosts(recentGlobalWindow)
             .map { posts -> posts.filter { it.hasVideo() } }
         val reelsScoped = db.collection("posts")
@@ -616,11 +631,12 @@ class FirestoreRepository(
         )
     }
 
-    fun observeUserPosts(authorUid: String): Flow<List<Post>> = flow {
+    fun observeUserPosts(authorUid: String, limitCount: Long = 40L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
                 .whereEqualTo("authorId", authorUid)
+                .limit(limitCount.coerceIn(1L, 80L))
                 .snapshots()
                 .map { snap ->
                     sortPostsChronologically(
@@ -1135,6 +1151,7 @@ class FirestoreRepository(
         emitAll(
             db.collection("post_likes")
                 .whereEqualTo("userId", uid)
+                .limit(250L)
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { it.getString("postId") }.toSet()
@@ -1201,6 +1218,7 @@ class FirestoreRepository(
         val path = "users/$uid/bookmarks"
         emitAll(
             db.collection("users").document(uid).collection("bookmarks")
+                .limit(150L)
                 .snapshots()
                 .map { snap -> snap.documents.map { it.id }.toSet() }
                 .handleStreamErrors(OperationType.LIST, path, uid)
@@ -1239,6 +1257,7 @@ class FirestoreRepository(
         emitAll(
             db.collection("follows")
                 .whereEqualTo("followerId", uid)
+                .limit(250L)
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { it.getString("targetId") }.toSet()
@@ -1444,6 +1463,7 @@ class FirestoreRepository(
         emitAll(
             db.collection("rooms")
                 .whereArrayContains("memberIds", uid)
+                .limit(40L)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -1920,12 +1940,13 @@ class FirestoreRepository(
         audioDurationSec: Long = 0L,
         replyToId: String = "",
         replyToAuthorName: String = "",
-        replyToPreview: String = ""
+        replyToPreview: String = "",
+        bypassLock: Boolean = false
     ): Result<String> {
         val path = "cohort_chats/$cohortId/messages"
         return try {
             val uid = requireUserId()
-            if (!author.isTeacherRole && !cohortId.startsWith("TG_") && cohortId != author.cohortKey) {
+            if (!bypassLock && !author.isTeacherRole && !cohortId.startsWith("TG_") && cohortId != author.cohortKey) {
                 return Result.failure(IllegalStateException("لا يمكنك إرسال رسائل خارج مجموعة مستواك وشعبتك"))
             }
             val clean = content.trim().take(1500)
@@ -2493,10 +2514,11 @@ class FirestoreRepository(
         }
     }
 
-    fun observeAllReports(): Flow<List<Report>> = flow {
+    fun observeAllReports(limitCount: Long = 50L): Flow<List<Report>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("reports")
+                .limit(limitCount.coerceIn(1L, 100L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -2716,7 +2738,7 @@ class FirestoreRepository(
 
     // --- ADMIN FULL CONTROL (USERS, POSTS, ROOMS) ---
 
-    fun observeAllUsers(limitCount: Long = 80L): Flow<List<UserProfile>> = flow {
+    fun observeAllUsers(limitCount: Long = 50L): Flow<List<UserProfile>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("users")
@@ -2732,7 +2754,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeAllPostsAdmin(limitCount: Long = 100L): Flow<List<Post>> = flow {
+    fun observeAllPostsAdmin(limitCount: Long = 40L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
@@ -2751,7 +2773,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeAllRoomsAdmin(limitCount: Long = 50L): Flow<List<PrivateRoom>> = flow {
+    fun observeAllRoomsAdmin(limitCount: Long = 30L): Flow<List<PrivateRoom>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("rooms")
@@ -2803,7 +2825,7 @@ class FirestoreRepository(
         }
     }
 
-    fun observeAllUploadedImages(limitCount: Long = 60L): Flow<List<UploadedImageRecord>> = flow {
+    fun observeAllUploadedImages(limitCount: Long = 25L): Flow<List<UploadedImageRecord>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("uploaded_images")
@@ -2894,10 +2916,11 @@ class FirestoreRepository(
 
     // --- ADMIN BROADCAST ANNOUNCEMENTS ---
 
-    fun observeAnnouncements(): Flow<List<Announcement>> = flow {
+    fun observeAnnouncements(limitCount: Long = 25L): Flow<List<Announcement>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("announcements")
+                .limit(limitCount.coerceIn(1L, 50L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -2967,10 +2990,11 @@ class FirestoreRepository(
 
     // --- ADMIN-MANAGED SPONSORED ADS ---
 
-    fun observeSponsoredAds(): Flow<List<SponsoredAd>> = flow {
+    fun observeSponsoredAds(limitCount: Long = 25L): Flow<List<SponsoredAd>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("ads")
+                .limit(limitCount.coerceIn(1L, 50L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -3213,10 +3237,11 @@ class FirestoreRepository(
         )
     }
 
-    fun observeSupervisors(): Flow<List<AdminRoleRecord>> = flow {
+    fun observeSupervisors(limitCount: Long = 30L): Flow<List<AdminRoleRecord>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("admins")
+                .limit(limitCount.coerceIn(1L, 50L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -3228,7 +3253,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeSupervisorActivityLogs(limitCount: Long = 150L): Flow<List<SupervisorActivityLog>> = flow {
+    fun observeSupervisorActivityLogs(limitCount: Long = 50L): Flow<List<SupervisorActivityLog>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("supervisor_logs")
@@ -3346,7 +3371,7 @@ class FirestoreRepository(
                     runCatching {
                         db.collection("users")
                             .orderBy("createdAt", Query.Direction.DESCENDING)
-                            .limit(120L)
+                            .limit(40L)
                             .get()
                             .await()
                             .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3356,7 +3381,7 @@ class FirestoreRepository(
                     runCatching {
                         db.collection("users")
                             .whereEqualTo("role", UserRole.TEACHER.name)
-                            .limit(80L)
+                            .limit(30L)
                             .get()
                             .await()
                             .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3366,7 +3391,7 @@ class FirestoreRepository(
                     runCatching {
                         db.collection("users")
                             .whereEqualTo("wilayaCode", currentWilayaCode)
-                            .limit(60L)
+                            .limit(25L)
                             .get()
                             .await()
                             .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3376,7 +3401,7 @@ class FirestoreRepository(
                     runCatching {
                         db.collection("posts")
                             .orderBy("createdAt", Query.Direction.DESCENDING)
-                            .limit(120L)
+                            .limit(35L)
                             .get()
                             .await()
                             .toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3387,7 +3412,7 @@ class FirestoreRepository(
                     runCatching {
                         db.collection("rooms")
                             .whereEqualTo("publicRoom", true)
-                            .limit(80L)
+                            .limit(25L)
                             .get()
                             .await()
                             .toObjects(PrivateRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3539,7 +3564,7 @@ class FirestoreRepository(
         }
     }
 
-    suspend fun fetchTopScholarsLeaderboard(limitCount: Long = 80L): Result<List<UserProfile>> {
+    suspend fun fetchTopScholarsLeaderboard(limitCount: Long = 30L): Result<List<UserProfile>> {
         return try {
             requireUserId()
             val snap = db.collection("users")
@@ -3564,5 +3589,97 @@ class FirestoreRepository(
 
     suspend fun seedCommunityIfNeeded(force: Boolean = false): Result<CommunitySeedResult> {
         return CommunitySeeder(db, auth).seedIfNeeded(force)
+    }
+
+    // --- DAILY ACTIVE STUDENTS / USERS VISITS ---
+
+    suspend fun recordDailyAppEntry(profile: UserProfile): Result<Unit> {
+        val dateKey = todayAlgeriaDateKey()
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("غير مسجل الدخول"))
+        if (recordedVisitDateByUid[uid] == dateKey) {
+            return Result.success(Unit)
+        }
+        val visitId = "${dateKey}_$uid"
+        val path = "daily_visits/$visitId"
+        return try {
+            val nowMs = System.currentTimeMillis()
+            val ref = db.collection("daily_visits").document(visitId)
+            val snap = ref.get().await()
+            val cleanName = profile.fullName.ifBlank { "مستخدم MIMO" }.take(90)
+            val cleanShortId = profile.shortId.ifBlank { "DZ" }.take(20)
+            val cleanRole = profile.role.ifBlank { UserRole.STUDENT.name }.take(20)
+            val cleanWilaya = profile.wilayaName.take(60)
+            val cleanCohort = profile.cohortKey.take(80)
+
+            if (!snap.exists()) {
+                ref.set(
+                    hashMapOf(
+                        "uid" to uid,
+                        "dateKey" to dateKey,
+                        "shortId" to cleanShortId,
+                        "fullName" to cleanName,
+                        "role" to cleanRole,
+                        "wilayaName" to cleanWilaya,
+                        "cohortKey" to cleanCohort,
+                        "visitCount" to 1L,
+                        "lastSeenAtMs" to nowMs,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "shortId" to cleanShortId,
+                        "fullName" to cleanName,
+                        "role" to cleanRole,
+                        "wilayaName" to cleanWilaya,
+                        "cohortKey" to cleanCohort,
+                        "visitCount" to FieldValue.increment(1L),
+                        "lastSeenAtMs" to nowMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            recordedVisitDateByUid[uid] = dateKey
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeDailyVisits(dateKey: String, limitCount: Long = 100L): Flow<List<DailyVisitRecord>> = flow {
+        val uid = requireUserId()
+        val safeDate = dateKey.ifBlank { todayAlgeriaDateKey() }
+        emitAll(
+            db.collection("daily_visits")
+                .whereEqualTo("dateKey", safeDate)
+                .limit(limitCount.coerceIn(1L, 500L))
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        DailyVisitRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.lastSeenAtMs }
+                }
+                .handleStreamErrors(OperationType.LIST, "daily_visits", uid)
+        )
+    }
+
+    companion object {
+        private val recordedVisitDateByUid = ConcurrentHashMap<String, String>()
+        private val lastPresenceStateByUid = ConcurrentHashMap<String, Pair<Boolean, Long>>()
+
+        fun todayAlgeriaDateKey(daysOffset: Int = 0): String {
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("Africa/Algiers")
+            }
+            val targetMs = System.currentTimeMillis() + daysOffset * 86_400_000L
+            return fmt.format(Date(targetMs))
+        }
     }
 }

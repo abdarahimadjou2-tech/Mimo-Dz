@@ -2656,4 +2656,123 @@ test("Notifications (MESSAGE, NEW_POST) and Challenge arena live quiz rounds & b
   );
 });
 
+test("Daily active student visits tracking, expanded moderation_logs metadata, and admin oversight across chats and challenges", async () => {
+  await seedUsers();
+  const aliDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const karimDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext("real_admin", {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const created = pastDate(2000);
+  const dateKey = "2026-12-10";
+  const aliVisitId = `${dateKey}_${STUDENT_UID}`;
+
+  // 1. User records own daily app visit (create + increment update), cannot spoof another user or list all visits
+  await assertSucceeds(
+    aliDb.collection("daily_visits").doc(aliVisitId).set({
+      uid: STUDENT_UID,
+      dateKey,
+      shortId: "DZ-4829",
+      fullName: "علي بن يوسف",
+      role: "STUDENT",
+      wilayaName: "16 الجزائر",
+      cohortKey: "3AS_SCI",
+      visitCount: 1,
+      lastSeenAtMs: Date.now(),
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliDb.collection("daily_visits").doc(aliVisitId).update({
+      shortId: "DZ-4829",
+      fullName: "علي بن يوسف",
+      role: "STUDENT",
+      wilayaName: "16 الجزائر",
+      cohortKey: "3AS_SCI",
+      visitCount: 2,
+      lastSeenAtMs: Date.now(),
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    karimDb.collection("daily_visits").doc(aliVisitId).get()
+  );
+  await assertFails(
+    karimDb.collection("daily_visits").doc(aliVisitId).update({
+      visitCount: 3,
+      lastSeenAtMs: Date.now(),
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertFails(
+    aliDb.collection("daily_visits").where("dateKey", "==", dateKey).get()
+  );
+  await assertFails(
+    karimDb.collection("daily_visits").doc(`${dateKey}_${STUDENT_UID}`).set({
+      uid: STUDENT_UID,
+      dateKey,
+      fullName: "منتحل",
+      role: "STUDENT",
+      visitCount: 1,
+      lastSeenAtMs: Date.now(),
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Admin CAN list all daily_visits for any dateKey
+  await assertSucceeds(
+    adminDb.collection("daily_visits").where("dateKey", "==", dateKey).get()
+  );
+
+  // 2. Expanded moderation_logs fields (userShortId, userWilaya, targetParentId, longer preview/reason) succeed
+  await assertSucceeds(
+    aliDb.collection("moderation_logs").doc("log_rich_1").set({
+      userId: STUDENT_UID,
+      userName: "علي بن يوسف",
+      userShortId: "DZ-4829",
+      userWilaya: "16 الجزائر",
+      targetParentId: "3AS_SCI",
+      contentType: "TEXT",
+      sourceLocation: "COHORT",
+      decision: "REJECTED",
+      category: "GEMINI_AI_TEXT",
+      reason: "تم حذف الرسالة بسبب مخالفة قواعد الاحترام والنقاش التعليمي المحترم",
+      contentPreview: "رسالة طويلة تحتوي على نص مرفوض للمراجعة الكاملة من طرف الإدارة في لوحة الرقابة",
+      severityScore: 7,
+      actionTaken: "DELETED",
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(adminDb.collection("moderation_logs").get());
+
+  // 3. Admin can list & inspect teacher group chats, cohort chats, private rooms, and challenge rooms + delete any message/room
+  await assertSucceeds(
+    adminDb.collection("cohort_chats").doc("TG_MATH_SEC").collection("messages").get()
+  );
+  await assertSucceeds(
+    aliDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").doc("msg_admin_del").set({
+      cohortId: "3AS_SCI",
+      authorId: STUDENT_UID,
+      authorName: "علي بن يوسف",
+      authorVerifiedTeacher: false,
+      authorWilaya: "16 الجزائر",
+      content: "رسالة للمراقبة الإدارية",
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").get()
+  );
+  await assertSucceeds(
+    adminDb.collection("cohort_chats").doc("3AS_SCI").collection("messages").doc("msg_admin_del").delete()
+  );
+  await assertSucceeds(adminDb.collection("challenge_rooms").get());
+});
+
+
 

@@ -107,7 +107,8 @@ fun RoomDetailScreen(
     onJoinPublicRoom: (PrivateRoom) -> Unit = {},
     onToggleRoomVisibility: (PrivateRoom, Boolean) -> Unit = { _, _ -> },
     onToggleBroadcastMode: (PrivateRoom, Boolean) -> Unit = { _, _ -> },
-    onSendVoice: ((PrivateRoom, audioBase64: String, durationSec: Long, reply: PendingChatReply?, onSent: () -> Unit) -> Unit)? = null
+    onSendVoice: ((PrivateRoom, audioBase64: String, durationSec: Long, reply: PendingChatReply?, onSent: () -> Unit) -> Unit)? = null,
+    isAdmin: Boolean = false
 ) {
     val context = LocalContext.current
     var messageInput by remember { mutableStateOf("") }
@@ -138,6 +139,7 @@ fun RoomDetailScreen(
 
     val room = (roomState as? UiState.Success)?.data
     val isMember = room != null && currentUser.uid in room.memberIds
+    val hasRoomAccess = isMember || isAdmin
     val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
     val showLoadOlderHeader = hasMoreOlder && loadedMessages.size >= 20
     val latestMsgId = loadedMessages.lastOrNull()?.id
@@ -285,7 +287,7 @@ fun RoomDetailScreen(
             }
         },
         bottomBar = {
-            if (room != null && isMember && room.broadcastOnly && room.teacherId != currentUser.uid) {
+            if (room != null && isMember && !isAdmin && room.broadcastOnly && room.teacherId != currentUser.uid) {
                 Surface(
                     color = RoyalBlueContainer,
                     shadowElevation = 4.dp,
@@ -310,7 +312,7 @@ fun RoomDetailScreen(
                         )
                     }
                 }
-            } else if (room != null && isMember && !isRestricted) {
+            } else if (room != null && hasRoomAccess && !isRestricted) {
                 MessengerChatComposer(
                     value = messageInput,
                     onValueChange = { if (it.length <= 3000) messageInput = it },
@@ -383,7 +385,7 @@ fun RoomDetailScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            if (room != null && !isMember) {
+            if (room != null && !hasRoomAccess) {
                 Card(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -555,7 +557,7 @@ fun RoomDetailScreen(
                                             }
                                         )
                                     },
-                                    onDeleteClick = if (isMine) {
+                                    onDeleteClick = if (isMine || isAdmin || (room != null && room.teacherId == currentUser.uid)) {
                                         { onDeleteMessage(msg.roomId, msg.id) }
                                     } else null,
                                     onReportImage = if (msg.imageBase64.isNotBlank()) {

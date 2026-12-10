@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
 import com.example.data.QueuedForModerationNotice
+import com.example.data.formatFirestoreUserMessage
 import com.example.model.AlgerianData
 import com.example.model.Comment
 import com.example.model.ModerationSourceLocation
@@ -58,7 +59,7 @@ class FeedViewModel(
     private val _selectedTab = MutableStateFlow(FeedTab.PUBLIC)
     val selectedTab: StateFlow<FeedTab> = _selectedTab.asStateFlow()
 
-    private val _feedLimit = MutableStateFlow(30L)
+    private val _feedLimit = MutableStateFlow(18L)
     val feedLimit: StateFlow<Long> = _feedLimit.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
@@ -178,7 +179,7 @@ class FeedViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المنشورات العامة"))
+                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل المنشورات العامة")))
                 }
 
             FeedTab.COHORT -> repository.observeCohortPosts(cohort, limit)
@@ -188,7 +189,7 @@ class FeedViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل المنشورات"))
+                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل المنشورات")))
                 }
 
             FeedTab.WILAYA -> repository.observeWilayaPosts(wilaya, limit)
@@ -198,7 +199,7 @@ class FeedViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل منشورات الولاية"))
+                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل منشورات الولاية")))
                 }
 
             FeedTab.FOLLOWING -> repository.observeFollowingPosts(following, limit)
@@ -208,19 +209,19 @@ class FeedViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل منشورات المتابَعين"))
+                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل منشورات المتابَعين")))
                 }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val reelsPostsState: StateFlow<UiState<List<Post>>> = repository.observeReelsPosts(40L)
+    val reelsPostsState: StateFlow<UiState<List<Post>>> = repository.observeReelsPosts(20L)
         .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل مقاطع الريلز"))
+            emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل مقاطع الريلز")))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -255,7 +256,7 @@ class FeedViewModel(
                             .filterIsInstance<FirebaseFirestoreException>()
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
-                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "تعذر تحميل التعليقات"))
+                        emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل التعليقات")))
                     }
             }
         }
@@ -272,13 +273,13 @@ class FeedViewModel(
 
     fun selectTab(tab: FeedTab) {
         if (_selectedTab.value != tab) {
-            _feedLimit.value = 30L
+            _feedLimit.value = 18L
         }
         _selectedTab.value = tab
     }
 
     fun loadMorePosts() {
-        _feedLimit.value = (_feedLimit.value + 25L).coerceAtMost(250L)
+        _feedLimit.value = (_feedLimit.value + 20L).coerceAtMost(200L)
     }
 
     fun updateSearchQuery(query: String) {
@@ -290,7 +291,7 @@ class FeedViewModel(
     }
 
     fun selectTeacherCohortFilter(cohortKey: String) {
-        _feedLimit.value = 30L
+        _feedLimit.value = 18L
         _cohortFilter.value = cohortKey
     }
 
@@ -369,7 +370,7 @@ class FeedViewModel(
                     }
                     if (uploadRes.isFailure) {
                         val err = uploadRes.exceptionOrNull()
-                        _actionMessage.value = err?.localizedMessage ?: "تعذر رفع الفيديو المضغوط"
+                        _actionMessage.value = formatFirestoreUserMessage(err, "تعذر رفع الفيديو المضغوط")
                         return@launch
                     }
                     uploadedVideoUrl = uploadRes.getOrNull().orEmpty()
@@ -423,7 +424,7 @@ class FeedViewModel(
                     }
                 }.onFailure { err ->
                     if (err is QueuedForModerationNotice) onDone()
-                    _actionMessage.value = err.localizedMessage ?: "تعذر النشر"
+                    _actionMessage.value = formatFirestoreUserMessage(err, "تعذر النشر")
                 }
             } finally {
                 _isPublishing.value = false
@@ -439,7 +440,7 @@ class FeedViewModel(
         val currentlyLiked = post.id in likedPostIds.value
         viewModelScope.launch {
             repository.toggleLike(post, actor, currentlyLiked)
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث الإعجاب" }
+                .onFailure { _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تحديث الإعجاب") }
         }
     }
 
@@ -447,7 +448,7 @@ class FeedViewModel(
         val firstVote = currentUserId !in post.pollVotes.keys
         viewModelScope.launch {
             repository.voteOnPostPoll(post.id, optionIndex, awardPoints = firstVote)
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تسجيل التصويت" }
+                .onFailure { _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تسجيل التصويت") }
         }
     }
 
@@ -467,7 +468,7 @@ class FeedViewModel(
             res.onSuccess {
                 _actionMessage.value = if (currentlyBookmarked) "تمت الإزالة من المحفوظات" else "تم الحفظ في المحفوظات"
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "تعذر الحفظ"
+                _actionMessage.value = formatFirestoreUserMessage(it, "تعذر الحفظ")
             }
         }
     }
@@ -514,7 +515,7 @@ class FeedViewModel(
                     }
                 }
             }.onFailure { err ->
-                val errText = err.localizedMessage ?: "تعذر إرسال التعليق"
+                val errText = formatFirestoreUserMessage(err, "تعذر إرسال التعليق")
                 _commentFeedbackMessage.value = errText
                 _actionMessage.value = errText
             }
@@ -541,7 +542,7 @@ class FeedViewModel(
                     onDone()
                 }
                 .onFailure {
-                    _actionMessage.value = it.localizedMessage ?: "تعذر تعديل المنشور"
+                    _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تعديل المنشور")
                 }
         }
     }
@@ -550,7 +551,7 @@ class FeedViewModel(
         viewModelScope.launch {
             repository.deletePost(postId)
                 .onSuccess { _actionMessage.value = "تم حذف المنشور" }
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر حذف المنشور" }
+                .onFailure { _actionMessage.value = formatFirestoreUserMessage(it, "تعذر حذف المنشور") }
         }
     }
 
@@ -563,7 +564,7 @@ class FeedViewModel(
         viewModelScope.launch {
             repository.toggleFollow(actor, targetUid, isFollowing)
                 .onSuccess { onCompleted() }
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث المتابعة" }
+                .onFailure { _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تحديث المتابعة") }
         }
     }
 
@@ -578,7 +579,7 @@ class FeedViewModel(
             _actionMessage.value = if (res.isSuccess) {
                 if (isBlocked) "تم إلغاء حظر $targetName" else "تم حظر $targetName بنجاح"
             } else {
-                res.exceptionOrNull()?.localizedMessage ?: "تعذر تحديث حالة الحظر"
+                formatFirestoreUserMessage(res.exceptionOrNull(), "تعذر تحديث حالة الحظر")
             }
         }
     }
@@ -611,12 +612,19 @@ class FeedViewModel(
             _actionMessage.value = if (res.isSuccess) {
                 "تم إرسال البلاغ للإدارة بنجاح"
             } else {
-                res.exceptionOrNull()?.localizedMessage ?: "تعذر إرسال البلاغ"
+                formatFirestoreUserMessage(res.exceptionOrNull(), "تعذر إرسال البلاغ")
             }
         }
     }
 
     fun observeUserPosts(uid: String) = repository.observeUserPosts(uid)
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptyList())
+        }
 
     suspend fun loadBookmarkedPosts(ids: Set<String>): List<Post> {
         return repository.fetchPostsByIds(ids.toList()).getOrDefault(emptyList())
@@ -624,6 +632,10 @@ class FeedViewModel(
 
     suspend fun loadUserProfile(uid: String): UserProfile? {
         return repository.getUserProfile(uid).getOrNull()
+    }
+
+    suspend fun loadUserProfileResult(uid: String): Result<UserProfile?> {
+        return repository.getUserProfile(uid)
     }
 
     suspend fun lookupUserByShortId(rawShortId: String): ShortIdEntry? {

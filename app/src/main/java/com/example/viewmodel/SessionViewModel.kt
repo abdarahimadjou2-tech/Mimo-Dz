@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AuthRepository
 import com.example.data.FirestoreRepository
+import com.example.data.formatFirestoreUserMessage
 import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AppNotification
@@ -43,7 +44,7 @@ class SessionViewModel(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
-            emit(UiState.Error(rootError.localizedMessage ?: "تعذر تحميل الملف الشخصي"))
+            emit(UiState.Error(formatFirestoreUserMessage(rootError, "تعذر تحميل الملف الشخصي")))
         }
         .stateIn(
             scope = viewModelScope,
@@ -59,7 +60,7 @@ class SessionViewModel(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
-            emit(UiState.Error(rootError.localizedMessage ?: "تعذر تحميل الإشعارات"))
+            emit(UiState.Error(formatFirestoreUserMessage(rootError, "تعذر تحميل الإشعارات")))
         }
         .stateIn(
             scope = viewModelScope,
@@ -177,7 +178,7 @@ class SessionViewModel(
             )
             _onboardingBusy.value = false
             result.onFailure {
-                val msg = it.localizedMessage ?: "حدث خطأ أثناء إنشاء الحساب"
+                val msg = formatFirestoreUserMessage(it, "حدث خطأ أثناء إنشاء الحساب")
                 if (msg.contains("حساب واحد فقط")) {
                     _deviceLockBlocked.value = true
                 }
@@ -214,7 +215,7 @@ class SessionViewModel(
             _actionMessage.value = if (result.isSuccess) {
                 "تم تحديث الملف الشخصي بنجاح"
             } else {
-                result.exceptionOrNull()?.localizedMessage ?: "تعذر تحديث الملف الشخصي"
+                formatFirestoreUserMessage(result.exceptionOrNull(), "تعذر تحديث الملف الشخصي")
             }
         }
     }
@@ -225,7 +226,7 @@ class SessionViewModel(
             _actionMessage.value = if (result.isSuccess) {
                 if (avatarBase64.isBlank()) "تم حذف صورة الملف الشخصي" else "تم تحديث صورة الملف الشخصي بنجاح"
             } else {
-                result.exceptionOrNull()?.localizedMessage ?: "تعذر تحديث صورة الملف الشخصي"
+                formatFirestoreUserMessage(result.exceptionOrNull(), "تعذر تحديث صورة الملف الشخصي")
             }
         }
     }
@@ -251,7 +252,7 @@ class SessionViewModel(
                 _actionMessage.value = "تم إرسال اعتراضك إلى الإدارة للمراجعة بنجاح"
                 onDone()
             } else {
-                _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "تعذر إرسال الاعتراض"
+                _actionMessage.value = formatFirestoreUserMessage(res.exceptionOrNull(), "تعذر إرسال الاعتراض")
             }
         }
     }

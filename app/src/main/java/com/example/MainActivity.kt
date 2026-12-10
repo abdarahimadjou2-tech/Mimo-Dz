@@ -11,6 +11,7 @@ import com.example.data.AuthRepository
 import com.example.data.FirestoreRepository
 import com.example.moderation.configureAppCheck
 import com.example.navigation.AppNavigation
+import com.example.service.BackgroundNotificationScheduler
 import com.example.ui.components.AdMobSdkCoordinator
 import com.example.ui.theme.MimoDzTheme
 import com.google.firebase.Firebase
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
             override fun onStart(owner: LifecycleOwner) {
                 lifecycleScope.launch(Dispatchers.IO) {
                     if (AuthRepository.isFirebaseConfigured(applicationContext) && Firebase.auth.currentUser != null) {
+                        BackgroundNotificationScheduler.schedulePeriodic(applicationContext)
                         runCatching { FirestoreRepository(applicationContext).updateUserPresence(true) }
                     }
                 }
@@ -37,6 +39,8 @@ class MainActivity : ComponentActivity() {
             override fun onStop(owner: LifecycleOwner) {
                 lifecycleScope.launch(Dispatchers.IO) {
                     if (AuthRepository.isFirebaseConfigured(applicationContext) && Firebase.auth.currentUser != null) {
+                        BackgroundNotificationScheduler.schedulePeriodic(applicationContext)
+                        BackgroundNotificationScheduler.scheduleSoonAfterBackground(applicationContext)
                         runCatching { FirestoreRepository(applicationContext).updateUserPresence(false) }
                     }
                 }

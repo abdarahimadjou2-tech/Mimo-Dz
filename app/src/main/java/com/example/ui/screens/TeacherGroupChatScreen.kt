@@ -92,14 +92,26 @@ fun TeacherGroupChatScreen(
     hasMoreOlder: Boolean = false,
     isLoadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
-    onSendVoice: ((audioBase64: String, durationSec: Long, reply: PendingChatReply?, onSent: () -> Unit) -> Unit)? = null
+    onSendVoice: ((audioBase64: String, durationSec: Long, reply: PendingChatReply?, onSent: () -> Unit) -> Unit)? = null,
+    isAdmin: Boolean = false,
+    initialSubject: String = "",
+    initialCycle: String = ""
 ) {
     val context = LocalContext.current
-    val lockedSubject = remember(currentUser.subject) {
-        currentUser.subject.ifBlank { AlgerianData.subjects.first() }
+    var selectedSubject by remember(currentUser.subject, initialSubject, isAdmin) {
+        mutableStateOf(
+            if (isAdmin && initialSubject.isNotBlank()) initialSubject
+            else currentUser.subject.ifBlank { AlgerianData.subjects.first() }
+        )
     }
-    var selectedCycle by remember(currentUser.cycle) {
-        mutableStateOf(if (currentUser.cycle == "متوسط") "متوسط" else "ثانوي")
+    var selectedCycle by remember(currentUser.cycle, initialCycle, isAdmin) {
+        mutableStateOf(
+            when {
+                isAdmin && initialCycle in AlgerianData.teacherCycles -> initialCycle
+                currentUser.cycle == "متوسط" -> "متوسط"
+                else -> "ثانوي"
+            }
+        )
     }
 
     var messageText by remember { mutableStateOf("") }
@@ -126,8 +138,8 @@ fun TeacherGroupChatScreen(
         }
     }
 
-    LaunchedEffect(lockedSubject, selectedCycle) {
-        onSelectGroup(lockedSubject, selectedCycle)
+    LaunchedEffect(selectedSubject, selectedCycle) {
+        onSelectGroup(selectedSubject, selectedCycle)
     }
 
     val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
@@ -157,8 +169,8 @@ fun TeacherGroupChatScreen(
                 TopAppBar(
                     title = {
                         MessengerTopBarHeader(
-                            title = "مجموعة الأساتذة",
-                            subtitle = AlgerianData.teacherGroupLabel(lockedSubject, selectedCycle),
+                            title = if (isAdmin) "مجموعات الأساتذة (مراقبة)" else "مجموعة الأساتذة",
+                            subtitle = AlgerianData.teacherGroupLabel(selectedSubject, selectedCycle),
                             icon = Icons.Filled.MenuBook,
                             isVerifiedTeacher = true
                         )
@@ -182,7 +194,7 @@ fun TeacherGroupChatScreen(
                 MessengerChatComposer(
                     value = messageText,
                     onValueChange = { if (it.length <= 1500) messageText = it },
-                    placeholder = "شارك موضوعاً أو فكرة مع أساتذة $lockedSubject...",
+                    placeholder = "شارك موضوعاً أو فكرة مع أساتذة $selectedSubject...",
                     inputTag = "teacher_group_chat_input",
                     sendButtonTag = "send_teacher_group_button",
                     selectedImageBase64 = attachedImageBase64,
@@ -251,38 +263,51 @@ fun TeacherGroupChatScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Teachers-only notice + Locked Subject badge + Middle/Secondary cycle selector ONLY
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("teacher_locked_subject_badge"),
-                color = EmeraldGreenContainer,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.45f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.School,
-                        contentDescription = null,
-                        tint = EmeraldGreen,
-                        modifier = Modifier.size(20.dp)
+            if (isAdmin) {
+                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    SelectorDropdown(
+                        label = "اختيار مادة لمراقبة مجموعة الأساتذة (إدارة)",
+                        selectedText = selectedSubject,
+                        options = AlgerianData.subjects,
+                        onOptionSelected = { idx ->
+                            selectedSubject = AlgerianData.subjects[idx]
+                        },
+                        testTag = "admin_teacher_group_subject_selector"
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "مادتك المخصصة: $lockedSubject",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color(0xFF065F46)
+                }
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("teacher_locked_subject_badge"),
+                    color = EmeraldGreenContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.School,
+                            contentDescription = null,
+                            tint = EmeraldGreen,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Text(
-                            text = "مساحة حصرية لأساتذة هذه المادة فقط (الطور المتوسط أو الثانوي).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF065F46)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "مادتك المخصصة: $selectedSubject",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF065F46)
+                            )
+                            Text(
+                                text = "مساحة حصرية لأساتذة هذه المادة فقط (الطور المتوسط أو الثانوي).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF065F46)
+                            )
+                        }
                     }
                 }
             }
@@ -351,7 +376,7 @@ fun TeacherGroupChatScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = AlgerianData.teacherGroupLabel(lockedSubject, selectedCycle),
+                                    text = AlgerianData.teacherGroupLabel(selectedSubject, selectedCycle),
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = SlateText
                                 )
@@ -436,7 +461,7 @@ fun TeacherGroupChatScreen(
                                                 }
                                             )
                                         },
-                                        onDeleteClick = if (isMine) {
+                                        onDeleteClick = if (isMine || isAdmin) {
                                             { onDeleteMessage(msg.id) }
                                         } else null,
                                         onReportImage = if (msg.imageBase64.isNotBlank()) {

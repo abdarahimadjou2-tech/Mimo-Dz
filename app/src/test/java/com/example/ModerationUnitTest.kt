@@ -190,4 +190,20 @@ class ModerationUnitTest {
         assertEquals(ModerationDecision.REJECTED, drugs.decision)
         assertEquals(TextModerationCategory.DRUGS_WEAPONS_FRAUD, drugs.category)
     }
+
+    @Test
+    fun `moderation notice bus emits deletion reason and clears on dismiss`() {
+        com.example.data.ModerationNoticeBus.dismiss()
+        com.example.data.ModerationNoticeBus.emit(
+            title = "تم حذف المنشور",
+            locationLabel = "العامة",
+            itemPreview = "محتوى تجريبي",
+            reason = "مخالفة تعليمية"
+        )
+        val active = com.example.data.ModerationNoticeBus.currentNotice.value
+        assertEquals("تم حذف المنشور", active?.title)
+        assertEquals("مخالفة تعليمية", active?.reason)
+        com.example.data.ModerationNoticeBus.dismiss()
+        assertEquals(null, com.example.data.ModerationNoticeBus.currentNotice.value)
+    }
 }

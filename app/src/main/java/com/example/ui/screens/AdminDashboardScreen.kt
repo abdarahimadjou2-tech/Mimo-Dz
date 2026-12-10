@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupervisorAccount
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -71,6 +72,8 @@ import com.example.model.AdSettings
 import com.example.model.AdminRoleRecord
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
+import com.example.model.ChallengeRoom
+import com.example.model.DailyVisitRecord
 import com.example.model.ModerationConfig
 import com.example.model.ModerationContentType
 import com.example.model.ModerationLogEntry
@@ -107,6 +110,7 @@ import com.example.util.rememberAsyncBase64Bitmap
 private enum class AdminTabKind {
     REPORTS,
     CONTROL,
+    DAILY_VISITS,
     SUPERVISORS,
     ANNOUNCEMENTS,
     ADS,
@@ -189,7 +193,16 @@ fun AdminDashboardScreen(
     onSeedCommunity: () -> Unit = {},
     aiTestState: UiState<String>? = null,
     onRunAiModerationTest: (String) -> Unit = {},
-    onClearAiTestResult: () -> Unit = {}
+    onClearAiTestResult: () -> Unit = {},
+    challengeRoomsState: UiState<List<ChallengeRoom>> = UiState.Success(emptyList()),
+    dailyVisitsState: UiState<List<DailyVisitRecord>> = UiState.Loading,
+    selectedVisitDateKey: String = "",
+    onSelectVisitDateKey: (String) -> Unit = {},
+    onDeleteChallengeRoom: (ChallengeRoom) -> Unit = {},
+    onOpenCohortChat: (String) -> Unit = {},
+    onOpenTeacherGroup: (String, String) -> Unit = { _, _ -> },
+    onOpenRoom: (String) -> Unit = {},
+    onOpenChallengeRoom: (String) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -213,8 +226,9 @@ fun AdminDashboardScreen(
             (it.contentType == ModerationContentType.IMAGE.name || it.imageBase64.isNotBlank())
     } ?: 0
     val pendingImagesCount = pendingImageReportsCount + pendingQueueImagesCount
+    val todayVisitsCount = (dailyVisitsState as? UiState.Success)?.data?.size ?: 0
 
-    val adminTabs = remember(isSuperAdmin, pendingReportsCount, pendingImagesCount, activeSupervisors.size) {
+    val adminTabs = remember(isSuperAdmin, pendingReportsCount, pendingImagesCount, activeSupervisors.size, todayVisitsCount) {
         buildList {
             add(
                 AdminTabItem(
@@ -224,6 +238,13 @@ fun AdminDashboardScreen(
                 )
             )
             add(AdminTabItem(AdminTabKind.CONTROL, "التحكم الشامل", Icons.Filled.ManageAccounts))
+            add(
+                AdminTabItem(
+                    AdminTabKind.DAILY_VISITS,
+                    if (todayVisitsCount > 0) "تلاميذ اليوم ($todayVisitsCount)" else "تلاميذ اليوم",
+                    Icons.Filled.Today
+                )
+            )
             if (isSuperAdmin) {
                 add(
                     AdminTabItem(
@@ -379,12 +400,24 @@ fun AdminDashboardScreen(
                     usersState = usersState,
                     postsState = postsState,
                     roomsState = roomsState,
+                    challengeRoomsState = challengeRoomsState,
                     onSuspendUser = onSuspendUser,
                     onVerifyTeacher = onVerifyTeacher,
                     onDeleteUser = onDeleteUser,
                     onDeletePost = onDeletePost,
                     onDeleteRoom = onDeleteRoom,
+                    onDeleteChallengeRoom = onDeleteChallengeRoom,
+                    onOpenCohortChat = onOpenCohortChat,
+                    onOpenTeacherGroup = onOpenTeacherGroup,
+                    onOpenRoom = onOpenRoom,
+                    onOpenChallengeRoom = onOpenChallengeRoom,
                     onToggleSupervisor = onToggleSupervisor
+                )
+
+                AdminTabKind.DAILY_VISITS -> AdminDailyVisitsTab(
+                    visitsState = dailyVisitsState,
+                    selectedDateKey = selectedVisitDateKey,
+                    onSelectDateKey = onSelectVisitDateKey
                 )
 
                 AdminTabKind.SUPERVISORS -> AdminSupervisorsTab(

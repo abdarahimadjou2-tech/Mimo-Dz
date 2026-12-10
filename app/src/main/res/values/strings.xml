@@ -3,7 +3,7 @@
     <string name="tagline">منصتك التعليمية الجزائرية للتواصل، الملخصات، وغرف الأساتذة</string>
     <string name="continue_with_google">المتابعة باستخدام Google</string>
     <string name="admin_portal">دخول الإدارة</string>
-    <string name="legal_chat_warning">تنبيه قانوني وأخلاقي: يُمنع منعاً باتاً السب أو الشتم أو أي خطاب عنفي أو تحريضي. كل مخالف يتعرض للحظر الفوري والمساءلة القانونية.</string>
+    <string name="legal_chat_warning">تنبيه قانوني وأخلاقي: يُمنع منعاً باتاً السب أو الشتم أو أي خطاب عنفي أو تحريضي. أي محتوى مخالف يتم حذفه تلقائياً ويُظهر السبب وتصل المخالفة للإدارة.</string>
     <!-- MIMO DZ Google AdMob App ID -->
     <string name="admob_app_id">ca-app-pub-7577161318472863~4363763634</string>
 </resources>

@@ -321,6 +321,9 @@
       "properties": {
         "userId": { "type": "string" },
         "userName": { "type": "string" },
+        "userShortId": { "type": "string" },
+        "userWilaya": { "type": "string" },
+        "targetParentId": { "type": "string" },
         "contentType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "VIDEO"] },
         "sourceLocation": { "type": "string", "enum": ["DM", "COHORT", "ROOM", "POST", "COMMENT", "CHALLENGE"] },
         "decision": { "type": "string", "enum": ["REJECTED", "SEVERE_THREAT", "SUSPICIOUS"] },
@@ -499,6 +502,25 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "authorId", "authorName", "authorVerifiedTeacher", "content", "createdAt"]
+    },
+    "DailyVisitRecord": {
+      "title": "DailyVisitRecord",
+      "description": "Daily app entry tracking record per student/teacher keyed by YYYY-MM-DD_uid",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "shortId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string", "enum": ["STUDENT", "TEACHER"] },
+        "wilayaName": { "type": "string" },
+        "cohortKey": { "type": "string" },
+        "visitCount": { "type": "integer" },
+        "lastSeenAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dateKey", "fullName", "role", "visitCount", "lastSeenAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -601,6 +623,10 @@
     "/challenge_rooms/{roomId}/messages/{msgId}": {
       "schema": { "$ref": "#/entities/ChallengeMessage" },
       "description": "Interactive text, image, and voice clips inside a challenge room"
+    },
+    "/daily_visits/{visitId}": {
+      "schema": { "$ref": "#/entities/DailyVisitRecord" },
+      "description": "Daily active user app visit tracker keyed by YYYY-MM-DD_uid for admin reporting"
     }
   }
 }

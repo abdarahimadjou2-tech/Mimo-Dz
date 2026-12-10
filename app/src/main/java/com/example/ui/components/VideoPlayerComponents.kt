@@ -64,18 +64,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.RoyalBlue
+import com.example.util.MimoVideoDataSourceFactory
 import com.example.util.formatDurationSeconds
 import com.example.util.formatFileSizeAr
 import com.example.util.rememberAsyncBase64Bitmap
-import com.example.util.resolvePlayableVideoUri
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 
@@ -97,55 +100,69 @@ fun ReelVideoPlayerSurface(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var resolvedUri by remember(rawVideoUrl) { mutableStateOf<String?>(null) }
-    var resolveFailed by remember(rawVideoUrl) { mutableStateOf(false) }
-    var retryNonce by remember { mutableStateOf(0) }
+    val cleanUrl = remember(rawVideoUrl) { rawVideoUrl.trim() }
+    var playerFailed by remember(cleanUrl) { mutableStateOf(cleanUrl.isBlank()) }
+    var retryNonce by remember(cleanUrl) { mutableStateOf(0) }
 
-    var userPaused by remember(rawVideoUrl) { mutableStateOf(false) }
+    var userPaused by remember(cleanUrl) { mutableStateOf(false) }
     var isLifecycleResumed by remember { mutableStateOf(true) }
-    var isBuffering by remember(rawVideoUrl) { mutableStateOf(true) }
-    var currentPosMs by remember(rawVideoUrl) { mutableLongStateOf(0L) }
-    var totalDurMs by remember(rawVideoUrl) { mutableLongStateOf(0L) }
+    var isBuffering by remember(cleanUrl) { mutableStateOf(cleanUrl.isNotBlank()) }
+    var hasRenderedFirstFrame by remember(cleanUrl) { mutableStateOf(false) }
+    var currentPosMs by remember(cleanUrl) { mutableLongStateOf(0L) }
+    var totalDurMs by remember(cleanUrl) { mutableLongStateOf(0L) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableStateOf(0f) }
 
     val thumbBmp = rememberAsyncBase64Bitmap(thumbnailBase64)
 
-    LaunchedEffect(rawVideoUrl, retryNonce, db) {
-        if (rawVideoUrl.isBlank()) {
-            resolveFailed = true
-            return@LaunchedEffect
-        }
-        resolveFailed = false
-        if (rawVideoUrl.startsWith("https://", ignoreCase = true) ||
-            rawVideoUrl.startsWith("http://", ignoreCase = true) ||
-            rawVideoUrl.startsWith("file://", ignoreCase = true) ||
-            rawVideoUrl.startsWith("content://", ignoreCase = true)
-        ) {
-            resolvedUri = rawVideoUrl
-        } else if (db != null) {
-            val res = resolvePlayableVideoUri(context, db, rawVideoUrl)
-            res.onSuccess { uri ->
-                resolvedUri = uri
-            }.onFailure {
-                resolveFailed = true
-            }
-        } else {
-            resolveFailed = true
-        }
-    }
+    val isFirestoreBlob = cleanUrl.startsWith("firestore://", ignoreCase = true)
+    val canStreamNow = cleanUrl.isNotBlank() && (!isFirestoreBlob || db != null)
 
-    val exoPlayer = remember(rawVideoUrl) {
-        ExoPlayer.Builder(context).build().apply {
-            repeatMode = Player.REPEAT_MODE_ONE
-        }
+    val exoPlayer = remember(cleanUrl, db) {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                2_500,  // minBufferMs: lightweight for weak networks
+                15_000, // maxBufferMs
+                350,    // bufferForPlaybackMs: start almost instantly (~0.35s)
+                800     // bufferForPlaybackAfterRebufferMs
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
+        val dataSourceFactory = MimoVideoDataSourceFactory(context, db)
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+            }
     }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                isBuffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
-                if (exoPlayer.duration > 0L) totalDurMs = exoPlayer.duration
+                isBuffering = when (playbackState) {
+                    Player.STATE_READY -> false
+                    Player.STATE_ENDED -> false
+                    Player.STATE_IDLE -> !playerFailed && canStreamNow
+                    Player.STATE_BUFFERING -> !playerFailed
+                    else -> false
+                }
+                if (exoPlayer.duration > 0L && exoPlayer.duration != androidx.media3.common.C.TIME_UNSET) {
+                    totalDurMs = exoPlayer.duration
+                }
+            }
+
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+                isBuffering = false
+                playerFailed = false
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                playerFailed = true
+                isBuffering = false
             }
         }
         exoPlayer.addListener(listener)
@@ -172,13 +189,18 @@ fun ReelVideoPlayerSurface(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(resolvedUri) {
-        val uriStr = resolvedUri
-        if (!uriStr.isNullOrBlank()) {
-            val mediaItem = MediaItem.fromUri(Uri.parse(uriStr))
-            exoPlayer.setMediaItem(mediaItem)
-            exoPlayer.prepare()
+    LaunchedEffect(cleanUrl, canStreamNow, retryNonce) {
+        if (!canStreamNow) {
+            playerFailed = cleanUrl.isBlank() || (isFirestoreBlob && db == null)
+            isBuffering = false
+            return@LaunchedEffect
         }
+        playerFailed = false
+        isBuffering = true
+        hasRenderedFirstFrame = false
+        val mediaItem = MediaItem.fromUri(Uri.parse(cleanUrl))
+        exoPlayer.setMediaItem(mediaItem)
+        exoPlayer.prepare()
     }
 
     LaunchedEffect(isMuted) {
@@ -189,17 +211,17 @@ fun ReelVideoPlayerSurface(
         exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.5f, 2.5f))
     }
 
-    LaunchedEffect(isActive, isLifecycleResumed, userPaused, resolvedUri) {
-        val shouldPlay = isActive && isLifecycleResumed && !userPaused && !resolvedUri.isNullOrBlank()
+    LaunchedEffect(isActive, isLifecycleResumed, userPaused, canStreamNow, playerFailed) {
+        val shouldPlay = isActive && isLifecycleResumed && !userPaused && canStreamNow && !playerFailed
         exoPlayer.playWhenReady = shouldPlay
         if (shouldPlay) exoPlayer.play() else exoPlayer.pause()
     }
 
-    LaunchedEffect(isActive, isLifecycleResumed, userPaused, resolvedUri, isScrubbing) {
-        while (isActive && isLifecycleResumed && !resolvedUri.isNullOrBlank()) {
+    LaunchedEffect(isActive, isLifecycleResumed, userPaused, canStreamNow, isScrubbing) {
+        while (isActive && isLifecycleResumed && canStreamNow) {
             if (!isScrubbing) {
                 currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                if (exoPlayer.duration > 0L) {
+                if (exoPlayer.duration > 0L && exoPlayer.duration != androidx.media3.common.C.TIME_UNSET) {
                     totalDurMs = exoPlayer.duration
                 }
             }
@@ -210,7 +232,7 @@ fun ReelVideoPlayerSurface(
     Box(
         modifier = modifier
             .background(Color.Black)
-            .pointerInput(rawVideoUrl) {
+            .pointerInput(cleanUrl) {
                 detectTapGestures(
                     onTap = {
                         userPaused = !userPaused
@@ -223,7 +245,7 @@ fun ReelVideoPlayerSurface(
                 )
             }
     ) {
-        if (!resolvedUri.isNullOrBlank()) {
+        if (canStreamNow) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
@@ -254,8 +276,8 @@ fun ReelVideoPlayerSurface(
             )
         }
 
-        // Thumbnail underneath while buffering or paused before first frame
-        if ((resolvedUri.isNullOrBlank() || isBuffering) && thumbBmp != null) {
+        // Thumbnail underneath until first video frame renders
+        if ((!hasRenderedFirstFrame || !canStreamNow || playerFailed) && thumbBmp != null) {
             Image(
                 bitmap = thumbBmp,
                 contentDescription = "معاينة الفيديو",
@@ -264,7 +286,7 @@ fun ReelVideoPlayerSurface(
             )
         }
 
-        if (resolveFailed) {
+        if (playerFailed) {
             Surface(
                 color = Color.Black.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(16.dp),
@@ -279,7 +301,7 @@ fun ReelVideoPlayerSurface(
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = "إعادة المحاولة", tint = Color.White)
                     Text(
-                        text = "تعذر تحميل الفيديو • اضغط لإعادة المحاولة",
+                        text = "تعذر تشغيل الفيديو • اضغط لإعادة المحاولة",
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White
                     )

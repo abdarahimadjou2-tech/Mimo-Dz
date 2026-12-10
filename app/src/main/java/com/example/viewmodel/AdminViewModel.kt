@@ -2,12 +2,16 @@ package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ChallengeRepository
 import com.example.data.FirestoreRepository
+import com.example.data.formatFirestoreUserMessage
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
 import com.example.model.AdminRoleRecord
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
+import com.example.model.ChallengeRoom
+import com.example.model.DailyVisitRecord
 import com.example.model.ModerationConfig
 import com.example.model.ModerationLogEntry
 import com.example.model.ModerationQueueItem
@@ -23,20 +27,25 @@ import com.example.model.UserProfile
 import com.example.model.UserWarningStatus
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AdminViewModel(
     private val repository: FirestoreRepository,
     val isSuperAdmin: Boolean = false
 ) : ViewModel() {
+
+    private val challengeRepo = ChallengeRepository(repository.firestoreDb(), repository.moderation())
 
     private fun <T> Flow<List<T>>.asUiState(fallbackError: String): StateFlow<UiState<List<T>>> =
         map<List<T>, UiState<List<T>>> { UiState.Success(it) }
@@ -45,7 +54,7 @@ class AdminViewModel(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                emit(UiState.Error((firestoreError ?: error).localizedMessage ?: fallbackError))
+                emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, fallbackError)))
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -60,6 +69,30 @@ class AdminViewModel(
 
     val allRoomsState: StateFlow<UiState<List<PrivateRoom>>> =
         repository.observeAllRoomsAdmin().asUiState("تعذر تحميل الغرف")
+
+    val allChallengeRoomsState: StateFlow<UiState<List<ChallengeRoom>>> =
+        challengeRepo.observeAllChallengeRoomsAdmin().asUiState("تعذر تحميل غرف التحدي")
+
+    private val _selectedVisitDateKey = MutableStateFlow(FirestoreRepository.todayAlgeriaDateKey())
+    val selectedVisitDateKey: StateFlow<String> = _selectedVisitDateKey.asStateFlow()
+
+    val dailyVisitsState: StateFlow<UiState<List<DailyVisitRecord>>> = _selectedVisitDateKey
+        .flatMapLatest { dateKey ->
+            repository.observeDailyVisits(dateKey)
+                .map<List<DailyVisitRecord>, UiState<List<DailyVisitRecord>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل سجل الدخول اليومي")))
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    fun selectVisitDateKey(dateKey: String) {
+        if (dateKey.isNotBlank()) _selectedVisitDateKey.value = dateKey
+    }
 
     val announcementsState: StateFlow<UiState<List<Announcement>>> =
         repository.observeAnnouncements().asUiState("تعذر تحميل الإشعارات المرسلة")
@@ -287,6 +320,20 @@ class AdminViewModel(
         }
     }
 
+    fun deleteChallengeRoom(room: ChallengeRoom) {
+        viewModelScope.launch {
+            val res = challengeRepo.deleteChallengeRoom(room)
+            if (res.isSuccess) {
+                logAction("حذف غرفة تحدي", "CHALLENGE_ROOM", room.id, room.title)
+            }
+            _adminMessage.value = if (res.isSuccess) {
+                "تم حذف غرفة التحدي نهائياً"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "تعذر حذف غرفة التحدي"
+            }
+        }
+    }
+
     fun sendAnnouncement(
         senderName: String,
         title: String,
@@ -492,7 +539,7 @@ class AdminViewModel(
                     }
                 },
                 onFailure = { err ->
-                    _adminMessage.value = err.localizedMessage ?: "تعذر تعبئة المحتوى التفاعلي"
+                    _adminMessage.value = formatFirestoreUserMessage(err, "تعذر تعبئة المحتوى التفاعلي")
                 }
             )
         }
