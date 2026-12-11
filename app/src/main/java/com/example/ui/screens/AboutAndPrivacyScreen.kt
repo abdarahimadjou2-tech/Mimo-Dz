@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.AuthRepository
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
@@ -183,7 +184,7 @@ fun AboutAndPrivacyScreen(
                                 shape = RoundedCornerShape(20.dp)
                             ) {
                                 Text(
-                                    text = "الإصدار 1.0.8 (8) • منصة تعليمية آمنة",
+                                    text = "الإصدار ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • منصة تعليمية آمنة",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = RoyalBlue,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
