@@ -8,7 +8,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 jobs:
   build-android:
@@ -195,7 +196,7 @@ jobs:
           fi
 
       - name: Run Unit Tests
-        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.ModerationUnitTest" --no-daemon
+        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.ModerationUnitTest" --tests "com.example.SearchUnitTest" --no-daemon
 
       - name: Run Robolectric UI Tests
         continue-on-error: true
@@ -210,8 +211,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Build Debug APK & Debug AAB
-        run: gradle assembleDebug bundleDebug --no-daemon
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
 
       - name: Build Release AAB (If Signing Secrets Configured)
         if: env.HAS_RELEASE_SIGNING == 'true'
@@ -223,38 +224,151 @@ jobs:
           export KEY_PASSWORD=$(printf '%s' "$RAW_KEY_PASSWORD" | tr -d '\r\n')
           gradle bundleRelease --no-daemon
 
-      - name: Upload Downloadable Debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: MIMO-DZ-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 30
+      - name: Clean Up Previous Workflow Artifacts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/actions/artifacts?per_page=100",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              artifacts = json.loads(resp.read().decode()).get("artifacts", [])
+          for art in artifacts:
+              art_id = art.get("id")
+              if not art_id:
+                  continue
+              del_req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/actions/artifacts/{art_id}",
+                  headers=headers,
+                  method="DELETE",
+              )
+              try:
+                  urllib.request.urlopen(del_req, timeout=15).close()
+                  print(f"Deleted old artifact: {art.get('name')} ({art_id})")
+              except Exception as exc:
+                  print(f"Skipped artifact {art_id}: {exc}")
+          PY
 
-      - name: Upload Downloadable Debug AAB (Testing Only - NOT for Google Play)
-        uses: actions/upload-artifact@v4
-        with:
-          name: MIMO-DZ-DEBUG-ONLY-NOT-FOR-PLAY
-          path: app/build/outputs/bundle/debug/app-debug.aab
-          if-no-files-found: error
-          retention-days: 30
+      - name: Upload Build to GitHub Draft Release (Bypasses Artifact Quota)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          gradle_text = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          ver_code = (re.search(r"versionCode\s*=\s*(\d+)", gradle_text) or [None, "1"])[1]
+          ver_name = (re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text) or [None, "1.0.0"])[1]
+          tag = f"v{ver_name}-b{ver_code}"
+          title = f"MIMO DZ v{ver_name} ({ver_code})"
+
+          api_headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def api_json(url, method="GET", body=None):
+              data = json.dumps(body).encode("utf-8") if body is not None else None
+              headers = dict(api_headers)
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  raw = resp.read().decode("utf-8")
+                  return json.loads(raw) if raw else {}
+
+          releases = api_json(f"https://api.github.com/repos/{repo}/releases?per_page=20")
+          release = next((r for r in releases if r.get("tag_name") == tag), None)
+          if release is None:
+              release = api_json(
+                  f"https://api.github.com/repos/{repo}/releases",
+                  method="POST",
+                  body={
+                      "tag_name": tag,
+                      "name": title,
+                      "body": "نسخة جاهزة للتحميل مباشرة (تتجاوز حد مساحة GitHub Actions Artifacts).",
+                      "draft": True,
+                      "prerelease": True,
+                  },
+              )
+
+          release_id = release["id"]
+          existing_assets = {a["name"]: a["id"] for a in release.get("assets", [])}
+          files_to_upload = [
+              ("app-release.aab", Path("app/build/outputs/bundle/release/app-release.aab")),
+              ("app-debug.apk", Path("app/build/outputs/apk/debug/app-debug.apk")),
+          ]
+
+          for asset_name, file_path in files_to_upload:
+              if not file_path.exists():
+                  continue
+              if asset_name in existing_assets:
+                  del_req = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/releases/assets/{existing_assets[asset_name]}",
+                      headers=api_headers,
+                      method="DELETE",
+                  )
+                  urllib.request.urlopen(del_req, timeout=30).close()
+
+              payload = file_path.read_bytes()
+              up_headers = dict(api_headers)
+              up_headers["Content-Type"] = "application/octet-stream"
+              up_headers["Content-Length"] = str(len(payload))
+              up_req = urllib.request.Request(
+                  f"https://uploads.github.com/repos/{repo}/releases/{release_id}/assets?name={asset_name}",
+                  data=payload,
+                  headers=up_headers,
+                  method="POST",
+              )
+              with urllib.request.urlopen(up_req, timeout=180) as resp:
+                  resp.read()
+              print(f"Uploaded {asset_name} to draft release {title}")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              env_f.write(f"RELEASE_PAGE_URL=https://github.com/{repo}/releases\n")
+          PY
 
       - name: Upload Signed Release AAB (For Google Play Console)
         if: env.HAS_RELEASE_SIGNING == 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: MIMO-DZ-RELEASE-AAB
           path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
+
+      - name: Upload Downloadable Debug APK
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: MIMO-DZ-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Google Play Release Summary
         if: always()
         run: |
           if [ "${{ env.HAS_RELEASE_SIGNING }}" = "true" ]; then
             echo "## MIMO DZ Signed Release AAB Ready" >> "$GITHUB_STEP_SUMMARY"
-            echo "Download **MIMO-DZ-RELEASE-AAB** (\`app-release.aab\`) and upload it to Google Play Console." >> "$GITHUB_STEP_SUMMARY"
+            echo "Download **app-release.aab** directly from **Releases**: ${{ env.RELEASE_PAGE_URL }} (or from **MIMO-DZ-RELEASE-AAB** artifact if quota is available)." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "## Missing Release Signing Secrets" >> "$GITHUB_STEP_SUMMARY"
-            echo "Only debug artifacts were built. To generate **MIMO-DZ-RELEASE-AAB** (\`app-release.aab\`) for Google Play Console, add repository secrets: \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "Only debug APK was built (available in **Releases**: ${{ env.RELEASE_PAGE_URL }}). To generate **app-release.aab** for Google Play Console, add repository secrets: \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\`." >> "$GITHUB_STEP_SUMMARY"
           fi
