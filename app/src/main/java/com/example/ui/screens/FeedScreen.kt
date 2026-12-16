@@ -45,7 +45,10 @@ import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +91,7 @@ import com.example.ui.theme.WarningAmberContainer
 import com.example.viewmodel.FeedTab
 import com.google.firebase.firestore.FirebaseFirestore
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen(
     currentUser: UserProfile,
@@ -118,6 +122,10 @@ fun FeedScreen(
     onAdClick: (SponsoredAd) -> Unit = {},
     onReportPostImage: (Post) -> Unit = {},
     onLoadMorePosts: () -> Unit = {},
+    isRefreshing: Boolean = false,
+    isLoadingMore: Boolean = false,
+    hasMorePosts: Boolean = false,
+    onRefresh: () -> Unit = {},
     admobNativeEnabled: Boolean = false,
     admobNativeUnitId: String = AdSettings.DEFAULT_ADMOB_NATIVE_UNIT_ID,
     firestoreDb: FirebaseFirestore? = null,
@@ -125,7 +133,9 @@ fun FeedScreen(
     onOpenCreateReel: () -> Unit = onOpenCreatePost,
     onShowLikersClick: (Post) -> Unit = {},
     onVotePoll: (Post, Int) -> Unit = { _, _ -> },
-    onOpenChallengesHub: () -> Unit = {}
+    onOpenChallengesHub: () -> Unit = {},
+    onOpenStudyFocus: () -> Unit = {},
+    isStudyFocusActive: Boolean = false
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
@@ -219,12 +229,17 @@ fun FeedScreen(
             }
         }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             // Facebook-style Universal Search Entry Pill
             item(key = "feed_global_search_entry", contentType = "search_entry") {
                 Surface(
@@ -385,6 +400,75 @@ fun FeedScreen(
                                 text = "تحدي",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Study Focus Mode Entry Card
+            item(key = "study_focus_banner", contentType = "banner") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenStudyFocus)
+                        .testTag("open_study_focus_banner"),
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isStudyFocusActive) Color(0xFF064E3B) else CardWhite
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (isStudyFocusActive) EmeraldGreen else com.example.ui.theme.DividerGray,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = if (isStudyFocusActive) Color.White.copy(alpha = 0.18f) else RoyalBlueContainer,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Timer,
+                                contentDescription = "وقت الدراسة",
+                                tint = if (isStudyFocusActive) Color.White else RoyalBlue,
+                                modifier = Modifier
+                                    .padding(8.dp)
+                                    .size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isStudyFocusActive) "وضع وقت الدراسة نشط الآن" else "وقت الدراسة • تركيز بدون تشتيت",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isStudyFocusActive) Color.White else SlateText
+                            )
+                            Text(
+                                text = if (isStudyFocusActive) {
+                                    "التطبيقات المشتتة محظورة حالياً — اضغط لعرض المؤقت"
+                                } else {
+                                    "اختر تطبيقات الدراسة فقط واحظر باقي تطبيقات الهاتف مؤقتاً"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isStudyFocusActive) Color.White.copy(alpha = 0.85f) else MutedSlate
+                            )
+                        }
+                        Surface(
+                            color = if (isStudyFocusActive) Color.White else EmeraldGreen,
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text(
+                                text = if (isStudyFocusActive) "نشط" else "ابدأ",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (isStudyFocusActive) EmeraldGreen else Color.White,
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                             )
                         }
@@ -765,7 +849,7 @@ fun FeedScreen(
                             }
                         }
 
-                        if (filtered.size > uiVisibleLimit || (filtered.size >= 25 && selectedTab != FeedTab.FOLLOWING)) {
+                        if (filtered.size > uiVisibleLimit || (hasMorePosts && selectedTab != FeedTab.FOLLOWING)) {
                             item(key = "feed_load_more_item", contentType = "load_more") {
                                 Box(
                                     modifier = Modifier
@@ -776,17 +860,24 @@ fun FeedScreen(
                                     Button(
                                         onClick = {
                                             uiVisibleLimit += 12
-                                            if (uiVisibleLimit + 6 >= filtered.size) {
-                                                onLoadMorePosts()
-                                            }
+                                            onLoadMorePosts()
                                         },
+                                        enabled = !isLoadingMore,
                                         shape = RoundedCornerShape(22.dp),
                                         modifier = Modifier.testTag("feed_load_more_button")
                                     ) {
-                                        Text(
-                                            text = "عرض المزيد من المنشورات",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                        )
+                                        if (isLoadingMore) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "عرض المزيد من المنشورات",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -795,6 +886,7 @@ fun FeedScreen(
                 }
             }
             item { Spacer(modifier = Modifier.height(12.dp)) }
+        }
         }
     }
 }

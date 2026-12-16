@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
@@ -142,6 +143,10 @@ fun MainScreen(
     onEditPost: (Post) -> Unit,
     onDeletePost: (String) -> Unit,
     onLoadMorePosts: () -> Unit = {},
+    isRefreshingFeed: Boolean = false,
+    isLoadingMoreFeed: Boolean = false,
+    hasMoreFeedPosts: Boolean = false,
+    onRefreshFeed: () -> Unit = {},
     // Rooms props
     roomsState: UiState<List<PrivateRoom>>,
     publicRoomsState: UiState<List<PrivateRoom>> = UiState.Success(emptyList()),
@@ -198,7 +203,9 @@ fun MainScreen(
     onCreateChallenge: (String, String, String, String, ChallengeRoomMode, Boolean, String, Long) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onJoinChallengeByCode: (String) -> Unit = {},
     onOpenChallengeRoom: (String) -> Unit = {},
-    onJoinPublicChallenge: (ChallengeRoom, Boolean) -> Unit = { _, _ -> }
+    onJoinPublicChallenge: (ChallengeRoom, Boolean) -> Unit = { _, _ -> },
+    onOpenStudyFocus: () -> Unit = {},
+    isStudyFocusActive: Boolean = false
 ) {
     var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
 
@@ -242,6 +249,24 @@ fun MainScreen(
                                     imageVector = Icons.Filled.AdminPanelSettings,
                                     contentDescription = "الإدارة",
                                     tint = EmeraldGreen
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenStudyFocus,
+                            modifier = Modifier.testTag("topbar_study_focus_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (isStudyFocusActive) {
+                                        Badge(containerColor = EmeraldGreen)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Timer,
+                                    contentDescription = "وقت الدراسة",
+                                    tint = if (isStudyFocusActive) EmeraldGreen else RoyalBlue
                                 )
                             }
                         }
@@ -424,6 +449,10 @@ fun MainScreen(
                         onAdClick = onAdClick,
                         onReportPostImage = onReportPostImage,
                         onLoadMorePosts = onLoadMorePosts,
+                        isRefreshing = isRefreshingFeed,
+                        isLoadingMore = isLoadingMoreFeed,
+                        hasMorePosts = hasMoreFeedPosts,
+                        onRefresh = onRefreshFeed,
                         admobNativeEnabled = admobNativeEnabled,
                         admobNativeUnitId = admobNativeUnitId,
                         firestoreDb = firestoreDb,
@@ -431,7 +460,9 @@ fun MainScreen(
                         onOpenCreateReel = onOpenUploadReel,
                         onShowLikersClick = onShowLikersClick,
                         onVotePoll = onVotePoll,
-                        onOpenChallengesHub = onOpenChallengesHub
+                        onOpenChallengesHub = onOpenChallengesHub,
+                        onOpenStudyFocus = onOpenStudyFocus,
+                        isStudyFocusActive = isStudyFocusActive
                     )
                 }
 

@@ -1,12 +1,14 @@
 package com.example.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Base64
 import com.example.R
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
 import com.example.model.AdminRoleRecord
+import com.example.model.AlgerianData
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.AppNotification
@@ -39,10 +41,12 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
@@ -75,6 +79,12 @@ data class DirectorySearchSnapshot(
     val users: List<UserProfile> = emptyList(),
     val posts: List<Post> = emptyList(),
     val publicRooms: List<PrivateRoom> = emptyList()
+)
+
+data class FeedPageResult(
+    val posts: List<Post> = emptyList(),
+    val lastGlobalCreatedAt: Timestamp? = null,
+    val hasMore: Boolean = false
 )
 
 class FirestoreRepository(
@@ -122,19 +132,45 @@ class FirestoreRepository(
             db.collection("users").document(targetUid)
                 .snapshots()
                 .map { snapshot ->
-                    if (snapshot.exists()) {
+                    val parsed = if (snapshot.exists()) {
                         snapshot.toObject(
                             UserProfile::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
                     } else null
+                    userProfileCache[targetUid] = TimedCacheEntry(parsed, System.currentTimeMillis())
+                    parsed
                 }
                 .handleStreamErrors(OperationType.GET, path, uid)
         )
     }
 
-    suspend fun getUserProfile(targetUid: String): Result<UserProfile?> {
+    suspend fun getUserProfileFromCache(targetUid: String): UserProfile? {
+        if (targetUid.isBlank()) return null
+        userProfileCache[targetUid]?.value?.let { return it }
+        return runCatching {
+            val snap = db.collection("users").document(targetUid).get(Source.CACHE).await()
+            if (snap.exists()) {
+                snap.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.also { profile ->
+                    userProfileCache[targetUid] = TimedCacheEntry(profile, System.currentTimeMillis())
+                }
+            } else null
+        }.getOrNull()
+    }
+
+    suspend fun getUserProfile(targetUid: String, forceRefresh: Boolean = false): Result<UserProfile?> {
         val path = "users/$targetUid"
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            userProfileCache[targetUid]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < USER_CACHE_TTL_MS) {
+                    return Result.success(cached.value)
+                }
+            }
+        }
         return try {
             requireUserId()
             val snap = db.collection("users").document(targetUid).get().await()
@@ -144,10 +180,27 @@ class FirestoreRepository(
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
             } else null
+            userProfileCache[targetUid] = TimedCacheEntry(profile, nowMs)
             Result.success(profile)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            userProfileCache[targetUid]?.let { stale ->
+                return Result.success(stale.value)
+            }
+            val diskCached = runCatching {
+                val snap = db.collection("users").document(targetUid).get(Source.CACHE).await()
+                if (snap.exists()) {
+                    snap.toObject(
+                        UserProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else null
+            }.getOrNull()
+            if (diskCached != null) {
+                userProfileCache[targetUid] = TimedCacheEntry(diskCached, nowMs)
+                return Result.success(diskCached)
+            }
             handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
@@ -348,26 +401,22 @@ class FirestoreRepository(
 
     suspend fun updateUserPresence(online: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        // Skip offline writes when backgrounding to avoid mutating users/$uid and triggering snapshot reads
+        if (!online) return Result.success(Unit)
         val nowMs = System.currentTimeMillis()
         val previous = lastPresenceStateByUid[uid]
-        if (previous != null) {
-            val (prevOnline, prevAtMs) = previous
-            if (online && prevOnline && (nowMs - prevAtMs) < 180_000L) {
-                return Result.success(Unit)
-            }
-            if (!online && !prevOnline && (nowMs - prevAtMs) < 60_000L) {
-                return Result.success(Unit)
-            }
+        if (previous != null && previous.first && (nowMs - previous.second) < PRESENCE_WRITE_COOLDOWN_MS) {
+            return Result.success(Unit)
         }
         return try {
             db.collection("users").document(uid).update(
                 mapOf(
-                    "online" to online,
+                    "online" to true,
                     "lastActiveAtMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            lastPresenceStateByUid[uid] = online to nowMs
+            lastPresenceStateByUid[uid] = true to nowMs
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -423,33 +472,82 @@ class FirestoreRepository(
         }
     }
 
-    private suspend fun fetchUserProfilesByIds(userIds: List<String>): List<UserProfile> {
-        val distinctIds = userIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (distinctIds.isEmpty()) return emptyList()
-        return coroutineScope {
-            distinctIds.map { id ->
-                async {
-                    runCatching {
-                        val snap = db.collection("users").document(id).get().await()
-                        if (snap.exists()) {
-                            snap.toObject(
-                                UserProfile::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            )
-                        } else null
-                    }.getOrNull()
-                }
-            }.awaitAll().filterNotNull()
-        }
+    suspend fun fetchUserProfilesBatched(userIds: List<String>): List<UserProfile> {
+        return fetchUserProfilesByIds(userIds)
     }
 
-    suspend fun fetchPostLikerProfiles(postId: String, limitCount: Long = 80L): Result<List<UserProfile>> {
+    private suspend fun fetchUserProfilesByIds(userIds: List<String>): List<UserProfile> {
+        val distinctIds = userIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(80)
+        if (distinctIds.isEmpty()) return emptyList()
+        val nowMs = System.currentTimeMillis()
+        val resolved = LinkedHashMap<String, UserProfile>(distinctIds.size)
+        val missingIds = mutableListOf<String>()
+
+        distinctIds.forEach { id ->
+            val cached = userProfileCache[id]
+            if (cached != null && (nowMs - cached.cachedAtMs) < USER_CACHE_TTL_MS) {
+                cached.value?.let { resolved[id] = it }
+            } else {
+                missingIds += id
+            }
+        }
+        if (missingIds.isEmpty()) {
+            return distinctIds.mapNotNull { resolved[it] }
+        }
+
+        coroutineScope {
+            missingIds.chunked(10).map { chunk ->
+                async {
+                    val snap = runCatching {
+                        db.collection("users")
+                            .whereIn(FieldPath.documentId(), chunk)
+                            .get()
+                            .await()
+                    }.getOrElse {
+                        runCatching {
+                            db.collection("users")
+                                .whereIn(FieldPath.documentId(), chunk)
+                                .get(Source.CACHE)
+                                .await()
+                        }.getOrNull()
+                    }
+                    if (snap != null) {
+                        val foundIds = HashSet<String>(snap.documents.size)
+                        snap.toObjects(
+                            UserProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).forEach { profile ->
+                            if (profile.uid.isNotBlank()) {
+                                foundIds += profile.uid
+                                userProfileCache[profile.uid] = TimedCacheEntry(profile, nowMs)
+                                synchronized(resolved) { resolved[profile.uid] = profile }
+                            }
+                        }
+                        chunk.forEach { requestedId ->
+                            if (requestedId !in foundIds) {
+                                userProfileCache.putIfAbsent(requestedId, TimedCacheEntry(null, nowMs))
+                            }
+                        }
+                    } else {
+                        chunk.forEach { requestedId ->
+                            userProfileCache[requestedId]?.value?.let { stale ->
+                                synchronized(resolved) { resolved[requestedId] = stale }
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        return distinctIds.mapNotNull { resolved[it] }
+    }
+
+    suspend fun fetchPostLikerProfiles(postId: String, limitCount: Long = 50L): Result<List<UserProfile>> {
         return try {
             requireUserId()
             if (postId.isBlank()) return Result.success(emptyList())
             val snap = db.collection("post_likes")
                 .whereEqualTo("postId", postId)
-                .limit(limitCount.coerceIn(1L, 100L))
+                .limit(limitCount.coerceIn(1L, 80L))
                 .get()
                 .await()
             val uids = snap.documents.mapNotNull { it.getString("userId") }
@@ -462,13 +560,13 @@ class FirestoreRepository(
         }
     }
 
-    suspend fun fetchFollowersProfiles(targetUid: String, limitCount: Long = 80L): Result<List<UserProfile>> {
+    suspend fun fetchFollowersProfiles(targetUid: String, limitCount: Long = 50L): Result<List<UserProfile>> {
         return try {
             requireUserId()
             if (targetUid.isBlank()) return Result.success(emptyList())
             val snap = db.collection("follows")
                 .whereEqualTo("targetId", targetUid)
-                .limit(limitCount.coerceIn(1L, 100L))
+                .limit(limitCount.coerceIn(1L, 80L))
                 .get()
                 .await()
             val uids = snap.documents.mapNotNull { it.getString("followerId") }
@@ -481,13 +579,13 @@ class FirestoreRepository(
         }
     }
 
-    suspend fun fetchFollowingProfiles(followerUid: String, limitCount: Long = 80L): Result<List<UserProfile>> {
+    suspend fun fetchFollowingProfiles(followerUid: String, limitCount: Long = 50L): Result<List<UserProfile>> {
         return try {
             requireUserId()
             if (followerUid.isBlank()) return Result.success(emptyList())
             val snap = db.collection("follows")
                 .whereEqualTo("followerId", followerUid)
-                .limit(limitCount.coerceIn(1L, 100L))
+                .limit(limitCount.coerceIn(1L, 80L))
                 .get()
                 .await()
             val uids = snap.documents.mapNotNull { it.getString("targetId") }
@@ -503,9 +601,15 @@ class FirestoreRepository(
     suspend fun findUserByShortId(rawShortId: String): Result<ShortIdEntry?> {
         val normalized = rawShortId.trim().removePrefix("#").uppercase()
         val path = "short_ids/$normalized"
+        val nowMs = System.currentTimeMillis()
+        if (normalized.isBlank()) return Result.success(null)
+        shortIdCache[normalized]?.let { cached ->
+            if ((nowMs - cached.cachedAtMs) < SHORT_ID_CACHE_TTL_MS) {
+                return Result.success(cached.value)
+            }
+        }
         return try {
             requireUserId()
-            if (normalized.isBlank()) return Result.success(null)
             val snap = db.collection("short_ids").document(normalized).get().await()
             val entry = if (snap.exists()) {
                 snap.toObject(
@@ -513,10 +617,21 @@ class FirestoreRepository(
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
             } else null
+            shortIdCache[normalized] = TimedCacheEntry(entry, nowMs)
             Result.success(entry)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val cached = runCatching {
+                val snap = db.collection("short_ids").document(normalized).get(Source.CACHE).await()
+                if (snap.exists()) {
+                    snap.toObject(
+                        ShortIdEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else null
+            }.getOrNull()
+            if (cached != null) return Result.success(cached)
             handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
@@ -525,6 +640,12 @@ class FirestoreRepository(
     // --- FEED POSTS ---
 
     private fun sortPostsChronologically(posts: List<Post>): List<Post> {
+        val nowMs = System.currentTimeMillis()
+        posts.forEach { post ->
+            if (post.id.isNotBlank()) {
+                postCache[post.id] = TimedCacheEntry(post, nowMs)
+            }
+        }
         return posts
             .distinctBy { it.id }
             .sortedWith(
@@ -547,58 +668,261 @@ class FirestoreRepository(
             }
     }
 
-    fun observeCohortPosts(cohortKey: String, limitCount: Long = 18L): Flow<List<Post>> = flow {
-        val uid = requireUserId()
-        val recentGlobalWindow = limitCount.coerceIn(18L, 45L)
-        val recentMatching = observeRecentGlobalPosts(recentGlobalWindow)
-            .map { posts -> posts.filter { it.cohortKey == cohortKey } }
-        val cohortScoped = db.collection("posts")
-            .whereEqualTo("cohortKey", cohortKey)
-            .limit(limitCount)
-            .snapshots()
-            .map { snap ->
-                snap.toObjects(
+    suspend fun fetchFeedPage(
+        tabKey: String,
+        cohortKey: String = AlgerianData.GENERAL_COHORT_KEY,
+        wilayaCode: Long = 16L,
+        followingIds: Set<String> = emptySet(),
+        pageSize: Long = 10L,
+        cursorCreatedAt: Timestamp? = null,
+        forceRefresh: Boolean = false
+    ): Result<FeedPageResult> {
+        val safeLimit = pageSize.coerceIn(5L, 20L)
+        val cacheKey = when (tabKey) {
+            "PUBLIC" -> "PUBLIC"
+            "COHORT" -> "COHORT_$cohortKey"
+            "WILAYA" -> "WILAYA_$wilayaCode"
+            "FOLLOWING" -> "FOLLOWING_${followingIds.sorted().joinToString(",").hashCode()}"
+            else -> tabKey
+        }
+        val nowMs = System.currentTimeMillis()
+        if (cursorCreatedAt == null && !forceRefresh) {
+            feedPageCache[cacheKey]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < FEED_PAGE_CACHE_TTL_MS) {
+                    return Result.success(cached.value)
+                }
+            }
+        }
+        return try {
+            requireUserId()
+            if (tabKey == "FOLLOWING") {
+                if (followingIds.isEmpty()) {
+                    return Result.success(FeedPageResult(emptyList(), null, false))
+                }
+                val historical = fetchPostsByAuthors(followingIds.toList()).getOrDefault(emptyList())
+                val page = FeedPageResult(
+                    posts = historical,
+                    lastGlobalCreatedAt = historical.lastOrNull()?.createdAt,
+                    hasMore = false
+                )
+                feedPageCache[cacheKey] = TimedCacheEntry(page, nowMs)
+                return Result.success(page)
+            }
+
+            var globalQuery = db.collection("posts")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+            if (cursorCreatedAt != null) {
+                globalQuery = globalQuery.startAfter(cursorCreatedAt)
+            }
+            val globalSnap = runCatching {
+                globalQuery.limit(safeLimit).get().await()
+            }.getOrElse { serverErr ->
+                runCatching {
+                    globalQuery.limit(safeLimit).get(Source.CACHE).await()
+                }.getOrNull() ?: throw serverErr
+            }
+            val globalPosts = globalSnap.toObjects(
+                Post::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            val filteredGlobal = when (tabKey) {
+                "PUBLIC" -> globalPosts.filter { it.cohortKey == AlgerianData.GENERAL_COHORT_KEY }
+                "COHORT" -> globalPosts.filter { it.cohortKey == cohortKey }
+                "WILAYA" -> globalPosts.filter { it.wilayaCode == wilayaCode }
+                else -> globalPosts
+            }
+            val combined = if (cursorCreatedAt == null && filteredGlobal.size < safeLimit) {
+                val scopedQuery = when (tabKey) {
+                    "PUBLIC" -> db.collection("posts").whereEqualTo("cohortKey", AlgerianData.GENERAL_COHORT_KEY).limit(safeLimit)
+                    "COHORT" -> db.collection("posts").whereEqualTo("cohortKey", cohortKey).limit(safeLimit)
+                    "WILAYA" -> db.collection("posts").whereEqualTo("wilayaCode", wilayaCode).limit(safeLimit)
+                    else -> null
+                }
+                val history = if (scopedQuery != null) {
+                    fetchScopedPostsHistoryCached("${cacheKey}_$safeLimit", scopedQuery, forceRefresh)
+                } else emptyList()
+                sortPostsChronologically(filteredGlobal + history)
+            } else {
+                sortPostsChronologically(filteredGlobal)
+            }
+            val lastCursor = globalPosts.lastOrNull()?.createdAt
+            val result = FeedPageResult(
+                posts = combined,
+                lastGlobalCreatedAt = lastCursor,
+                hasMore = globalPosts.size >= safeLimit && lastCursor != null
+            )
+            if (cursorCreatedAt == null) {
+                feedPageCache[cacheKey] = TimedCacheEntry(result, nowMs)
+            }
+            Result.success(result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (cursorCreatedAt == null) {
+                feedPageCache[cacheKey]?.let { stale ->
+                    return Result.success(stale.value)
+                }
+            }
+            handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchReelsPage(
+        pageSize: Long = 10L,
+        forceRefresh: Boolean = false
+    ): Result<List<Post>> {
+        val safeLimit = pageSize.coerceIn(5L, 25L)
+        val cacheKey = "REELS_$safeLimit"
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            feedPageCache[cacheKey]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < FEED_PAGE_CACHE_TTL_MS) {
+                    return Result.success(cached.value.posts)
+                }
+            }
+        }
+        return try {
+            requireUserId()
+            val history = fetchScopedPostsHistoryCached(
+                cacheKey = "reels_$safeLimit",
+                query = db.collection("posts").whereEqualTo("reelPost", true).limit(safeLimit),
+                forceRefresh = forceRefresh
+            ).filter { it.hasVideo() }
+            val result = sortPostsChronologically(history)
+            feedPageCache[cacheKey] = TimedCacheEntry(
+                FeedPageResult(result, result.lastOrNull()?.createdAt, false),
+                nowMs
+            )
+            Result.success(result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            feedPageCache[cacheKey]?.let { stale ->
+                return Result.success(stale.value.posts)
+            }
+            handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchUserPostsOnce(
+        authorUid: String,
+        limitCount: Long = 20L,
+        forceRefresh: Boolean = false
+    ): Result<List<Post>> {
+        if (authorUid.isBlank()) return Result.success(emptyList())
+        val cacheKey = "USER_POSTS_${authorUid}_$limitCount"
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            scopedPostsHistoryCache[cacheKey]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < FEED_PAGE_CACHE_TTL_MS) {
+                    return Result.success(cached.value)
+                }
+            }
+        }
+        val query = db.collection("posts")
+            .whereEqualTo("authorId", authorUid)
+            .limit(limitCount.coerceIn(1L, 50L))
+        return try {
+            requireUserId()
+            val snap = runCatching { query.get().await() }.getOrElse { err ->
+                runCatching { query.get(Source.CACHE).await() }.getOrNull() ?: throw err
+            }
+            val posts = sortPostsChronologically(
+                snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+            scopedPostsHistoryCache[cacheKey] = TimedCacheEntry(posts, nowMs)
+            Result.success(posts)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            scopedPostsHistoryCache[cacheKey]?.let { stale ->
+                return Result.success(stale.value)
+            }
+            handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun fetchScopedPostsHistoryCached(
+        cacheKey: String,
+        query: Query,
+        forceRefresh: Boolean = false
+    ): List<Post> {
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            scopedPostsHistoryCache[cacheKey]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < SCOPED_HISTORY_TTL_MS) {
+                    return cached.value
+                }
+            }
+        }
+        val fetched = runCatching {
+            query.get().await().toObjects(
+                Post::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().toObjects(
                     Post::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
-            }
-        emitAll(
-            combine(recentMatching, cohortScoped) { recent, scoped ->
-                sortPostsChronologically(recent + scoped)
-            }.handleStreamErrors(OperationType.LIST, "posts", uid)
-        )
+            }.getOrDefault(scopedPostsHistoryCache[cacheKey]?.value.orEmpty())
+        }
+        scopedPostsHistoryCache[cacheKey] = TimedCacheEntry(fetched, nowMs)
+        return fetched
     }
 
-    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 18L): Flow<List<Post>> = flow {
+    fun observeCohortPosts(cohortKey: String, limitCount: Long = 12L): Flow<List<Post>> = flow {
         val uid = requireUserId()
-        val recentGlobalWindow = limitCount.coerceIn(18L, 45L)
-        val recentMatching = observeRecentGlobalPosts(recentGlobalWindow)
-            .map { posts -> posts.filter { it.wilayaCode == wilayaCode } }
-        val wilayaScoped = db.collection("posts")
-            .whereEqualTo("wilayaCode", wilayaCode)
-            .limit(limitCount)
-            .snapshots()
-            .map { snap ->
-                snap.toObjects(
-                    Post::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
+        val safeLimit = limitCount.coerceIn(10L, 100L)
+        val recentGlobalWindow = safeLimit.coerceIn(12L, 36L)
+        val history = fetchScopedPostsHistoryCached(
+            cacheKey = "cohort_${cohortKey}_$safeLimit",
+            query = db.collection("posts")
+                .whereEqualTo("cohortKey", cohortKey)
+                .limit(safeLimit)
+        )
         emitAll(
-            combine(recentMatching, wilayaScoped) { recent, scoped ->
-                sortPostsChronologically(recent + scoped)
-            }.handleStreamErrors(OperationType.LIST, "posts", uid)
+            observeRecentGlobalPosts(recentGlobalWindow)
+                .map { recent ->
+                    val recentMatching = recent.filter { it.cohortKey == cohortKey }
+                    sortPostsChronologically(recentMatching + history)
+                }
+                .handleStreamErrors(OperationType.LIST, "posts", uid)
         )
     }
 
-    fun observeFollowingPosts(followingIds: Set<String>, limitCount: Long = 18L): Flow<List<Post>> = flow {
+    fun observeWilayaPosts(wilayaCode: Long, limitCount: Long = 12L): Flow<List<Post>> = flow {
+        val uid = requireUserId()
+        val safeLimit = limitCount.coerceIn(10L, 100L)
+        val recentGlobalWindow = safeLimit.coerceIn(12L, 36L)
+        val history = fetchScopedPostsHistoryCached(
+            cacheKey = "wilaya_${wilayaCode}_$safeLimit",
+            query = db.collection("posts")
+                .whereEqualTo("wilayaCode", wilayaCode)
+                .limit(safeLimit)
+        )
+        emitAll(
+            observeRecentGlobalPosts(recentGlobalWindow)
+                .map { recent ->
+                    val recentMatching = recent.filter { it.wilayaCode == wilayaCode }
+                    sortPostsChronologically(recentMatching + history)
+                }
+                .handleStreamErrors(OperationType.LIST, "posts", uid)
+        )
+    }
+
+    fun observeFollowingPosts(followingIds: Set<String>, limitCount: Long = 12L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         if (followingIds.isEmpty()) {
             emit(emptyList())
             return@flow
         }
         val historical = fetchPostsByAuthors(followingIds.toList()).getOrDefault(emptyList())
-        val recentGlobalWindow = limitCount.coerceIn(18L, 45L)
+        val recentGlobalWindow = limitCount.coerceIn(12L, 36L)
         emitAll(
             observeRecentGlobalPosts(recentGlobalWindow)
                 .map { recent ->
@@ -609,34 +933,32 @@ class FirestoreRepository(
         )
     }
 
-    fun observeReelsPosts(limitCount: Long = 20L): Flow<List<Post>> = flow {
+    fun observeReelsPosts(limitCount: Long = 12L): Flow<List<Post>> = flow {
         val uid = requireUserId()
-        val recentGlobalWindow = limitCount.coerceIn(20L, 45L)
-        val recentVideos = observeRecentGlobalPosts(recentGlobalWindow)
-            .map { posts -> posts.filter { it.hasVideo() } }
-        val reelsScoped = db.collection("posts")
-            .whereEqualTo("reelPost", true)
-            .limit(limitCount)
-            .snapshots()
-            .map { snap ->
-                snap.toObjects(
-                    Post::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).filter { it.hasVideo() }
-            }
+        val safeLimit = limitCount.coerceIn(10L, 50L)
+        val recentGlobalWindow = safeLimit.coerceIn(12L, 32L)
+        val history = fetchScopedPostsHistoryCached(
+            cacheKey = "reels_$safeLimit",
+            query = db.collection("posts")
+                .whereEqualTo("reelPost", true)
+                .limit(safeLimit)
+        ).filter { it.hasVideo() }
         emitAll(
-            combine(recentVideos, reelsScoped) { recent, reels ->
-                sortPostsChronologically(recent + reels)
-            }.handleStreamErrors(OperationType.LIST, "posts", uid)
+            observeRecentGlobalPosts(recentGlobalWindow)
+                .map { recent ->
+                    val recentVideos = recent.filter { it.hasVideo() }
+                    sortPostsChronologically(recentVideos + history)
+                }
+                .handleStreamErrors(OperationType.LIST, "posts", uid)
         )
     }
 
-    fun observeUserPosts(authorUid: String, limitCount: Long = 40L): Flow<List<Post>> = flow {
+    fun observeUserPosts(authorUid: String, limitCount: Long = 20L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
                 .whereEqualTo("authorId", authorUid)
-                .limit(limitCount.coerceIn(1L, 80L))
+                .limit(limitCount.coerceIn(1L, 50L))
                 .snapshots()
                 .map { snap ->
                     sortPostsChronologically(
@@ -654,17 +976,21 @@ class FirestoreRepository(
         return try {
             requireUserId()
             if (authorIds.isEmpty()) return Result.success(emptyList())
-            val chunks = authorIds.distinct().chunked(10)
-            val allPosts = mutableListOf<Post>()
-            for (chunk in chunks) {
-                val snap = db.collection("posts")
-                    .whereIn("authorId", chunk)
-                    .get()
-                    .await()
-                allPosts += snap.toObjects(
-                    Post::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
+            val chunks = authorIds.distinct().take(30).chunked(10)
+            val allPosts = coroutineScope {
+                chunks.map { chunk ->
+                    async {
+                        val snap = db.collection("posts")
+                            .whereIn("authorId", chunk)
+                            .limit(15L)
+                            .get()
+                            .await()
+                        snap.toObjects(
+                            Post::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                }.awaitAll().flatten()
             }
             Result.success(sortPostsChronologically(allPosts))
         } catch (e: CancellationException) {
@@ -678,18 +1004,52 @@ class FirestoreRepository(
     suspend fun fetchPostsByIds(postIds: List<String>): Result<List<Post>> {
         return try {
             requireUserId()
-            if (postIds.isEmpty()) return Result.success(emptyList())
-            val posts = mutableListOf<Post>()
-            for (postId in postIds.distinct().take(30)) {
-                val snap = db.collection("posts").document(postId).get().await()
-                if (snap.exists()) {
-                    snap.toObject(
-                        Post::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )?.let { posts += it }
+            val distinctIds = postIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(30)
+            if (distinctIds.isEmpty()) return Result.success(emptyList())
+            val nowMs = System.currentTimeMillis()
+            val resolved = LinkedHashMap<String, Post>(distinctIds.size)
+            val missingIds = mutableListOf<String>()
+
+            distinctIds.forEach { postId ->
+                val cached = postCache[postId]
+                if (cached != null && (nowMs - cached.cachedAtMs) < POST_CACHE_TTL_MS) {
+                    resolved[postId] = cached.value
+                } else {
+                    missingIds += postId
                 }
             }
-            Result.success(posts.sortedByDescending { it.createdAt ?: Timestamp(0, 0) })
+
+            if (missingIds.isNotEmpty()) {
+                coroutineScope {
+                    missingIds.chunked(10).map { chunk ->
+                        async {
+                            val snap = runCatching {
+                                db.collection("posts")
+                                    .whereIn(FieldPath.documentId(), chunk)
+                                    .get()
+                                    .await()
+                            }.getOrElse {
+                                runCatching {
+                                    db.collection("posts")
+                                        .whereIn(FieldPath.documentId(), chunk)
+                                        .get(Source.CACHE)
+                                        .await()
+                                }.getOrNull()
+                            }
+                            snap?.toObjects(
+                                Post::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )?.forEach { post ->
+                                if (post.id.isNotBlank()) {
+                                    postCache[post.id] = TimedCacheEntry(post, nowMs)
+                                    synchronized(resolved) { resolved[post.id] = post }
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            Result.success(resolved.values.sortedByDescending { it.createdAt ?: Timestamp(0, 0) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -908,7 +1268,7 @@ class FirestoreRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 160_000) {
+            if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 24_000) {
                 payload["authorAvatarBase64"] = author.avatarBase64
             }
             if (primaryImage.isNotBlank()) {
@@ -961,11 +1321,13 @@ class FirestoreRepository(
                 )
             )
             batch.commit().await()
+            feedPageCache.clear()
+            scopedPostsHistoryCache.clear()
 
             runCatching {
                 val followersSnap = db.collection("follows")
                     .whereEqualTo("targetId", uid)
-                    .limit(25)
+                    .limit(15)
                     .get()
                     .await()
                 val followerIds = followersSnap.documents
@@ -993,7 +1355,7 @@ class FirestoreRepository(
                             "read" to false,
                             "createdAt" to FieldValue.serverTimestamp()
                         )
-                        if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 160_000) {
+                        if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 24_000) {
                             notifPayload["actorAvatarBase64"] = author.avatarBase64
                         }
                         notifBatch.set(notifRef, notifPayload)
@@ -1121,7 +1483,7 @@ class FirestoreRepository(
                 if (blobId.isNotBlank()) {
                     runCatching {
                         val blobRef = db.collection("video_blobs").document(blobId)
-                        val chunks = blobRef.collection("chunks").get().await()
+                        val chunks = blobRef.collection("chunks").limit(30L).get().await()
                         chunks.documents.chunked(400).forEach { group ->
                             val delBatch = db.batch()
                             group.forEach { delBatch.delete(it.reference) }
@@ -1145,6 +1507,33 @@ class FirestoreRepository(
     }
 
     // --- LIKES, BOOKMARKS, FOLLOWS ---
+
+    suspend fun fetchLikedPostIdsOnce(
+        limitCount: Long = 250L,
+        forceRefresh: Boolean = false
+    ): Set<String> {
+        val uid = requireUserId()
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            likedIdsCacheByUid[uid]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < USER_SET_CACHE_TTL_MS) {
+                    return cached.value
+                }
+            }
+        }
+        val query = db.collection("post_likes")
+            .whereEqualTo("userId", uid)
+            .limit(limitCount.coerceIn(1L, 300L))
+        return runCatching {
+            query.get().await().documents.mapNotNull { it.getString("postId") }.toSet().also { parsed ->
+                likedIdsCacheByUid[uid] = TimedCacheEntry(parsed, nowMs)
+            }
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().documents.mapNotNull { it.getString("postId") }.toSet()
+            }.getOrDefault(likedIdsCacheByUid[uid]?.value.orEmpty())
+        }
+    }
 
     fun observeLikedPostIds(): Flow<Set<String>> = flow {
         val uid = requireUserId()
@@ -1197,19 +1586,49 @@ class FirestoreRepository(
                         "read" to false,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
-                    if (actor.avatarBase64.isNotBlank() && actor.avatarBase64.length <= 160_000) {
+                    if (actor.avatarBase64.isNotBlank() && actor.avatarBase64.length <= 24_000) {
                         notifPayload["actorAvatarBase64"] = actor.avatarBase64
                     }
                     batch.set(notifRef, notifPayload)
                 }
             }
             batch.commit().await()
+            likedIdsCacheByUid[uid]?.let { prev ->
+                val updated = if (isCurrentlyLiked) prev.value - post.id else prev.value + post.id
+                likedIdsCacheByUid[uid] = TimedCacheEntry(updated, System.currentTimeMillis())
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun fetchBookmarkedPostIdsOnce(
+        limitCount: Long = 150L,
+        forceRefresh: Boolean = false
+    ): Set<String> {
+        val uid = requireUserId()
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            bookmarkedIdsCacheByUid[uid]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < USER_SET_CACHE_TTL_MS) {
+                    return cached.value
+                }
+            }
+        }
+        val query = db.collection("users").document(uid).collection("bookmarks")
+            .limit(limitCount.coerceIn(1L, 200L))
+        return runCatching {
+            query.get().await().documents.map { it.id }.toSet().also { parsed ->
+                bookmarkedIdsCacheByUid[uid] = TimedCacheEntry(parsed, nowMs)
+            }
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().documents.map { it.id }.toSet()
+            }.getOrDefault(bookmarkedIdsCacheByUid[uid]?.value.orEmpty())
         }
     }
 
@@ -1243,12 +1662,43 @@ class FirestoreRepository(
                     )
                 ).await()
             }
+            bookmarkedIdsCacheByUid[currentUid]?.let { prev ->
+                val updated = if (isBookmarked) prev.value - postId else prev.value + postId
+                bookmarkedIdsCacheByUid[currentUid] = TimedCacheEntry(updated, System.currentTimeMillis())
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun fetchFollowingIdsOnce(
+        limitCount: Long = 250L,
+        forceRefresh: Boolean = false
+    ): Set<String> {
+        val uid = requireUserId()
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            followingIdsCacheByUid[uid]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < USER_SET_CACHE_TTL_MS) {
+                    return cached.value
+                }
+            }
+        }
+        val query = db.collection("follows")
+            .whereEqualTo("followerId", uid)
+            .limit(limitCount.coerceIn(1L, 300L))
+        return runCatching {
+            query.get().await().documents.mapNotNull { it.getString("targetId") }.toSet().also { parsed ->
+                followingIdsCacheByUid[uid] = TimedCacheEntry(parsed, nowMs)
+            }
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().documents.mapNotNull { it.getString("targetId") }.toSet()
+            }.getOrDefault(followingIdsCacheByUid[uid]?.value.orEmpty())
         }
     }
 
@@ -1319,12 +1769,17 @@ class FirestoreRepository(
                     "read" to false,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
-                if (actor.avatarBase64.isNotBlank() && actor.avatarBase64.length <= 160_000) {
+                if (actor.avatarBase64.isNotBlank() && actor.avatarBase64.length <= 24_000) {
                     notifPayload["actorAvatarBase64"] = actor.avatarBase64
                 }
                 batch.set(notifRef, notifPayload)
             }
             batch.commit().await()
+            followingIdsCacheByUid[uid]?.let { prev ->
+                val updated = if (isFollowing) prev.value - targetUid else prev.value + targetUid
+                followingIdsCacheByUid[uid] = TimedCacheEntry(updated, System.currentTimeMillis())
+            }
+            userProfileCache.remove(targetUid)
             moderationRepo.clearDmPairCache(uid, targetUid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1337,12 +1792,13 @@ class FirestoreRepository(
 
     // --- COMMENTS ---
 
-    fun observeComments(postId: String): Flow<List<Comment>> = flow {
+    fun observeComments(postId: String, limitCount: Long = 40L): Flow<List<Comment>> = flow {
         val uid = requireUserId()
         val path = "posts/$postId/comments"
         emitAll(
             db.collection("posts").document(postId).collection("comments")
                 .orderBy("createdAt", Query.Direction.ASCENDING)
+                .limitToLast(limitCount.coerceIn(1L, 80L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -1389,7 +1845,7 @@ class FirestoreRepository(
                 "content" to clean,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 160_000) {
+            if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 24_000) {
                 commentPayload["authorAvatarBase64"] = author.avatarBase64
             }
             val batch = db.batch()
@@ -1418,7 +1874,7 @@ class FirestoreRepository(
                     "read" to false,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
-                if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 160_000) {
+                if (author.avatarBase64.isNotBlank() && author.avatarBase64.length <= 24_000) {
                     notifPayload["actorAvatarBase64"] = author.avatarBase64
                 }
                 batch.set(notifRef, notifPayload)
@@ -1463,7 +1919,7 @@ class FirestoreRepository(
         emitAll(
             db.collection("rooms")
                 .whereArrayContains("memberIds", uid)
-                .limit(40L)
+                .limit(25L)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -1475,12 +1931,12 @@ class FirestoreRepository(
         )
     }
 
-    fun observePublicRooms(limitCount: Long = 80L): Flow<List<PrivateRoom>> = flow {
+    fun observePublicRooms(limitCount: Long = 30L): Flow<List<PrivateRoom>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("rooms")
                 .whereEqualTo("publicRoom", true)
-                .limit(limitCount.coerceIn(1L, 120L))
+                .limit(limitCount.coerceIn(1L, 60L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -2080,7 +2536,7 @@ class FirestoreRepository(
         }
     }
 
-    fun observeMyConversations(limitCount: Long = 35L): Flow<List<DirectConversation>> = flow {
+    fun observeMyConversations(limitCount: Long = 25L): Flow<List<DirectConversation>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("conversations")
@@ -2365,7 +2821,7 @@ class FirestoreRepository(
                     "read" to false,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
-                if (sender.avatarBase64.isNotBlank() && sender.avatarBase64.length <= 160_000) {
+                if (sender.avatarBase64.isNotBlank() && sender.avatarBase64.length <= 24_000) {
                     notifPayload["actorAvatarBase64"] = sender.avatarBase64
                 }
                 batch.set(notifRef, notifPayload)
@@ -2427,7 +2883,7 @@ class FirestoreRepository(
 
     // --- NOTIFICATIONS ---
 
-    fun observeNotifications(limitCount: Long = 30L): Flow<List<AppNotification>> = flow {
+    fun observeNotifications(limitCount: Long = 20L): Flow<List<AppNotification>> = flow {
         val uid = requireUserId()
         val path = "users/$uid/notifications"
         emitAll(
@@ -2514,11 +2970,11 @@ class FirestoreRepository(
         }
     }
 
-    fun observeAllReports(limitCount: Long = 50L): Flow<List<Report>> = flow {
+    fun observeAllReports(limitCount: Long = 30L): Flow<List<Report>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("reports")
-                .limit(limitCount.coerceIn(1L, 100L))
+                .limit(limitCount.coerceIn(1L, 60L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -2699,8 +3155,8 @@ class FirestoreRepository(
             val currentUid = requireUserId()
             val userRef = db.collection("users").document(currentUid)
 
-            val bookmarkDocs = userRef.collection("bookmarks").get().await().documents
-            val notificationDocs = userRef.collection("notifications").get().await().documents
+            val bookmarkDocs = userRef.collection("bookmarks").limit(200L).get().await().documents
+            val notificationDocs = userRef.collection("notifications").limit(200L).get().await().documents
 
             val allRefsToDelete = mutableListOf(
                 *bookmarkDocs.map { it.reference }.toTypedArray(),
@@ -2738,7 +3194,7 @@ class FirestoreRepository(
 
     // --- ADMIN FULL CONTROL (USERS, POSTS, ROOMS) ---
 
-    fun observeAllUsers(limitCount: Long = 50L): Flow<List<UserProfile>> = flow {
+    fun observeAllUsers(limitCount: Long = 30L): Flow<List<UserProfile>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("users")
@@ -2754,7 +3210,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeAllPostsAdmin(limitCount: Long = 40L): Flow<List<Post>> = flow {
+    fun observeAllPostsAdmin(limitCount: Long = 25L): Flow<List<Post>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
@@ -2773,7 +3229,7 @@ class FirestoreRepository(
         )
     }
 
-    fun observeAllRoomsAdmin(limitCount: Long = 30L): Flow<List<PrivateRoom>> = flow {
+    fun observeAllRoomsAdmin(limitCount: Long = 20L): Flow<List<PrivateRoom>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("rooms")
@@ -2825,7 +3281,7 @@ class FirestoreRepository(
         }
     }
 
-    fun observeAllUploadedImages(limitCount: Long = 25L): Flow<List<UploadedImageRecord>> = flow {
+    fun observeAllUploadedImages(limitCount: Long = 12L): Flow<List<UploadedImageRecord>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("uploaded_images")
@@ -2916,11 +3372,39 @@ class FirestoreRepository(
 
     // --- ADMIN BROADCAST ANNOUNCEMENTS ---
 
-    fun observeAnnouncements(limitCount: Long = 25L): Flow<List<Announcement>> = flow {
+    suspend fun fetchAnnouncementsOnce(
+        limitCount: Long = 10L,
+        forceRefresh: Boolean = false
+    ): List<Announcement> {
+        val nowMs = System.currentTimeMillis()
+        val cached = announcementsCache
+        if (!forceRefresh && cached != null && (nowMs - cached.cachedAtMs) < SEMI_STATIC_CACHE_TTL_MS) {
+            return cached.value
+        }
+        val query = db.collection("announcements").limit(limitCount.coerceIn(1L, 30L))
+        return runCatching {
+            requireUserId()
+            val list = query.get().await().toObjects(
+                Announcement::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            announcementsCache = TimedCacheEntry(list, nowMs)
+            list
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().toObjects(
+                    Announcement::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }.getOrDefault(cached?.value.orEmpty())
+        }
+    }
+
+    fun observeAnnouncements(limitCount: Long = 10L): Flow<List<Announcement>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("announcements")
-                .limit(limitCount.coerceIn(1L, 50L))
+                .limit(limitCount.coerceIn(1L, 30L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -2965,6 +3449,7 @@ class FirestoreRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            announcementsCache = null
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2979,6 +3464,7 @@ class FirestoreRepository(
         return try {
             requireUserId()
             db.collection("announcements").document(announcementId).delete().await()
+            announcementsCache = null
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2989,6 +3475,34 @@ class FirestoreRepository(
     }
 
     // --- ADMIN-MANAGED SPONSORED ADS ---
+
+    suspend fun fetchSponsoredAdsOnce(
+        limitCount: Long = 20L,
+        forceRefresh: Boolean = false
+    ): List<SponsoredAd> {
+        val nowMs = System.currentTimeMillis()
+        val cached = sponsoredAdsCache
+        if (!forceRefresh && cached != null && (nowMs - cached.cachedAtMs) < SEMI_STATIC_CACHE_TTL_MS) {
+            return cached.value
+        }
+        val query = db.collection("ads").limit(limitCount.coerceIn(1L, 35L))
+        return runCatching {
+            requireUserId()
+            val list = query.get().await().toObjects(
+                SponsoredAd::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            sponsoredAdsCache = TimedCacheEntry(list, nowMs)
+            list
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().toObjects(
+                    SponsoredAd::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }.getOrDefault(cached?.value.orEmpty())
+        }
+    }
 
     fun observeSponsoredAds(limitCount: Long = 25L): Flow<List<SponsoredAd>> = flow {
         val uid = requireUserId()
@@ -3067,6 +3581,7 @@ class FirestoreRepository(
                 payload["imageBase64"] = imageBase64
             }
             ref.set(payload).await()
+            sponsoredAdsCache = null
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3086,6 +3601,7 @@ class FirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            sponsoredAdsCache = null
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3100,6 +3616,7 @@ class FirestoreRepository(
         return try {
             requireUserId()
             db.collection("ads").document(adId).delete().await()
+            sponsoredAdsCache = null
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3127,6 +3644,37 @@ class FirestoreRepository(
 
     // --- GLOBAL AD FREQUENCY & INTERSTITIAL SETTINGS ---
 
+    suspend fun fetchAdSettingsOnce(forceRefresh: Boolean = false): AdSettings {
+        val nowMs = System.currentTimeMillis()
+        val cached = adSettingsCache
+        if (!forceRefresh && cached != null && (nowMs - cached.cachedAtMs) < SEMI_STATIC_CACHE_TTL_MS) {
+            return cached.value
+        }
+        val docRef = db.collection("app_config").document("ad_settings")
+        fun parse(snap: DocumentSnapshot): AdSettings {
+            return if (snap.exists()) {
+                val hasNative = snap.contains("admobNativeUnitId") &&
+                    snap.contains("admobNativeEnabled")
+                val parsed = snap.toObject(
+                    AdSettings::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: AdSettings()
+                AdSettings.upgradeLegacySettings(parsed, hasNativeField = hasNative)
+            } else {
+                AdSettings()
+            }
+        }
+        return runCatching {
+            requireUserId()
+            val parsed = parse(docRef.get().await())
+            adSettingsCache = TimedCacheEntry(parsed, nowMs)
+            parsed
+        }.getOrElse {
+            runCatching { parse(docRef.get(Source.CACHE).await()) }
+                .getOrDefault(cached?.value ?: AdSettings())
+        }
+    }
+
     fun observeAdSettings(): Flow<AdSettings> = flow {
         val uid = requireUserId()
         val path = "app_config/ad_settings"
@@ -3150,13 +3698,16 @@ class FirestoreRepository(
         )
     }
 
-    suspend fun ensureProductionAdSettingsMigrated(): Result<Unit> {
+    suspend fun ensureProductionAdSettingsMigrated(prefs: SharedPreferences? = null): Result<Unit> {
         val path = "app_config/ad_settings"
+        if (prefs?.getBoolean(PREF_AD_SETTINGS_MIGRATED, false) == true) {
+            return Result.success(Unit)
+        }
         return try {
             requireUserId()
             val docRef = db.collection("app_config").document("ad_settings")
             val snap = docRef.get().await()
-            if (!snap.exists()) {
+            val res = if (!snap.exists()) {
                 saveAdSettings(AdSettings())
             } else {
                 val hasNative = snap.contains("admobNativeUnitId") &&
@@ -3178,6 +3729,10 @@ class FirestoreRepository(
                     Result.success(Unit)
                 }
             }
+            if (res.isSuccess) {
+                prefs?.edit()?.putBoolean(PREF_AD_SETTINGS_MIGRATED, true)?.apply()
+            }
+            res
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -3208,6 +3763,7 @@ class FirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            adSettingsCache = TimedCacheEntry(settings, System.currentTimeMillis())
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3218,6 +3774,43 @@ class FirestoreRepository(
     }
 
     // --- SUPERVISORS & ACTIVITY LOGS ---
+
+    suspend fun fetchMyAdminRoleOnce(
+        uid: String,
+        forceRefresh: Boolean = false
+    ): AdminRoleRecord? {
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            adminRoleCacheByUid[uid]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < SEMI_STATIC_CACHE_TTL_MS) {
+                    return cached.value
+                }
+            }
+        }
+        val docRef = db.collection("admins").document(uid)
+        return runCatching {
+            requireUserId()
+            val snap = docRef.get().await()
+            val parsed = if (snap.exists()) {
+                snap.toObject(
+                    AdminRoleRecord::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } else null
+            adminRoleCacheByUid[uid] = TimedCacheEntry(parsed, nowMs)
+            parsed
+        }.getOrElse {
+            runCatching {
+                val snap = docRef.get(Source.CACHE).await()
+                if (snap.exists()) {
+                    snap.toObject(
+                        AdminRoleRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else null
+            }.getOrDefault(adminRoleCacheByUid[uid]?.value)
+        }
+    }
 
     fun observeMyAdminRole(uid: String): Flow<AdminRoleRecord?> = flow {
         val currentUid = requireUserId()
@@ -3237,11 +3830,11 @@ class FirestoreRepository(
         )
     }
 
-    fun observeSupervisors(limitCount: Long = 30L): Flow<List<AdminRoleRecord>> = flow {
+    fun observeSupervisors(limitCount: Long = 20L): Flow<List<AdminRoleRecord>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("admins")
-                .limit(limitCount.coerceIn(1L, 50L))
+                .limit(limitCount.coerceIn(1L, 40L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -3253,11 +3846,11 @@ class FirestoreRepository(
         )
     }
 
-    fun observeSupervisorActivityLogs(limitCount: Long = 50L): Flow<List<SupervisorActivityLog>> = flow {
+    fun observeSupervisorActivityLogs(limitCount: Long = 30L): Flow<List<SupervisorActivityLog>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("supervisor_logs")
-                .limit(limitCount)
+                .limit(limitCount.coerceIn(1L, 50L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -3363,58 +3956,64 @@ class FirestoreRepository(
 
     // --- GLOBAL SEARCH (FACEBOOK-STYLE DIRECTORY & CONTENT SEARCH) ---
 
-    suspend fun fetchDirectorySnapshot(currentWilayaCode: Long): Result<DirectorySearchSnapshot> {
+    suspend fun fetchDirectorySnapshot(
+        currentWilayaCode: Long,
+        forceRefresh: Boolean = false
+    ): Result<DirectorySearchSnapshot> {
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            directorySnapshotCache[currentWilayaCode]?.let { cached ->
+                if ((nowMs - cached.cachedAtMs) < DIRECTORY_CACHE_TTL_MS) {
+                    return Result.success(cached.value)
+                }
+            }
+        }
         return try {
             requireUserId()
             coroutineScope {
                 val recentUsersDef = async {
                     runCatching {
-                        db.collection("users")
+                        val q = db.collection("users")
                             .orderBy("createdAt", Query.Direction.DESCENDING)
-                            .limit(40L)
-                            .get()
-                            .await()
+                            .limit(15L)
+                        runCatching { q.get().await() }.getOrElse { q.get(Source.CACHE).await() }
                             .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     }.getOrDefault(emptyList())
                 }
                 val teachersDef = async {
                     runCatching {
-                        db.collection("users")
+                        val q = db.collection("users")
                             .whereEqualTo("role", UserRole.TEACHER.name)
-                            .limit(30L)
-                            .get()
-                            .await()
+                            .limit(10L)
+                        runCatching { q.get().await() }.getOrElse { q.get(Source.CACHE).await() }
                             .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     }.getOrDefault(emptyList())
                 }
                 val wilayaUsersDef = async {
                     runCatching {
-                        db.collection("users")
+                        val q = db.collection("users")
                             .whereEqualTo("wilayaCode", currentWilayaCode)
-                            .limit(25L)
-                            .get()
-                            .await()
+                            .limit(10L)
+                        runCatching { q.get().await() }.getOrElse { q.get(Source.CACHE).await() }
                             .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     }.getOrDefault(emptyList())
                 }
                 val recentPostsDef = async {
                     runCatching {
-                        db.collection("posts")
+                        val q = db.collection("posts")
                             .orderBy("createdAt", Query.Direction.DESCENDING)
-                            .limit(35L)
-                            .get()
-                            .await()
+                            .limit(10L)
+                        runCatching { q.get().await() }.getOrElse { q.get(Source.CACHE).await() }
                             .toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     }.getOrDefault(emptyList())
                 }
 
                 val publicRoomsDef = async {
                     runCatching {
-                        db.collection("rooms")
+                        val q = db.collection("rooms")
                             .whereEqualTo("publicRoom", true)
-                            .limit(25L)
-                            .get()
-                            .await()
+                            .limit(10L)
+                        runCatching { q.get().await() }.getOrElse { q.get(Source.CACHE).await() }
                             .toObjects(PrivateRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                             .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                     }.getOrDefault(emptyList())
@@ -3423,19 +4022,25 @@ class FirestoreRepository(
                 val mergedUsers = (teachersDef.await() + wilayaUsersDef.await() + recentUsersDef.await())
                     .filter { it.uid.isNotBlank() && !it.suspended }
                     .distinctBy { it.uid }
+                mergedUsers.forEach { user ->
+                    userProfileCache[user.uid] = TimedCacheEntry(user, nowMs)
+                }
 
                 val mergedPosts = sortPostsChronologically(recentPostsDef.await())
-                Result.success(
-                    DirectorySearchSnapshot(
-                        users = mergedUsers,
-                        posts = mergedPosts,
-                        publicRooms = publicRoomsDef.await()
-                    )
+                val snapshot = DirectorySearchSnapshot(
+                    users = mergedUsers,
+                    posts = mergedPosts,
+                    publicRooms = publicRoomsDef.await()
                 )
+                directorySnapshotCache[currentWilayaCode] = TimedCacheEntry(snapshot, nowMs)
+                Result.success(snapshot)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            directorySnapshotCache[currentWilayaCode]?.let { stale ->
+                return Result.success(stale.value)
+            }
             handleFirestoreError(e, OperationType.LIST, "users")
             Result.failure(e)
         }
@@ -3444,6 +4049,13 @@ class FirestoreRepository(
     suspend fun searchUsersLive(rawQuery: String): Result<List<UserProfile>> {
         val trimmed = rawQuery.trim()
         if (trimmed.isBlank()) return Result.success(emptyList())
+        val cacheKey = trimmed.lowercase(Locale.ROOT)
+        val nowMs = System.currentTimeMillis()
+        liveUserSearchCache[cacheKey]?.let { cached ->
+            if ((nowMs - cached.cachedAtMs) < SEARCH_CACHE_TTL_MS) {
+                return Result.success(cached.value)
+            }
+        }
         return try {
             requireUserId()
             val normalizedCode = trimmed.removePrefix("#").uppercase()
@@ -3478,7 +4090,7 @@ class FirestoreRepository(
                             db.collection("users")
                                 .whereGreaterThanOrEqualTo("firstName", prefix)
                                 .whereLessThanOrEqualTo("firstName", prefix + "\uf8ff")
-                                .limit(30L)
+                                .limit(15L)
                                 .get()
                                 .await()
                                 .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3489,7 +4101,7 @@ class FirestoreRepository(
                             db.collection("users")
                                 .whereGreaterThanOrEqualTo("lastName", prefix)
                                 .whereLessThanOrEqualTo("lastName", prefix + "\uf8ff")
-                                .limit(30L)
+                                .limit(15L)
                                 .get()
                                 .await()
                                 .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3505,7 +4117,7 @@ class FirestoreRepository(
                         runCatching {
                             db.collection("users")
                                 .whereEqualTo("wilayaCode", matchedWilaya.code.toLong())
-                                .limit(50L)
+                                .limit(20L)
                                 .get()
                                 .await()
                                 .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3521,7 +4133,7 @@ class FirestoreRepository(
                         runCatching {
                             db.collection("users")
                                 .whereEqualTo("subject", matchedSubject)
-                                .limit(50L)
+                                .limit(20L)
                                 .get()
                                 .await()
                                 .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3533,6 +4145,10 @@ class FirestoreRepository(
                     .flatten()
                     .filter { it.uid.isNotBlank() && !it.suspended }
                     .distinctBy { it.uid }
+                results.forEach { user ->
+                    userProfileCache[user.uid] = TimedCacheEntry(user, nowMs)
+                }
+                liveUserSearchCache[cacheKey] = TimedCacheEntry(results, nowMs)
                 Result.success(results)
             }
         } catch (e: CancellationException) {
@@ -3543,18 +4159,25 @@ class FirestoreRepository(
         }
     }
 
-    suspend fun searchPostsBySubject(subjectTag: String, limitCount: Long = 40L): Result<List<Post>> {
+    suspend fun searchPostsBySubject(subjectTag: String, limitCount: Long = 20L): Result<List<Post>> {
         if (subjectTag.isBlank()) return Result.success(emptyList())
+        val nowMs = System.currentTimeMillis()
+        subjectPostsSearchCache[subjectTag]?.let { cached ->
+            if ((nowMs - cached.cachedAtMs) < SEARCH_CACHE_TTL_MS) {
+                return Result.success(cached.value)
+            }
+        }
         return try {
             requireUserId()
             val snap = db.collection("posts")
                 .whereEqualTo("subjectTag", subjectTag)
-                .limit(limitCount.coerceIn(1L, 80L))
+                .limit(limitCount.coerceIn(1L, 40L))
                 .get()
                 .await()
             val posts = sortPostsChronologically(
                 snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             )
+            subjectPostsSearchCache[subjectTag] = TimedCacheEntry(posts, nowMs)
             Result.success(posts)
         } catch (e: CancellationException) {
             throw e
@@ -3564,11 +4187,11 @@ class FirestoreRepository(
         }
     }
 
-    suspend fun fetchTopScholarsLeaderboard(limitCount: Long = 30L): Result<List<UserProfile>> {
+    suspend fun fetchTopScholarsLeaderboard(limitCount: Long = 20L): Result<List<UserProfile>> {
         return try {
             requireUserId()
             val snap = db.collection("users")
-                .limit(limitCount.coerceIn(1L, 100L))
+                .limit(limitCount.coerceIn(1L, 40L))
                 .get()
                 .await()
             val scholars = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3587,17 +4210,25 @@ class FirestoreRepository(
         }
     }
 
-    suspend fun seedCommunityIfNeeded(force: Boolean = false): Result<CommunitySeedResult> {
-        return CommunitySeeder(db, auth).seedIfNeeded(force)
+    suspend fun seedCommunityIfNeeded(
+        force: Boolean = false,
+        prefs: SharedPreferences? = null
+    ): Result<CommunitySeedResult> {
+        return CommunitySeeder(db, auth).seedIfNeeded(force, prefs)
     }
 
     // --- DAILY ACTIVE STUDENTS / USERS VISITS ---
 
-    suspend fun recordDailyAppEntry(profile: UserProfile): Result<Unit> {
+    suspend fun recordDailyAppEntry(
+        profile: UserProfile,
+        prefs: SharedPreferences? = null
+    ): Result<Unit> {
         val dateKey = todayAlgeriaDateKey()
         val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IllegalStateException("غير مسجل الدخول"))
-        if (recordedVisitDateByUid[uid] == dateKey) {
+        val prefKey = "recorded_visit_date_$uid"
+        if (recordedVisitDateByUid[uid] == dateKey || prefs?.getString(prefKey, null) == dateKey) {
+            recordedVisitDateByUid[uid] = dateKey
             return Result.success(Unit)
         }
         val visitId = "${dateKey}_$uid"
@@ -3643,6 +4274,7 @@ class FirestoreRepository(
                 ).await()
             }
             recordedVisitDateByUid[uid] = dateKey
+            prefs?.edit()?.putString(prefKey, dateKey)?.apply()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3652,13 +4284,13 @@ class FirestoreRepository(
         }
     }
 
-    fun observeDailyVisits(dateKey: String, limitCount: Long = 100L): Flow<List<DailyVisitRecord>> = flow {
+    fun observeDailyVisits(dateKey: String, limitCount: Long = 50L): Flow<List<DailyVisitRecord>> = flow {
         val uid = requireUserId()
         val safeDate = dateKey.ifBlank { todayAlgeriaDateKey() }
         emitAll(
             db.collection("daily_visits")
                 .whereEqualTo("dateKey", safeDate)
-                .limit(limitCount.coerceIn(1L, 500L))
+                .limit(limitCount.coerceIn(1L, 150L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -3670,9 +4302,65 @@ class FirestoreRepository(
         )
     }
 
+    private data class TimedCacheEntry<T>(
+        val value: T,
+        val cachedAtMs: Long
+    )
+
     companion object {
+        private const val USER_CACHE_TTL_MS = 300_000L
+        private const val POST_CACHE_TTL_MS = 300_000L
+        private const val SHORT_ID_CACHE_TTL_MS = 600_000L
+        private const val SCOPED_HISTORY_TTL_MS = 300_000L
+        private const val FEED_PAGE_CACHE_TTL_MS = 300_000L
+        private const val DIRECTORY_CACHE_TTL_MS = 900_000L
+        private const val SEARCH_CACHE_TTL_MS = 300_000L
+        private const val SEMI_STATIC_CACHE_TTL_MS = 1_800_000L
+        private const val USER_SET_CACHE_TTL_MS = 600_000L
+        private const val PRESENCE_WRITE_COOLDOWN_MS = 900_000L
+        private const val PREF_AD_SETTINGS_MIGRATED = "ad_settings_migrated_v1"
+
         private val recordedVisitDateByUid = ConcurrentHashMap<String, String>()
         private val lastPresenceStateByUid = ConcurrentHashMap<String, Pair<Boolean, Long>>()
+        private val userProfileCache = ConcurrentHashMap<String, TimedCacheEntry<UserProfile?>>()
+        private val postCache = ConcurrentHashMap<String, TimedCacheEntry<Post>>()
+        private val shortIdCache = ConcurrentHashMap<String, TimedCacheEntry<ShortIdEntry?>>()
+        private val scopedPostsHistoryCache = ConcurrentHashMap<String, TimedCacheEntry<List<Post>>>()
+        private val feedPageCache = ConcurrentHashMap<String, TimedCacheEntry<FeedPageResult>>()
+        private val directorySnapshotCache = ConcurrentHashMap<Long, TimedCacheEntry<DirectorySearchSnapshot>>()
+        private val liveUserSearchCache = ConcurrentHashMap<String, TimedCacheEntry<List<UserProfile>>>()
+        private val subjectPostsSearchCache = ConcurrentHashMap<String, TimedCacheEntry<List<Post>>>()
+        private val likedIdsCacheByUid = ConcurrentHashMap<String, TimedCacheEntry<Set<String>>>()
+        private val bookmarkedIdsCacheByUid = ConcurrentHashMap<String, TimedCacheEntry<Set<String>>>()
+        private val followingIdsCacheByUid = ConcurrentHashMap<String, TimedCacheEntry<Set<String>>>()
+        private val adminRoleCacheByUid = ConcurrentHashMap<String, TimedCacheEntry<AdminRoleRecord?>>()
+
+        @Volatile
+        private var announcementsCache: TimedCacheEntry<List<Announcement>>? = null
+
+        @Volatile
+        private var sponsoredAdsCache: TimedCacheEntry<List<SponsoredAd>>? = null
+
+        @Volatile
+        private var adSettingsCache: TimedCacheEntry<AdSettings>? = null
+
+        fun clearInMemoryCaches() {
+            userProfileCache.clear()
+            postCache.clear()
+            shortIdCache.clear()
+            scopedPostsHistoryCache.clear()
+            feedPageCache.clear()
+            directorySnapshotCache.clear()
+            liveUserSearchCache.clear()
+            subjectPostsSearchCache.clear()
+            likedIdsCacheByUid.clear()
+            bookmarkedIdsCacheByUid.clear()
+            followingIdsCacheByUid.clear()
+            adminRoleCacheByUid.clear()
+            announcementsCache = null
+            sponsoredAdsCache = null
+            adSettingsCache = null
+        }
 
         fun todayAlgeriaDateKey(daysOffset: Int = 0): String {
             val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {

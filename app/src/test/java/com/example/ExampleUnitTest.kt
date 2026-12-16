@@ -4,6 +4,8 @@ import com.example.data.CommunityGeneralPostsSeedData
 import com.example.data.CommunityPostsSeedData
 import com.example.data.CommunitySeedPersonas
 import com.example.data.CommunitySeeder
+import com.example.focus.StudyFocusManager
+import com.example.focus.StudyFocusState
 import com.example.model.AdPlacement
 import com.example.model.AdSettings
 import com.example.model.AdminRoleRecord
@@ -258,6 +260,33 @@ class ExampleUnitTest {
         assertNotEquals(h1a, h2)
         assertTrue(idRegex.matches(h1a))
         assertTrue(idRegex.matches(h2))
+    }
+
+    @Test
+    fun studyFocus_evaluateBlockDecision_protectsAllowedAndSafetyApps() {
+        val ownPkg = "com.mimodz.app"
+        val allowed = setOf(ownPkg, "com.google.android.calculator")
+        val systemSafe = setOf("com.google.android.apps.nexuslauncher", "com.google.android.inputmethod.latin")
+
+        // Own app & whitelisted study app must never be blocked
+        assertFalse(StudyFocusManager.evaluateBlockDecision(ownPkg, ownPkg, allowed, systemSafe))
+        assertFalse(StudyFocusManager.evaluateBlockDecision("com.google.android.calculator", ownPkg, allowed, systemSafe))
+
+        // Safety essentials (dialer, settings, launcher, keyboard) must never be blocked
+        assertFalse(StudyFocusManager.evaluateBlockDecision("com.android.settings", ownPkg, allowed, systemSafe))
+        assertFalse(StudyFocusManager.evaluateBlockDecision("com.google.android.dialer", ownPkg, allowed, systemSafe))
+        assertFalse(StudyFocusManager.evaluateBlockDecision("com.google.android.apps.nexuslauncher", ownPkg, allowed, systemSafe))
+
+        // Distracting non-whitelisted apps must be blocked
+        assertTrue(StudyFocusManager.evaluateBlockDecision("com.instagram.android", ownPkg, allowed, systemSafe))
+        assertTrue(StudyFocusManager.evaluateBlockDecision("com.zhiliaoapp.musically", ownPkg, allowed, systemSafe))
+
+        // Timer state expiry check
+        val runningState = StudyFocusState(isActive = true, endAtMs = 10_000L, durationMinutes = 25)
+        assertTrue(runningState.isCurrentlyRunning(nowMs = 5_000L))
+        assertEquals(5_000L, runningState.remainingMillis(nowMs = 5_000L))
+        assertFalse(runningState.isCurrentlyRunning(nowMs = 10_000L))
+        assertEquals(0L, runningState.remainingMillis(nowMs = 10_000L))
     }
 }
 

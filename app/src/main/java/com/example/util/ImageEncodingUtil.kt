@@ -62,38 +62,38 @@ enum class ImageCompressionPreset(
 ) {
     BALANCED(
         labelAr = "ضغط ذكي متوازن",
-        maxDimension = 960,
-        targetBytes = 85_000,
-        startQuality = 78,
-        minQuality = 30
+        maxDimension = 800,
+        targetBytes = 46_000,
+        startQuality = 74,
+        minQuality = 28
     ),
     HIGH_SAVING(
         labelAr = "ضغط فائق لتوفير البيانات",
-        maxDimension = 640,
-        targetBytes = 46_000,
-        startQuality = 64,
+        maxDimension = 580,
+        targetBytes = 28_000,
+        startQuality = 62,
         minQuality = 22
     ),
     MULTI_LIGHT(
         labelAr = "خفيف للصور المتعددة",
-        maxDimension = 720,
-        targetBytes = 34_000,
-        startQuality = 68,
+        maxDimension = 640,
+        targetBytes = 22_000,
+        startQuality = 64,
         minQuality = 22
     ),
     AVATAR(
         labelAr = "صورة ملف شخصي عالية الوضوح",
-        maxDimension = 420,
-        targetBytes = 42_000,
-        startQuality = 82,
-        minQuality = 30
+        maxDimension = 256,
+        targetBytes = 14_000,
+        startQuality = 78,
+        minQuality = 28
     ),
     AD_HD(
         labelAr = "جودة فائقة للإعلانات",
-        maxDimension = 1280,
-        targetBytes = 145_000,
-        startQuality = 88,
-        minQuality = 40
+        maxDimension = 1024,
+        targetBytes = 75_000,
+        startQuality = 82,
+        minQuality = 35
     )
 }
 
@@ -173,10 +173,11 @@ private fun compressBitmapToTarget(
     val baos = ByteArrayOutputStream()
     var b64 = ""
     val maxB64Limit = when (preset) {
-        ImageCompressionPreset.MULTI_LIGHT -> 125_000
-        ImageCompressionPreset.AVATAR -> 95_000
-        ImageCompressionPreset.AD_HD -> 212_000
-        else -> 205_000
+        ImageCompressionPreset.MULTI_LIGHT -> 55_000
+        ImageCompressionPreset.AVATAR -> 24_000
+        ImageCompressionPreset.AD_HD -> 130_000
+        ImageCompressionPreset.HIGH_SAVING -> 65_000
+        else -> 95_000
     }
     for (attempt in 0..4) {
         var quality = preset.startQuality

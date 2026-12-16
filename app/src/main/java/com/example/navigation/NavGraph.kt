@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,12 +76,25 @@ import com.example.data.FirestoreRepository
 import com.example.data.ModerationRepository
 import com.example.data.formatFirestoreUserMessage
 import com.example.model.AdPlacement
+import com.example.model.AdSettings
+import com.example.model.AdminRoleRecord
+import com.example.model.Announcement
 import com.example.model.AppealStatus
+import com.example.model.ChallengeRoom
+import com.example.model.DailyVisitRecord
+import com.example.model.ModerationConfig
+import com.example.model.ModerationLogEntry
+import com.example.model.ModerationQueueItem
 import com.example.model.Post
+import com.example.model.PrivateRoom
+import com.example.model.Report
 import com.example.model.ReportTargetType
 import com.example.model.SponsoredAd
+import com.example.model.SupervisorActivityLog
 import com.example.model.UiState
+import com.example.model.UploadedImageRecord
 import com.example.model.UserProfile
+import com.example.model.UserWarningStatus
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
@@ -99,6 +113,7 @@ import com.example.data.ModerationNoticeBus
 import com.example.model.AlgerianData
 import com.example.model.NotificationType
 import com.example.service.BackgroundNotificationScheduler
+import com.example.service.FcmTopicManager
 import com.example.service.MediaUploadCoordinator
 import com.example.service.VideoPublishRequest
 import com.example.ui.components.IncomingChallengeCallOverlay
@@ -106,6 +121,7 @@ import com.example.ui.components.SponsoredInterstitialAdDialog
 import com.example.ui.components.UserListBottomSheet
 import com.example.ui.components.findActivity
 import com.example.ui.components.rememberAdMobInterstitialController
+import com.example.focus.StudyFocusManager
 import com.example.ui.screens.AboutAndPrivacyScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.ChallengeRoomDetailScreen
@@ -122,6 +138,7 @@ import com.example.ui.screens.MainScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RoomDetailScreen
+import com.example.ui.screens.StudyFocusScreen
 import com.example.ui.screens.TeacherGroupChatScreen
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
@@ -135,6 +152,7 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
 import com.example.util.AppNotificationHelper
 import com.example.util.DeviceIdentityHelper
+import com.example.util.NotificationLaunchTarget
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.ChallengeViewModel
 import com.example.viewmodel.FeedTab
@@ -162,6 +180,7 @@ const val ROUTE_DIRECT_CHAT = "direct_chat/{conversationId}"
 const val ROUTE_PEER_PROFILE = "peer_profile/{userId}"
 const val ROUTE_ADMIN = "admin_dashboard"
 const val ROUTE_ABOUT_PRIVACY = "about_privacy/{tab}"
+const val ROUTE_STUDY_FOCUS = "study_focus"
 
 private data class PendingReportTarget(
     val targetType: ReportTargetType,
@@ -187,7 +206,10 @@ private sealed interface AdminNavTarget {
 }
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    pendingNotificationTarget: NotificationLaunchTarget? = null,
+    onConsumeNotificationTarget: () -> Unit = {}
+) {
     val context = LocalContext.current
     val credentialManagerProvider = remember(context) {
         lazy { CredentialManager.create(context) }
@@ -240,8 +262,11 @@ fun AppNavigation() {
             AuthenticatedAppRoot(
                 currentUserId = user.uid,
                 initialAdminPortal = preferAdminPortal,
+                pendingNotificationTarget = pendingNotificationTarget,
+                onConsumeNotificationTarget = onConsumeNotificationTarget,
                 onSignOut = {
                     BackgroundNotificationScheduler.cancelAll(context.applicationContext)
+                    FcmTopicManager.clearSubscriptions(context.applicationContext)
                     scope.launch {
                         AuthRepository.signOut(credentialManagerProvider.value)
                     }
@@ -256,6 +281,8 @@ fun AppNavigation() {
 private fun AuthenticatedAppRoot(
     currentUserId: String,
     initialAdminPortal: Boolean,
+    pendingNotificationTarget: NotificationLaunchTarget? = null,
+    onConsumeNotificationTarget: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val appContext = LocalContext.current.applicationContext
@@ -289,7 +316,8 @@ private fun AuthenticatedAppRoot(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val db = MimoFirestoreProvider.get(app)
-                SessionViewModel(FirestoreRepository(db), db, currentUserId, deviceHash)
+                val appPrefs = app.getSharedPreferences("mimo_dz_app_prefs", Context.MODE_PRIVATE)
+                SessionViewModel(FirestoreRepository(db), db, currentUserId, deviceHash, appPrefs)
             }
         }
     )
@@ -321,23 +349,88 @@ private fun AuthenticatedAppRoot(
         LaunchedEffect(directDisplayName) {
             adminVm.updateActorDisplayName(directDisplayName)
         }
-        val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
-        val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
-        val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
-        val roomsState by adminVm.allRoomsState.collectAsStateWithLifecycle()
-        val challengeRoomsState by adminVm.allChallengeRoomsState.collectAsStateWithLifecycle()
-        val dailyVisitsState by adminVm.dailyVisitsState.collectAsStateWithLifecycle()
+        var activeDirectAdminTab by remember { mutableStateOf("REPORTS") }
+        val reportsState by if (activeDirectAdminTab == "REPORTS" || activeDirectAdminTab == "IMAGES") {
+            adminVm.reportsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<Report>>>(UiState.Success(emptyList())) }
+        }
+        val usersState by if (activeDirectAdminTab == "CONTROL" || activeDirectAdminTab == "SUPERVISORS") {
+            adminVm.allUsersState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<UserProfile>>>(UiState.Success(emptyList())) }
+        }
+        val postsState by if (activeDirectAdminTab == "CONTROL") {
+            adminVm.allPostsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<Post>>>(UiState.Success(emptyList())) }
+        }
+        val roomsState by if (activeDirectAdminTab == "CONTROL") {
+            adminVm.allRoomsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<PrivateRoom>>>(UiState.Success(emptyList())) }
+        }
+        val challengeRoomsState by if (activeDirectAdminTab == "CONTROL") {
+            adminVm.allChallengeRoomsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<ChallengeRoom>>>(UiState.Success(emptyList())) }
+        }
+        val dailyVisitsState by if (activeDirectAdminTab == "DAILY_VISITS") {
+            adminVm.dailyVisitsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<DailyVisitRecord>>>(UiState.Success(emptyList())) }
+        }
         val selectedVisitDateKey by adminVm.selectedVisitDateKey.collectAsStateWithLifecycle()
-        val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
-        val adsState by adminVm.adsState.collectAsStateWithLifecycle()
-        val adSettings by adminVm.adSettingsState.collectAsStateWithLifecycle()
-        val moderationLogsState by adminVm.moderationLogsState.collectAsStateWithLifecycle()
-        val moderationQueueState by adminVm.moderationQueueState.collectAsStateWithLifecycle()
-        val userWarningsState by adminVm.userWarningsState.collectAsStateWithLifecycle()
-        val moderationConfig by adminVm.moderationConfigState.collectAsStateWithLifecycle()
-        val uploadedImagesState by adminVm.uploadedImagesState.collectAsStateWithLifecycle()
-        val supervisorsState by adminVm.supervisorsState.collectAsStateWithLifecycle()
-        val supervisorLogsState by adminVm.supervisorLogsState.collectAsStateWithLifecycle()
+        val announcementsState by if (activeDirectAdminTab == "ANNOUNCEMENTS") {
+            adminVm.announcementsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<Announcement>>>(UiState.Success(emptyList())) }
+        }
+        val adsState by if (activeDirectAdminTab == "ADS") {
+            adminVm.adsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<SponsoredAd>>>(UiState.Success(emptyList())) }
+        }
+        val adSettings by if (activeDirectAdminTab == "ADS") {
+            adminVm.adSettingsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf(AdSettings()) }
+        }
+        val moderationLogsState by if (activeDirectAdminTab == "MODERATION") {
+            adminVm.moderationLogsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<ModerationLogEntry>>>(UiState.Success(emptyList())) }
+        }
+        val moderationQueueState by if (activeDirectAdminTab == "MODERATION" || activeDirectAdminTab == "IMAGES") {
+            adminVm.moderationQueueState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<ModerationQueueItem>>>(UiState.Success(emptyList())) }
+        }
+        val userWarningsState by if (activeDirectAdminTab == "MODERATION") {
+            adminVm.userWarningsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<UserWarningStatus>>>(UiState.Success(emptyList())) }
+        }
+        val moderationConfig by if (activeDirectAdminTab == "MODERATION") {
+            adminVm.moderationConfigState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf(ModerationConfig()) }
+        }
+        val uploadedImagesState by if (activeDirectAdminTab == "IMAGES") {
+            adminVm.uploadedImagesState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<UploadedImageRecord>>>(UiState.Success(emptyList())) }
+        }
+        val supervisorsState by if (activeDirectAdminTab == "SUPERVISORS" || activeDirectAdminTab == "CONTROL") {
+            adminVm.supervisorsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<AdminRoleRecord>>>(UiState.Success(emptyList())) }
+        }
+        val supervisorLogsState by if (activeDirectAdminTab == "SUPERVISORS") {
+            adminVm.supervisorLogsState.collectAsStateWithLifecycle()
+        } else {
+            remember { mutableStateOf<UiState<List<SupervisorActivityLog>>>(UiState.Success(emptyList())) }
+        }
         val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
         val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
         val aiTestState by adminVm.aiTestState.collectAsStateWithLifecycle()
@@ -414,7 +507,8 @@ private fun AuthenticatedAppRoot(
             onOpenCohortChat = { cohortId -> navigateFromDirectAdmin(AdminNavTarget.Cohort(cohortId)) },
             onOpenTeacherGroup = { subject, cycle -> navigateFromDirectAdmin(AdminNavTarget.TeacherGroup(subject, cycle)) },
             onOpenRoom = { roomId -> navigateFromDirectAdmin(AdminNavTarget.Room(roomId)) },
-            onOpenChallengeRoom = { roomId -> navigateFromDirectAdmin(AdminNavTarget.Challenge(roomId)) }
+            onOpenChallengeRoom = { roomId -> navigateFromDirectAdmin(AdminNavTarget.Challenge(roomId)) },
+            onActiveTabChanged = { activeDirectAdminTab = it }
         )
         return
     }
@@ -445,14 +539,30 @@ private fun AuthenticatedAppRoot(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Card(colors = CardDefaults.cardColors(containerColor = CardWhite)) {
+                Card(
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(state.message, color = DangerRed)
-                        Button(onClick = onSignOut) {
+                        Text(
+                            text = state.message,
+                            color = DangerRed,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(onClick = { sessionVm.refreshSessionData(force = true) }) {
+                            Text("إعادة المحاولة")
+                        }
+                        TextButton(onClick = onSignOut) {
                             Text("العودة لتسجيل الدخول")
                         }
                     }
@@ -578,6 +688,8 @@ private fun AuthenticatedAppRoot(
                     sessionVm = sessionVm,
                     pendingAdminNavTarget = pendingAdminNavTarget,
                     onConsumeAdminNavTarget = { pendingAdminNavTarget = null },
+                    pendingNotificationTarget = pendingNotificationTarget,
+                    onConsumeNotificationTarget = onConsumeNotificationTarget,
                     onSignOut = onSignOut
                 )
             }
@@ -630,10 +742,18 @@ private fun MainNavHost(
     sessionVm: SessionViewModel,
     pendingAdminNavTarget: AdminNavTarget? = null,
     onConsumeAdminNavTarget: () -> Unit = {},
+    pendingNotificationTarget: NotificationLaunchTarget? = null,
+    onConsumeNotificationTarget: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
+    val appPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("mimo_dz_app_prefs", Context.MODE_PRIVATE)
+    }
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val activeRoute = navBackStackEntry?.destination?.route
+    val activeDirectConvId = navBackStackEntry?.arguments?.getString("conversationId").orEmpty()
     val credentialManagerProvider = remember(context) {
         lazy { CredentialManager.create(context) }
     }
@@ -696,7 +816,7 @@ private fun MainNavHost(
 
     LaunchedEffect(currentUser.uid) {
         BackgroundNotificationScheduler.schedulePeriodic(context.applicationContext)
-        FirestoreRepository(feedVm.firestoreDb()).recordDailyAppEntry(currentUser)
+        FirestoreRepository(feedVm.firestoreDb()).recordDailyAppEntry(currentUser, appPrefs)
     }
 
     LaunchedEffect(pendingAdminNavTarget, currentUser.uid) {
@@ -725,18 +845,84 @@ private fun MainNavHost(
     }
 
     LaunchedEffect(
+        currentUser.uid,
         currentUser.role,
         currentUser.cohortKey,
         currentUser.wilayaCode,
         currentUser.subject,
+        currentUser.cycle,
         currentUser.level
     ) {
         feedVm.syncProfileFilters(currentUser)
         roomsChatVm.setCohortId(currentUser.cohortKey, currentUser, bypassStudentLock = isAdmin)
         roomsChatVm.syncTeacherGroupFromProfile(currentUser)
+        withContext(Dispatchers.IO) {
+            FcmTopicManager.syncSubscriptions(context.applicationContext, currentUser)
+        }
     }
 
     var selectedBottomTab by remember { mutableStateOf(MainBottomTab.HOME) }
+    val studyFocusState by StudyFocusManager.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        StudyFocusManager.refreshFromPrefs(context)
+    }
+    LaunchedEffect(pendingNotificationTarget, currentUser.uid) {
+        val target = pendingNotificationTarget ?: return@LaunchedEffect
+        when (target.type) {
+            "MESSAGE" -> {
+                if (target.referenceId.isNotBlank()) {
+                    roomsChatVm.openDirectConversation(target.referenceId)
+                    navController.navigate("direct_chat/${target.referenceId}")
+                } else {
+                    navController.navigate(ROUTE_CHAT_INBOX)
+                }
+            }
+            "COHORT_CHAT" -> {
+                val cohortId = target.referenceId.ifBlank { currentUser.cohortKey }
+                roomsChatVm.setCohortId(cohortId, currentUser, bypassStudentLock = isAdmin)
+                navController.navigate(ROUTE_GENERAL_CHAT)
+            }
+            "TEACHER_CHAT" -> {
+                if (currentUser.isTeacherRole || isAdmin) {
+                    navController.navigate(ROUTE_TEACHER_GROUP)
+                }
+            }
+            "ROOM_MESSAGE", "ROOM_INVITE" -> {
+                if (target.referenceId.isNotBlank()) {
+                    roomsChatVm.openRoom(target.referenceId)
+                    navController.navigate("room_detail/${target.referenceId}")
+                } else {
+                    selectedBottomTab = MainBottomTab.ROOMS
+                }
+            }
+            "CHALLENGE_INVITE" -> {
+                if (target.referenceId.isNotBlank()) {
+                    challengeVm.openChallenge(target.referenceId)
+                    navController.navigate("challenge_detail/${target.referenceId}")
+                } else {
+                    selectedBottomTab = MainBottomTab.ROOMS
+                }
+            }
+            "FOLLOW" -> {
+                if (target.actorId.isNotBlank() && target.actorId != currentUser.uid) {
+                    navController.navigate("peer_profile/${target.actorId}")
+                } else {
+                    selectedBottomTab = MainBottomTab.NOTIFICATIONS
+                }
+            }
+            "ANNOUNCEMENT" -> {
+                selectedBottomTab = MainBottomTab.NOTIFICATIONS
+            }
+            "STUDY_FOCUS_DONE" -> {
+                navController.navigate(ROUTE_STUDY_FOCUS)
+            }
+            else -> {
+                selectedBottomTab = MainBottomTab.HOME
+                feedVm.refreshFeed()
+            }
+        }
+        onConsumeNotificationTarget()
+    }
     var selectedRoomsSectionIndex by remember { mutableIntStateOf(0) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
     var createPostAsReelMode by remember { mutableStateOf(false) }
@@ -772,6 +958,21 @@ private fun MainNavHost(
     val selectedSubjectFilter by feedVm.selectedSubjectFilter.collectAsStateWithLifecycle()
     val activeCohortFilter by feedVm.activeCohortFilter.collectAsStateWithLifecycle()
     val feedState by feedVm.feedPostsState.collectAsStateWithLifecycle()
+    val isRefreshingFeed by feedVm.isRefreshingFeed.collectAsStateWithLifecycle()
+    val isLoadingMoreFeed by feedVm.isLoadingMoreFeed.collectAsStateWithLifecycle()
+    val hasMoreFeedPosts by feedVm.hasMoreFeedPosts.collectAsStateWithLifecycle()
+
+    LaunchedEffect(selectedBottomTab) {
+        when (selectedBottomTab) {
+            MainBottomTab.REELS -> feedVm.ensureReelsLoaded()
+            MainBottomTab.PROFILE -> {
+                feedVm.ensureOwnPostsLoaded()
+                feedVm.ensureFollowersLoaded()
+            }
+            else -> Unit
+        }
+    }
+
     val reelsState by if (selectedBottomTab == MainBottomTab.REELS) {
         feedVm.reelsPostsState.collectAsStateWithLifecycle()
     } else {
@@ -789,7 +990,11 @@ private fun MainNavHost(
     val commentsState by feedVm.commentsState.collectAsStateWithLifecycle()
     val isSendingComment by feedVm.isSendingComment.collectAsStateWithLifecycle()
     val commentFeedbackMessage by feedVm.commentFeedbackMessage.collectAsStateWithLifecycle()
-    val ownPosts by feedVm.ownPostsState.collectAsStateWithLifecycle()
+    val ownPosts by if (selectedBottomTab == MainBottomTab.PROFILE) {
+        feedVm.ownPostsState.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(emptyList()) }
+    }
     val isDeletingAccount by sessionVm.isDeletingAccount.collectAsStateWithLifecycle()
     val myWarningStatus by sessionVm.myWarningStatus.collectAsStateWithLifecycle()
 
@@ -804,11 +1009,32 @@ private fun MainNavHost(
         }
     }
 
-    val roomsState by roomsChatVm.roomsState.collectAsStateWithLifecycle()
-    val publicRoomsState by roomsChatVm.publicRoomsState.collectAsStateWithLifecycle()
+    val shouldLoadMyRooms = selectedBottomTab == MainBottomTab.ROOMS ||
+        activeRoute == ROUTE_SEARCH ||
+        activeRoute == ROUTE_CHAT_INBOX ||
+        activeRoute?.startsWith("room_detail") == true
+    val roomsState by if (shouldLoadMyRooms) {
+        roomsChatVm.roomsState.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf<UiState<List<PrivateRoom>>>(UiState.Success(emptyList())) }
+    }
+    val shouldLoadPublicRooms = selectedBottomTab == MainBottomTab.ROOMS || activeRoute == ROUTE_SEARCH
+    val publicRoomsState by if (shouldLoadPublicRooms) {
+        roomsChatVm.publicRoomsState.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf<UiState<List<PrivateRoom>>>(UiState.Success(emptyList())) }
+    }
     val conversationsState by roomsChatVm.conversationsState.collectAsStateWithLifecycle()
-    val myChallengesState by challengeVm.myChallengesState.collectAsStateWithLifecycle()
-    val publicChallengesState by challengeVm.publicChallengesState.collectAsStateWithLifecycle()
+    val myChallengesState by if (selectedBottomTab == MainBottomTab.ROOMS) {
+        challengeVm.myChallengesState.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf<UiState<List<ChallengeRoom>>>(UiState.Success(emptyList())) }
+    }
+    val publicChallengesState by if (selectedBottomTab == MainBottomTab.ROOMS) {
+        challengeVm.publicChallengesState.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf<UiState<List<ChallengeRoom>>>(UiState.Success(emptyList())) }
+    }
     val challengeBusy by challengeVm.busyAction.collectAsStateWithLifecycle()
     val incomingCallRoom by challengeVm.incomingCallRoom.collectAsStateWithLifecycle()
 
@@ -832,7 +1058,9 @@ private fun MainNavHost(
         (conversationsState as? UiState.Success)?.data?.count { currentUser.uid in it.unreadBy } ?: 0
     }
     var attemptedPeerUids by remember(currentUser.uid) { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(conversationsState, currentUser.uid) {
+    LaunchedEffect(conversationsState, currentUser.uid, activeRoute) {
+        val isChatRoute = activeRoute == ROUTE_CHAT_INBOX || activeRoute?.startsWith("direct_chat") == true
+        if (!isChatRoute) return@LaunchedEffect
         val convs = (conversationsState as? UiState.Success)?.data.orEmpty()
         val peerUids = convs.mapNotNull { c ->
             c.participantIds.firstOrNull { it != currentUser.uid }
@@ -840,11 +1068,9 @@ private fun MainNavHost(
         val pendingUids = peerUids.filter { it !in peerProfilesMap && it !in attemptedPeerUids }
         if (pendingUids.isEmpty()) return@LaunchedEffect
         attemptedPeerUids = attemptedPeerUids + pendingUids
-        pendingUids.forEach { uid ->
-            val fetched = feedVm.loadUserProfile(uid)
-            if (fetched != null) {
-                peerProfilesMap = peerProfilesMap + (uid to fetched)
-            }
+        val fetchedMap = feedVm.loadUserProfilesBatched(pendingUids)
+        if (fetchedMap.isNotEmpty()) {
+            peerProfilesMap = peerProfilesMap + fetchedMap
         }
     }
     val notificationsState by sessionVm.notificationsState.collectAsStateWithLifecycle()
@@ -990,14 +1216,14 @@ private fun MainNavHost(
                     uniqueKey = "ann_${ann.id}",
                     title = ann.title,
                     body = ann.message,
-                    isAnnouncement = true
+                    isAnnouncement = true,
+                    notifType = "ANNOUNCEMENT",
+                    referenceId = ann.id
                 )
             }
         }
     }
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val activeRoute = navBackStackEntry?.destination?.route
-    val activeDirectConvId = navBackStackEntry?.arguments?.getString("conversationId").orEmpty()
+    // Active route & direct conversation tracked near navController above
 
     LaunchedEffect(notificationsState, activeRoute, activeDirectConvId) {
         val unread = (notificationsState as? UiState.Success)?.data?.filter { !it.read }.orEmpty()
@@ -1012,6 +1238,8 @@ private fun MainNavHost(
                         NotificationType.MESSAGE.name -> "رسالة جديدة • ${notif.actorName.ifBlank { "MIMO DZ" }}"
                         NotificationType.FOLLOW.name -> "متابع جديد"
                         NotificationType.NEW_POST.name -> "منشور جديد"
+                        NotificationType.COMMENT.name -> "تعليق جديد"
+                        NotificationType.LIKE.name -> "تفاعل جديد"
                         else -> "MIMO DZ"
                     }
                     AppNotificationHelper.showNotificationOnce(
@@ -1020,7 +1248,10 @@ private fun MainNavHost(
                         title = title,
                         body = notif.message,
                         isAnnouncement = false,
-                        channelOverride = if (isMessage) AppNotificationHelper.CHANNEL_MESSAGES else null
+                        channelOverride = if (isMessage) AppNotificationHelper.CHANNEL_MESSAGES else null,
+                        notifType = notif.type,
+                        referenceId = notif.referenceId,
+                        actorId = notif.actorId
                     )
                 }
             }
@@ -1046,7 +1277,10 @@ private fun MainNavHost(
                     title = "رسالة جديدة من $senderName",
                     body = conv.lastMessageText,
                     isAnnouncement = false,
-                    channelOverride = AppNotificationHelper.CHANNEL_MESSAGES
+                    channelOverride = AppNotificationHelper.CHANNEL_MESSAGES,
+                    notifType = "MESSAGE",
+                    referenceId = conv.id,
+                    actorId = conv.lastSenderId
                 )
             }
         }
@@ -1055,6 +1289,7 @@ private fun MainNavHost(
     val feedMsg by feedVm.actionMessage.collectAsStateWithLifecycle()
     val roomsMsg by roomsChatVm.statusMessage.collectAsStateWithLifecycle()
     val sessionMsg by sessionVm.actionMessage.collectAsStateWithLifecycle()
+    val quotaWarningMsg by sessionVm.quotaWarningMessage.collectAsStateWithLifecycle()
     val challengeMsg by challengeVm.statusMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(feedMsg) {
@@ -1073,6 +1308,12 @@ private fun MainNavHost(
         if (!sessionMsg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(sessionMsg!!)
             sessionVm.clearMessage()
+        }
+    }
+    LaunchedEffect(quotaWarningMsg) {
+        if (!quotaWarningMsg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(quotaWarningMsg!!)
+            sessionVm.clearQuotaWarning()
         }
     }
     LaunchedEffect(challengeMsg) {
@@ -1181,6 +1422,10 @@ private fun MainNavHost(
                 onEditPost = { post -> editingPost = post },
                 onDeletePost = { postId -> feedVm.deletePost(postId) },
                 onLoadMorePosts = { feedVm.loadMorePosts() },
+                isRefreshingFeed = isRefreshingFeed,
+                isLoadingMoreFeed = isLoadingMoreFeed,
+                hasMoreFeedPosts = hasMoreFeedPosts,
+                onRefreshFeed = { feedVm.refreshFeed() },
                 roomsState = roomsState,
                 publicRoomsState = publicRoomsState,
                 onOpenRoom = { roomId ->
@@ -1287,6 +1532,7 @@ private fun MainNavHost(
                 },
                 onUpdateAvatar = { avatarB64 -> sessionVm.updateProfileAvatar(avatarB64) },
                 onOpenFollowers = {
+                    feedVm.ensureFollowersLoaded()
                     userListMode = UserListSheetMode.Followers(currentUser.uid, currentUser.fullName)
                 },
                 onOpenFollowing = {
@@ -1324,7 +1570,7 @@ private fun MainNavHost(
                 onToggleFollow = { targetUid -> feedVm.toggleFollow(currentUser, targetUid) },
                 onShowLikersClick = { post -> userListMode = UserListSheetMode.Likers(post) },
                 onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) },
-                onPostViewed = { post -> feedVm.recordPostView(post.id) },
+                onPostViewed = { post -> feedVm.recordPostView(post.id, appPrefs) },
                 uploadState = uploadState,
                 onDismissUploadStatus = { MediaUploadCoordinator.dismissStatus() },
                 roomsSectionIndex = selectedRoomsSectionIndex,
@@ -1364,7 +1610,9 @@ private fun MainNavHost(
                     challengeVm.joinPublicChallenge(cRoom.id, currentUser, asSpeaker) { joined ->
                         navController.navigate("challenge_detail/${joined.id}")
                     }
-                }
+                },
+                onOpenStudyFocus = { navController.navigate(ROUTE_STUDY_FOCUS) },
+                isStudyFocusActive = studyFocusState.isCurrentlyRunning()
             )
         }
 
@@ -1372,6 +1620,7 @@ private fun MainNavHost(
             val searchUiState by searchVm.uiState.collectAsStateWithLifecycle()
             val loadedConversations = (conversationsState as? UiState.Success)?.data.orEmpty()
             LaunchedEffect(currentUser.uid) {
+                feedVm.ensureFollowersLoaded()
                 searchVm.ensureDirectoryLoaded(currentUser)
             }
             GlobalSearchScreen(
@@ -1891,6 +2140,9 @@ private fun MainNavHost(
 
         composable(ROUTE_CHAT_INBOX) {
             var followedPeers by remember { mutableStateOf<List<UserProfile>>(emptyList()) }
+            LaunchedEffect(currentUser.uid) {
+                feedVm.ensureFollowersLoaded()
+            }
             LaunchedEffect(followingIds) {
                 followedPeers = feedVm.loadFollowedUsersProfiles(followingIds)
             }
@@ -1942,6 +2194,7 @@ private fun MainNavHost(
         ) { backStackEntry ->
             val convId = backStackEntry.arguments?.getString("conversationId").orEmpty()
             LaunchedEffect(convId) {
+                feedVm.ensureFollowersLoaded()
                 if (convId.isNotBlank()) {
                     roomsChatVm.openDirectConversation(convId)
                     roomsChatVm.markDirectChatRead(convId)
@@ -2091,14 +2344,19 @@ private fun MainNavHost(
                 val cached = peerProfilesMap[targetUid]
                 if (cached != null && retryNonce == 0) {
                     profileState = UiState.Success(cached)
-                } else {
-                    profileState = UiState.Loading
+                    return@LaunchedEffect
                 }
+                profileState = UiState.Loading
                 val res = feedVm.loadUserProfileResult(targetUid)
                 res.onSuccess { fetched ->
+                    if (fetched != null) {
+                        peerProfilesMap = peerProfilesMap + (targetUid to fetched)
+                    }
                     profileState = UiState.Success(fetched)
                 }.onFailure { err ->
-                    if (cached == null) {
+                    if (cached != null) {
+                        profileState = UiState.Success(cached)
+                    } else {
                         profileState = UiState.Error(
                             formatFirestoreUserMessage(err, "تعذر تحميل الملف الشخصي")
                         )
@@ -2332,23 +2590,88 @@ private fun MainNavHost(
             LaunchedEffect(currentUser.fullName) {
                 adminVm.updateActorDisplayName(currentUser.fullName)
             }
-            val reportsState by adminVm.reportsState.collectAsStateWithLifecycle()
-            val usersState by adminVm.allUsersState.collectAsStateWithLifecycle()
-            val postsState by adminVm.allPostsState.collectAsStateWithLifecycle()
-            val roomsState by adminVm.allRoomsState.collectAsStateWithLifecycle()
-            val challengeRoomsState by adminVm.allChallengeRoomsState.collectAsStateWithLifecycle()
-            val dailyVisitsState by adminVm.dailyVisitsState.collectAsStateWithLifecycle()
+            var activeRouteAdminTab by remember { mutableStateOf("REPORTS") }
+            val reportsState by if (activeRouteAdminTab == "REPORTS" || activeRouteAdminTab == "IMAGES") {
+                adminVm.reportsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<Report>>>(UiState.Success(emptyList())) }
+            }
+            val usersState by if (activeRouteAdminTab == "CONTROL" || activeRouteAdminTab == "SUPERVISORS") {
+                adminVm.allUsersState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<UserProfile>>>(UiState.Success(emptyList())) }
+            }
+            val postsState by if (activeRouteAdminTab == "CONTROL") {
+                adminVm.allPostsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<Post>>>(UiState.Success(emptyList())) }
+            }
+            val roomsState by if (activeRouteAdminTab == "CONTROL") {
+                adminVm.allRoomsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<PrivateRoom>>>(UiState.Success(emptyList())) }
+            }
+            val challengeRoomsState by if (activeRouteAdminTab == "CONTROL") {
+                adminVm.allChallengeRoomsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<ChallengeRoom>>>(UiState.Success(emptyList())) }
+            }
+            val dailyVisitsState by if (activeRouteAdminTab == "DAILY_VISITS") {
+                adminVm.dailyVisitsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<DailyVisitRecord>>>(UiState.Success(emptyList())) }
+            }
             val selectedVisitDateKey by adminVm.selectedVisitDateKey.collectAsStateWithLifecycle()
-            val announcementsState by adminVm.announcementsState.collectAsStateWithLifecycle()
-            val adsState by adminVm.adsState.collectAsStateWithLifecycle()
-            val adminAdSettings by adminVm.adSettingsState.collectAsStateWithLifecycle()
-            val moderationLogsState by adminVm.moderationLogsState.collectAsStateWithLifecycle()
-            val moderationQueueState by adminVm.moderationQueueState.collectAsStateWithLifecycle()
-            val userWarningsState by adminVm.userWarningsState.collectAsStateWithLifecycle()
-            val moderationConfig by adminVm.moderationConfigState.collectAsStateWithLifecycle()
-            val uploadedImagesState by adminVm.uploadedImagesState.collectAsStateWithLifecycle()
-            val supervisorsState by adminVm.supervisorsState.collectAsStateWithLifecycle()
-            val supervisorLogsState by adminVm.supervisorLogsState.collectAsStateWithLifecycle()
+            val announcementsState by if (activeRouteAdminTab == "ANNOUNCEMENTS") {
+                adminVm.announcementsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<Announcement>>>(UiState.Success(emptyList())) }
+            }
+            val adsState by if (activeRouteAdminTab == "ADS") {
+                adminVm.adsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<SponsoredAd>>>(UiState.Success(emptyList())) }
+            }
+            val adminAdSettings by if (activeRouteAdminTab == "ADS") {
+                adminVm.adSettingsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf(AdSettings()) }
+            }
+            val moderationLogsState by if (activeRouteAdminTab == "MODERATION") {
+                adminVm.moderationLogsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<ModerationLogEntry>>>(UiState.Success(emptyList())) }
+            }
+            val moderationQueueState by if (activeRouteAdminTab == "MODERATION" || activeRouteAdminTab == "IMAGES") {
+                adminVm.moderationQueueState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<ModerationQueueItem>>>(UiState.Success(emptyList())) }
+            }
+            val userWarningsState by if (activeRouteAdminTab == "MODERATION") {
+                adminVm.userWarningsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<UserWarningStatus>>>(UiState.Success(emptyList())) }
+            }
+            val moderationConfig by if (activeRouteAdminTab == "MODERATION") {
+                adminVm.moderationConfigState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf(ModerationConfig()) }
+            }
+            val uploadedImagesState by if (activeRouteAdminTab == "IMAGES") {
+                adminVm.uploadedImagesState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<UploadedImageRecord>>>(UiState.Success(emptyList())) }
+            }
+            val supervisorsState by if (activeRouteAdminTab == "SUPERVISORS" || activeRouteAdminTab == "CONTROL") {
+                adminVm.supervisorsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<AdminRoleRecord>>>(UiState.Success(emptyList())) }
+            }
+            val supervisorLogsState by if (activeRouteAdminTab == "SUPERVISORS") {
+                adminVm.supervisorLogsState.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf<UiState<List<SupervisorActivityLog>>>(UiState.Success(emptyList())) }
+            }
             val isSubmitting by adminVm.isSubmitting.collectAsStateWithLifecycle()
             val adminMsg by adminVm.adminMessage.collectAsStateWithLifecycle()
             val aiTestState by adminVm.aiTestState.collectAsStateWithLifecycle()
@@ -2425,7 +2748,8 @@ private fun MainNavHost(
                 onOpenChallengeRoom = { roomId ->
                     challengeVm.openChallenge(roomId)
                     navController.navigate("challenge_detail/$roomId")
-                }
+                },
+                onActiveTabChanged = { activeRouteAdminTab = it }
             )
         }
 
@@ -2445,6 +2769,12 @@ private fun MainNavHost(
                         shortId = currentUser.shortId
                     )
                 },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(ROUTE_STUDY_FOCUS) {
+            StudyFocusScreen(
                 onBack = { navController.popBackStack() }
             )
         }

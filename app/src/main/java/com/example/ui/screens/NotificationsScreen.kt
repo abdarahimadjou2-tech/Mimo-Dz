@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.DoneAll
@@ -99,6 +100,10 @@ fun NotificationsScreen(
     var hasPermission by remember {
         mutableStateOf(AppNotificationHelper.hasNotificationPermission(context))
     }
+    var ignoringBattery by remember {
+        mutableStateOf(AppNotificationHelper.isIgnoringBatteryOptimizations(context))
+    }
+    var batteryTipDismissed by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -156,6 +161,66 @@ fun NotificationsScreen(
                         modifier = Modifier.testTag("enable_notifications_permission_button")
                     ) {
                         Text("تفعيل", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        } else if (!ignoringBattery && !batteryTipDismissed) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = WarningAmberContainer)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BatterySaver,
+                            contentDescription = null,
+                            tint = RoyalBlue,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "وصول الإشعارات والشاشة مقفلة",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SlateText
+                            )
+                            Text(
+                                text = "لضمان عدم إيقاف الإشعارات في الخلفية من طرف النظام، استثنِ التطبيق من تحسين البطارية.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSlate
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { batteryTipDismissed = true }) {
+                            Text("إخفاء")
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Button(
+                            onClick = {
+                                AppNotificationHelper.openBatteryOptimizationSettings(context)
+                                ignoringBattery = AppNotificationHelper.isIgnoringBatteryOptimizations(context)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("battery_optimization_settings_button")
+                        ) {
+                            Text("إعدادات البطارية", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.SharedPreferences
 import com.example.model.AlgerianData
 import com.example.model.UserRole
 import com.google.firebase.Timestamp
@@ -50,7 +51,10 @@ class CommunitySeeder(
         val data: Map<String, Any>
     )
 
-    suspend fun seedIfNeeded(force: Boolean = false): Result<CommunitySeedResult> {
+    suspend fun seedIfNeeded(
+        force: Boolean = false,
+        prefs: SharedPreferences? = null
+    ): Result<CommunitySeedResult> {
         return try {
             val uid = auth.currentUser?.uid
                 ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً"))
@@ -58,12 +62,14 @@ class CommunitySeeder(
                 return Result.success(CommunitySeedResult(alreadySeeded = true))
             }
 
-            if (!force && autoSeedCheckedThisSession) {
+            if (!force && (autoSeedCheckedThisSession || prefs?.getBoolean("community_seeded_v1", false) == true)) {
+                autoSeedCheckedThisSession = true
                 return Result.success(CommunitySeedResult(alreadySeeded = true))
             }
 
             if (!force && isAlreadyFullySeeded()) {
                 autoSeedCheckedThisSession = true
+                prefs?.edit()?.putBoolean("community_seeded_v1", true)?.apply()
                 return Result.success(CommunitySeedResult(alreadySeeded = true))
             }
 

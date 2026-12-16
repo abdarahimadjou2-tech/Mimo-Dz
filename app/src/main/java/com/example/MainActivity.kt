@@ -1,9 +1,13 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -14,6 +18,8 @@ import com.example.navigation.AppNavigation
 import com.example.service.BackgroundNotificationScheduler
 import com.example.ui.components.AdMobSdkCoordinator
 import com.example.ui.theme.MimoDzTheme
+import com.example.util.AppNotificationHelper
+import com.example.util.NotificationLaunchTarget
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
@@ -22,10 +28,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private var pendingNotificationTarget by mutableStateOf<NotificationLaunchTarget?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
         enableEdgeToEdge()
+        captureNotificationLaunch(intent)
+
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 lifecycleScope.launch(Dispatchers.IO) {
@@ -39,16 +49,17 @@ class MainActivity : ComponentActivity() {
             override fun onStop(owner: LifecycleOwner) {
                 lifecycleScope.launch(Dispatchers.IO) {
                     if (AuthRepository.isFirebaseConfigured(applicationContext) && Firebase.auth.currentUser != null) {
-                        BackgroundNotificationScheduler.schedulePeriodic(applicationContext)
                         BackgroundNotificationScheduler.scheduleSoonAfterBackground(applicationContext)
-                        runCatching { FirestoreRepository(applicationContext).updateUserPresence(false) }
                     }
                 }
             }
         })
         setContent {
             MimoDzTheme {
-                AppNavigation()
+                AppNavigation(
+                    pendingNotificationTarget = pendingNotificationTarget,
+                    onConsumeNotificationTarget = { pendingNotificationTarget = null }
+                )
             }
         }
         window?.decorView?.post {
@@ -59,5 +70,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationLaunch(intent)
+    }
+
+    private fun captureNotificationLaunch(intent: Intent?) {
+        val target = AppNotificationHelper.parseLaunchTarget(intent) ?: return
+        pendingNotificationTarget = target
+        AppNotificationHelper.clearLaunchTarget(intent)
     }
 }

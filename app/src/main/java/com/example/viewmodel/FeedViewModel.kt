@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
@@ -19,9 +20,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -44,22 +43,22 @@ enum class FeedTab(val labelAr: String) {
     FOLLOWING("أتابعهم")
 }
 
+private sealed interface FeedQueryKey {
+    data class Cohort(val cohortKey: String, val limit: Long, val errorLabel: String) : FeedQueryKey
+    data class Wilaya(val wilayaCode: Long, val limit: Long) : FeedQueryKey
+    data class Following(val followingIds: Set<String>, val limit: Long) : FeedQueryKey
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class FeedViewModel(
     private val repository: FirestoreRepository,
     private val currentUserId: String
 ) : ViewModel() {
 
-    init {
-        viewModelScope.launch {
-            repository.moderation().getModerationConfigOnce()
-        }
-    }
-
     private val _selectedTab = MutableStateFlow(FeedTab.PUBLIC)
     val selectedTab: StateFlow<FeedTab> = _selectedTab.asStateFlow()
 
-    private val _feedLimit = MutableStateFlow(18L)
+    private val _feedLimit = MutableStateFlow(12L)
     val feedLimit: StateFlow<Long> = _feedLimit.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
@@ -92,138 +91,234 @@ class FeedViewModel(
     private val _commentFeedbackMessage = MutableStateFlow<String?>(null)
     val commentFeedbackMessage: StateFlow<String?> = _commentFeedbackMessage.asStateFlow()
 
-    val likedPostIds: StateFlow<Set<String>> = repository.observeLikedPostIds()
-        .catch { error ->
-            val firestoreError = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptySet())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    private val _likedPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedPostIds: StateFlow<Set<String>> = _likedPostIds.asStateFlow()
 
-    val bookmarkedPostIds: StateFlow<Set<String>> = repository.observeBookmarkedPostIds()
-        .catch { error ->
-            val firestoreError = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptySet())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    private val _bookmarkedPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val bookmarkedPostIds: StateFlow<Set<String>> = _bookmarkedPostIds.asStateFlow()
 
-    val followingIds: StateFlow<Set<String>> = repository.observeFollowingIds()
-        .catch { error ->
-            val firestoreError = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptySet())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    private val _followingIds = MutableStateFlow<Set<String>>(emptySet())
+    val followingIds: StateFlow<Set<String>> = _followingIds.asStateFlow()
 
-    val followerIds: StateFlow<Set<String>> = repository.moderation().observeFollowerIds()
-        .catch { error ->
-            val firestoreError = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptySet())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    private val _followerIds = MutableStateFlow<Set<String>>(emptySet())
+    val followerIds: StateFlow<Set<String>> = _followerIds.asStateFlow()
 
-    val blockedByMeIds: StateFlow<Set<String>> = repository.moderation().observeBlockedByMeIds()
-        .catch { error ->
-            val firestoreError = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptySet())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    private val _blockedByMeIds = MutableStateFlow<Set<String>>(emptySet())
+    val blockedByMeIds: StateFlow<Set<String>> = _blockedByMeIds.asStateFlow()
 
-    val blockedMeIds: StateFlow<Set<String>> = repository.moderation().observeBlockedMeIds()
-        .catch { error ->
-            val firestoreError = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptySet())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    private val _blockedMeIds = MutableStateFlow<Set<String>>(emptySet())
+    val blockedMeIds: StateFlow<Set<String>> = _blockedMeIds.asStateFlow()
 
-    val ownPostsState: StateFlow<List<Post>> = repository.observeUserPosts(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    private val _ownPostsState = MutableStateFlow<List<Post>>(emptyList())
+    val ownPostsState: StateFlow<List<Post>> = _ownPostsState.asStateFlow()
 
-    val feedPostsState: StateFlow<UiState<List<Post>>> = combine(
-        _selectedTab,
-        _cohortFilter,
-        _wilayaFilter,
-        followingIds,
-        _feedLimit
-    ) { tab, cohort, wilaya, following, limit ->
-        Quintuple(tab, cohort, wilaya, following, limit)
-    }.flatMapLatest { (tab, cohort, wilaya, following, limit) ->
-        when (tab) {
-            FeedTab.PUBLIC -> repository.observeCohortPosts(AlgerianData.GENERAL_COHORT_KEY, limit)
-                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل المنشورات العامة")))
+    private val _feedPostsState = MutableStateFlow<UiState<List<Post>>>(UiState.Loading)
+    val feedPostsState: StateFlow<UiState<List<Post>>> = _feedPostsState.asStateFlow()
+
+    private val _isRefreshingFeed = MutableStateFlow(false)
+    val isRefreshingFeed: StateFlow<Boolean> = _isRefreshingFeed.asStateFlow()
+
+    private val _isLoadingMoreFeed = MutableStateFlow(false)
+    val isLoadingMoreFeed: StateFlow<Boolean> = _isLoadingMoreFeed.asStateFlow()
+
+    private val _hasMoreFeedPosts = MutableStateFlow(false)
+    val hasMoreFeedPosts: StateFlow<Boolean> = _hasMoreFeedPosts.asStateFlow()
+
+    private var feedCursorCreatedAt: Timestamp? = null
+    private var loadedFeedPosts: List<Post> = emptyList()
+    private var loadedFeedKey: FeedQueryKey? = null
+    private var feedLoadJob: kotlinx.coroutines.Job? = null
+
+    private val _reelsPostsState = MutableStateFlow<UiState<List<Post>>>(UiState.Loading)
+    val reelsPostsState: StateFlow<UiState<List<Post>>> = _reelsPostsState.asStateFlow()
+    private var reelsLoadedOnce = false
+    private var ownPostsLoadedOnce = false
+    private var followersLoadedOnce = false
+
+    init {
+        viewModelScope.launch {
+            launch { _likedPostIds.value = runCatching { repository.fetchLikedPostIdsOnce() }.getOrDefault(emptySet()) }
+            launch { _bookmarkedPostIds.value = runCatching { repository.fetchBookmarkedPostIdsOnce() }.getOrDefault(emptySet()) }
+            launch { _followingIds.value = runCatching { repository.fetchFollowingIdsOnce() }.getOrDefault(emptySet()) }
+            launch { _blockedByMeIds.value = runCatching { repository.moderation().fetchBlockedByMeIdsOnce() }.getOrDefault(emptySet()) }
+            launch { _blockedMeIds.value = runCatching { repository.moderation().fetchBlockedMeIdsOnce() }.getOrDefault(emptySet()) }
+        }
+        viewModelScope.launch {
+            combine(
+                _selectedTab,
+                _cohortFilter,
+                _wilayaFilter,
+                _followingIds,
+                _feedLimit
+            ) { tab, cohort, wilaya, following, limit ->
+                when (tab) {
+                    FeedTab.PUBLIC -> FeedQueryKey.Cohort(
+                        cohortKey = AlgerianData.GENERAL_COHORT_KEY,
+                        limit = limit,
+                        errorLabel = "تعذر تحميل المنشورات العامة"
+                    )
+                    FeedTab.COHORT -> FeedQueryKey.Cohort(
+                        cohortKey = cohort,
+                        limit = limit,
+                        errorLabel = "تعذر تحميل المنشورات"
+                    )
+                    FeedTab.WILAYA -> FeedQueryKey.Wilaya(wilayaCode = wilaya, limit = limit)
+                    FeedTab.FOLLOWING -> FeedQueryKey.Following(followingIds = following, limit = limit)
                 }
-
-            FeedTab.COHORT -> repository.observeCohortPosts(cohort, limit)
-                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل المنشورات")))
-                }
-
-            FeedTab.WILAYA -> repository.observeWilayaPosts(wilaya, limit)
-                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل منشورات الولاية")))
-                }
-
-            FeedTab.FOLLOWING -> repository.observeFollowingPosts(following, limit)
-                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل منشورات المتابَعين")))
+            }
+                .distinctUntilChanged()
+                .collect { key ->
+                    if (loadedFeedKey != key || loadedFeedPosts.isEmpty()) {
+                        loadInitialFeedForKey(key, forceRefresh = false)
+                    }
                 }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
 
-    val reelsPostsState: StateFlow<UiState<List<Post>>> = repository.observeReelsPosts(20L)
-        .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(formatFirestoreUserMessage(firestoreError ?: error, "تعذر تحميل مقاطع الريلز")))
+    private fun currentFeedKey(): FeedQueryKey {
+        return when (_selectedTab.value) {
+            FeedTab.PUBLIC -> FeedQueryKey.Cohort(
+                cohortKey = AlgerianData.GENERAL_COHORT_KEY,
+                limit = _feedLimit.value,
+                errorLabel = "تعذر تحميل المنشورات العامة"
+            )
+            FeedTab.COHORT -> FeedQueryKey.Cohort(
+                cohortKey = _cohortFilter.value,
+                limit = _feedLimit.value,
+                errorLabel = "تعذر تحميل المنشورات"
+            )
+            FeedTab.WILAYA -> FeedQueryKey.Wilaya(wilayaCode = _wilayaFilter.value, limit = _feedLimit.value)
+            FeedTab.FOLLOWING -> FeedQueryKey.Following(followingIds = _followingIds.value, limit = _feedLimit.value)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
+
+    private fun loadInitialFeedForKey(key: FeedQueryKey, forceRefresh: Boolean) {
+        feedLoadJob?.cancel()
+        loadedFeedKey = key
+        feedLoadJob = viewModelScope.launch {
+            if (!forceRefresh && loadedFeedPosts.isEmpty()) {
+                _feedPostsState.value = UiState.Loading
+            }
+            val (tabName, cohort, wilaya, following) = when (key) {
+                is FeedQueryKey.Cohort -> Quad(
+                    if (key.cohortKey == AlgerianData.GENERAL_COHORT_KEY) "PUBLIC" else "COHORT",
+                    key.cohortKey,
+                    _wilayaFilter.value,
+                    emptySet()
+                )
+                is FeedQueryKey.Wilaya -> Quad("WILAYA", _cohortFilter.value, key.wilayaCode, emptySet())
+                is FeedQueryKey.Following -> Quad("FOLLOWING", _cohortFilter.value, _wilayaFilter.value, key.followingIds)
+            }
+            val errLabel = when (key) {
+                is FeedQueryKey.Cohort -> key.errorLabel
+                is FeedQueryKey.Wilaya -> "تعذر تحميل منشورات الولاية"
+                is FeedQueryKey.Following -> "تعذر تحميل منشورات المتابَعين"
+            }
+            val res = repository.fetchFeedPage(
+                tabKey = tabName,
+                cohortKey = cohort,
+                wilayaCode = wilaya,
+                followingIds = following,
+                pageSize = 10L,
+                cursorCreatedAt = null,
+                forceRefresh = forceRefresh
+            )
+            res.onSuccess { page ->
+                loadedFeedPosts = page.posts
+                feedCursorCreatedAt = page.lastGlobalCreatedAt
+                _hasMoreFeedPosts.value = page.hasMore
+                _feedPostsState.value = UiState.Success(page.posts)
+            }.onFailure { err ->
+                if (loadedFeedPosts.isEmpty()) {
+                    _feedPostsState.value = UiState.Error(formatFirestoreUserMessage(err, errLabel))
+                } else {
+                    _actionMessage.value = formatFirestoreUserMessage(err, errLabel)
+                }
+            }
+            _isRefreshingFeed.value = false
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    fun refreshFeed() {
+        if (_isRefreshingFeed.value) return
+        _isRefreshingFeed.value = true
+        loadInitialFeedForKey(currentFeedKey(), forceRefresh = true)
+    }
+
+    fun ensureReelsLoaded(forceRefresh: Boolean = false) {
+        if (!forceRefresh && reelsLoadedOnce && _reelsPostsState.value is UiState.Success) return
+        viewModelScope.launch {
+            if (!reelsLoadedOnce) {
+                _reelsPostsState.value = UiState.Loading
+            }
+            repository.fetchReelsPage(pageSize = 10L, forceRefresh = forceRefresh)
+                .onSuccess { reels ->
+                    reelsLoadedOnce = true
+                    _reelsPostsState.value = UiState.Success(reels)
+                }
+                .onFailure { err ->
+                    if (!reelsLoadedOnce) {
+                        _reelsPostsState.value = UiState.Error(
+                            formatFirestoreUserMessage(err, "تعذر تحميل مقاطع الريلز")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun ensureOwnPostsLoaded(forceRefresh: Boolean = false) {
+        if (!forceRefresh && ownPostsLoadedOnce) return
+        viewModelScope.launch {
+            repository.fetchUserPostsOnce(currentUserId, limitCount = 20L, forceRefresh = forceRefresh)
+                .onSuccess { posts ->
+                    ownPostsLoadedOnce = true
+                    _ownPostsState.value = posts
+                }
+        }
+    }
+
+    fun ensureFollowersLoaded(forceRefresh: Boolean = false) {
+        if (!forceRefresh && followersLoadedOnce) return
+        viewModelScope.launch {
+            runCatching { repository.moderation().fetchFollowerIdsOnce(forceRefresh = forceRefresh) }
+                .onSuccess {
+                    followersLoadedOnce = true
+                    _followerIds.value = it
+                }
+        }
+    }
+
+    private fun patchPostLocally(postId: String, transform: (Post) -> Post) {
+        if (loadedFeedPosts.any { it.id == postId }) {
+            loadedFeedPosts = loadedFeedPosts.map { if (it.id == postId) transform(it) else it }
+            if (_feedPostsState.value is UiState.Success) {
+                _feedPostsState.value = UiState.Success(loadedFeedPosts)
+            }
+        }
+        val reelsSuccess = _reelsPostsState.value as? UiState.Success
+        if (reelsSuccess != null && reelsSuccess.data.any { it.id == postId }) {
+            _reelsPostsState.value = UiState.Success(
+                reelsSuccess.data.map { if (it.id == postId) transform(it) else it }
+            )
+        }
+        if (_ownPostsState.value.any { it.id == postId }) {
+            _ownPostsState.value = _ownPostsState.value.map { if (it.id == postId) transform(it) else it }
+        }
+    }
+
+    private fun removePostLocally(postId: String) {
+        loadedFeedPosts = loadedFeedPosts.filterNot { it.id == postId }
+        if (_feedPostsState.value is UiState.Success) {
+            _feedPostsState.value = UiState.Success(loadedFeedPosts)
+        }
+        val reelsSuccess = _reelsPostsState.value as? UiState.Success
+        if (reelsSuccess != null) {
+            _reelsPostsState.value = UiState.Success(reelsSuccess.data.filterNot { it.id == postId })
+        }
+        _ownPostsState.value = _ownPostsState.value.filterNot { it.id == postId }
+    }
 
     private val _selectedPostForComments = MutableStateFlow<Post?>(null)
     val selectedPostForComments: StateFlow<Post?> = _selectedPostForComments.asStateFlow()
@@ -273,13 +368,48 @@ class FeedViewModel(
 
     fun selectTab(tab: FeedTab) {
         if (_selectedTab.value != tab) {
-            _feedLimit.value = 18L
+            _feedLimit.value = 12L
         }
         _selectedTab.value = tab
     }
 
     fun loadMorePosts() {
-        _feedLimit.value = (_feedLimit.value + 20L).coerceAtMost(200L)
+        val cursor = feedCursorCreatedAt ?: return
+        if (_isLoadingMoreFeed.value || !_hasMoreFeedPosts.value) return
+        val key = currentFeedKey()
+        if (key is FeedQueryKey.Following) return
+        viewModelScope.launch {
+            _isLoadingMoreFeed.value = true
+            val (tabName, cohort, wilaya) = when (key) {
+                is FeedQueryKey.Cohort -> Triple(
+                    if (key.cohortKey == AlgerianData.GENERAL_COHORT_KEY) "PUBLIC" else "COHORT",
+                    key.cohortKey,
+                    _wilayaFilter.value
+                )
+                is FeedQueryKey.Wilaya -> Triple("WILAYA", _cohortFilter.value, key.wilayaCode)
+                is FeedQueryKey.Following -> Triple("FOLLOWING", _cohortFilter.value, _wilayaFilter.value)
+            }
+            val res = repository.fetchFeedPage(
+                tabKey = tabName,
+                cohortKey = cohort,
+                wilayaCode = wilaya,
+                pageSize = 10L,
+                cursorCreatedAt = cursor,
+                forceRefresh = true
+            )
+            res.onSuccess { page ->
+                if (loadedFeedKey == key) {
+                    val merged = (loadedFeedPosts + page.posts).distinctBy { it.id }
+                    loadedFeedPosts = merged
+                    feedCursorCreatedAt = page.lastGlobalCreatedAt
+                    _hasMoreFeedPosts.value = page.hasMore
+                    _feedPostsState.value = UiState.Success(merged)
+                }
+            }.onFailure { err ->
+                _actionMessage.value = formatFirestoreUserMessage(err, "تعذر تحميل المزيد من المنشورات")
+            }
+            _isLoadingMoreFeed.value = false
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -291,7 +421,7 @@ class FeedViewModel(
     }
 
     fun selectTeacherCohortFilter(cohortKey: String) {
-        _feedLimit.value = 18L
+        _feedLimit.value = 12L
         _cohortFilter.value = cohortKey
     }
 
@@ -403,6 +533,13 @@ class FeedViewModel(
                         "تم نشر مشاركتك بنجاح"
                     }
                     onDone()
+                    loadInitialFeedForKey(currentFeedKey(), forceRefresh = true)
+                    if (reelPost || uploadedVideoUrl.isNotBlank()) {
+                        ensureReelsLoaded(forceRefresh = true)
+                    }
+                    if (ownPostsLoadedOnce) {
+                        ensureOwnPostsLoaded(forceRefresh = true)
+                    }
 
                     if (videoFile == null && imageBase64.isBlank() && imagesBase64.isEmpty()) {
                         val combinedText = listOf(title, content, pollQuestion, pollOptions.joinToString("\n"))
@@ -437,24 +574,48 @@ class FeedViewModel(
     }
 
     fun toggleLike(post: Post, actor: UserProfile) {
-        val currentlyLiked = post.id in likedPostIds.value
+        val currentlyLiked = post.id in _likedPostIds.value
+        val prevLikes = _likedPostIds.value
+        _likedPostIds.value = if (currentlyLiked) prevLikes - post.id else prevLikes + post.id
+        val delta = if (currentlyLiked) -1L else 1L
+        patchPostLocally(post.id) { it.copy(likesCount = (it.likesCount + delta).coerceAtLeast(0L)) }
         viewModelScope.launch {
             repository.toggleLike(post, actor, currentlyLiked)
-                .onFailure { _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تحديث الإعجاب") }
+                .onFailure {
+                    _likedPostIds.value = prevLikes
+                    patchPostLocally(post.id) { it.copy(likesCount = (it.likesCount - delta).coerceAtLeast(0L)) }
+                    _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تحديث الإعجاب")
+                }
         }
     }
 
     fun voteOnPoll(post: Post, optionIndex: Int) {
         val firstVote = currentUserId !in post.pollVotes.keys
+        val updatedVotes = post.pollVotes.toMutableMap().apply { put(currentUserId, optionIndex.toLong()) }
+        patchPostLocally(post.id) { it.copy(pollVotes = updatedVotes) }
         viewModelScope.launch {
             repository.voteOnPostPoll(post.id, optionIndex, awardPoints = firstVote)
-                .onFailure { _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تسجيل التصويت") }
+                .onFailure {
+                    patchPostLocally(post.id) { it.copy(pollVotes = post.pollVotes) }
+                    _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تسجيل التصويت")
+                }
         }
     }
 
-    fun recordPostView(postId: String) {
+    fun recordPostView(postId: String, prefs: SharedPreferences? = null) {
         if (postId.isBlank()) return
+        val prefKey = "viewed_posts_${FirestoreRepository.todayAlgeriaDateKey()}"
+        val persistedSet = prefs?.getStringSet(prefKey, null).orEmpty()
+        if (postId in persistedSet) {
+            viewedPostIdsInSession.add(postId)
+            return
+        }
         if (viewedPostIdsInSession.add(postId)) {
+            if (prefs != null) {
+                val updated = (persistedSet + postId).toList().takeLast(200).toSet()
+                prefs.edit().putStringSet(prefKey, updated).apply()
+            }
+            patchPostLocally(postId) { it.copy(viewsCount = it.viewsCount + 1L) }
             viewModelScope.launch {
                 repository.incrementPostView(postId)
             }
@@ -462,12 +623,15 @@ class FeedViewModel(
     }
 
     fun toggleBookmark(postId: String) {
-        val currentlyBookmarked = postId in bookmarkedPostIds.value
+        val currentlyBookmarked = postId in _bookmarkedPostIds.value
+        val prevBookmarks = _bookmarkedPostIds.value
+        _bookmarkedPostIds.value = if (currentlyBookmarked) prevBookmarks - postId else prevBookmarks + postId
         viewModelScope.launch {
             val res = repository.toggleBookmark(postId, currentlyBookmarked)
             res.onSuccess {
                 _actionMessage.value = if (currentlyBookmarked) "تمت الإزالة من المحفوظات" else "تم الحفظ في المحفوظات"
             }.onFailure {
+                _bookmarkedPostIds.value = prevBookmarks
                 _actionMessage.value = formatFirestoreUserMessage(it, "تعذر الحفظ")
             }
         }
@@ -500,6 +664,7 @@ class FeedViewModel(
             val res = repository.addComment(post, author, cleanText)
             _isSendingComment.value = false
             res.onSuccess { commentId ->
+                patchPostLocally(post.id) { it.copy(commentsCount = it.commentsCount + 1L) }
                 delay(300L)
                 launch {
                     val verdict = repository.moderation().moderateTextAsyncWithGemini(
@@ -509,6 +674,7 @@ class FeedViewModel(
                     )
                     if (!verdict.safe && !verdict.isServiceFailure) {
                         repository.deleteComment(post.id, commentId)
+                        patchPostLocally(post.id) { it.copy(commentsCount = (it.commentsCount - 1L).coerceAtLeast(0L)) }
                         val msg = "تم حذف التعليق تلقائياً لمخالفة المعايير: ${verdict.reason}"
                         _commentFeedbackMessage.value = msg
                         _actionMessage.value = msg
@@ -538,6 +704,15 @@ class FeedViewModel(
         viewModelScope.launch {
             repository.updatePost(postId, subjectTag, title, postType, content, cohortKey)
                 .onSuccess {
+                    patchPostLocally(postId) { p ->
+                        p.copy(
+                            subjectTag = subjectTag,
+                            title = title,
+                            postType = postType,
+                            content = content,
+                            cohortKey = cohortKey.ifBlank { p.cohortKey }
+                        )
+                    }
                     _actionMessage.value = "تم تعديل المنشور"
                     onDone()
                 }
@@ -550,36 +725,47 @@ class FeedViewModel(
     fun deletePost(postId: String) {
         viewModelScope.launch {
             repository.deletePost(postId)
-                .onSuccess { _actionMessage.value = "تم حذف المنشور" }
+                .onSuccess {
+                    removePostLocally(postId)
+                    _actionMessage.value = "تم حذف المنشور"
+                }
                 .onFailure { _actionMessage.value = formatFirestoreUserMessage(it, "تعذر حذف المنشور") }
         }
     }
 
     fun toggleFollow(actor: UserProfile, targetUid: String, onCompleted: () -> Unit = {}) {
-        if (targetUid in blockedByMeIds.value || targetUid in blockedMeIds.value) {
+        if (targetUid in _blockedByMeIds.value || targetUid in _blockedMeIds.value) {
             _actionMessage.value = "لا يمكن متابعة مستخدم محظور"
             return
         }
-        val isFollowing = targetUid in followingIds.value
+        val isFollowing = targetUid in _followingIds.value
+        val prevFollowing = _followingIds.value
+        _followingIds.value = if (isFollowing) prevFollowing - targetUid else prevFollowing + targetUid
         viewModelScope.launch {
             repository.toggleFollow(actor, targetUid, isFollowing)
                 .onSuccess { onCompleted() }
-                .onFailure { _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تحديث المتابعة") }
+                .onFailure {
+                    _followingIds.value = prevFollowing
+                    _actionMessage.value = formatFirestoreUserMessage(it, "تعذر تحديث المتابعة")
+                }
         }
     }
 
     fun toggleBlockUser(targetUid: String, targetName: String) {
-        val isBlocked = targetUid in blockedByMeIds.value
+        val isBlocked = targetUid in _blockedByMeIds.value
+        val prevBlocked = _blockedByMeIds.value
+        _blockedByMeIds.value = if (isBlocked) prevBlocked - targetUid else prevBlocked + targetUid
         viewModelScope.launch {
             val res = if (isBlocked) {
                 repository.moderation().unblockUser(targetUid)
             } else {
                 repository.moderation().blockUser(targetUid, targetName)
             }
-            _actionMessage.value = if (res.isSuccess) {
-                if (isBlocked) "تم إلغاء حظر $targetName" else "تم حظر $targetName بنجاح"
+            if (res.isSuccess) {
+                _actionMessage.value = if (isBlocked) "تم إلغاء حظر $targetName" else "تم حظر $targetName بنجاح"
             } else {
-                formatFirestoreUserMessage(res.exceptionOrNull(), "تعذر تحديث حالة الحظر")
+                _blockedByMeIds.value = prevBlocked
+                _actionMessage.value = formatFirestoreUserMessage(res.exceptionOrNull(), "تعذر تحديث حالة الحظر")
             }
         }
     }
@@ -617,14 +803,10 @@ class FeedViewModel(
         }
     }
 
-    fun observeUserPosts(uid: String) = repository.observeUserPosts(uid)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptyList())
-        }
+    fun observeUserPosts(uid: String) = flow {
+        val posts = repository.fetchUserPostsOnce(uid, limitCount = 20L).getOrDefault(emptyList())
+        emit(posts)
+    }
 
     suspend fun loadBookmarkedPosts(ids: Set<String>): List<Post> {
         return repository.fetchPostsByIds(ids.toList()).getOrDefault(emptyList())
@@ -642,10 +824,12 @@ class FeedViewModel(
         return repository.findUserByShortId(rawShortId).getOrNull()
     }
 
-    suspend fun loadFollowedUsersProfiles(ids: Set<String>): List<UserProfile> = coroutineScope {
-        ids.take(40).map { uid ->
-            async { repository.getUserProfile(uid).getOrNull() }
-        }.awaitAll().filterNotNull()
+    suspend fun loadFollowedUsersProfiles(ids: Set<String>): List<UserProfile> {
+        return repository.fetchUserProfilesBatched(ids.take(40))
+    }
+
+    suspend fun loadUserProfilesBatched(ids: List<String>): Map<String, UserProfile> {
+        return repository.fetchUserProfilesBatched(ids).associateBy { it.uid }
     }
 
     suspend fun loadPostLikers(postId: String): List<UserProfile> {
@@ -660,11 +844,3 @@ class FeedViewModel(
         return repository.fetchFollowingProfiles(targetUid).getOrDefault(emptyList())
     }
 }
-
-private data class Quintuple<A, B, C, D, E>(
-    val first: A,
-    val second: B,
-    val third: C,
-    val fourth: D,
-    val fifth: E
-)

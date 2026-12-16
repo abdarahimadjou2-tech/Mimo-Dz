@@ -202,7 +202,8 @@ fun AdminDashboardScreen(
     onOpenCohortChat: (String) -> Unit = {},
     onOpenTeacherGroup: (String, String) -> Unit = { _, _ -> },
     onOpenRoom: (String) -> Unit = {},
-    onOpenChallengeRoom: (String) -> Unit = {}
+    onOpenChallengeRoom: (String) -> Unit = {},
+    onActiveTabChanged: (String) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -267,6 +268,13 @@ fun AdminDashboardScreen(
         }
     }
     val safeSelectedTab = selectedTab.coerceIn(0, (adminTabs.size - 1).coerceAtLeast(0))
+    val activeTabKind = adminTabs.getOrNull(safeSelectedTab)?.kind
+
+    LaunchedEffect(activeTabKind) {
+        if (activeTabKind != null) {
+            onActiveTabChanged(activeTabKind.name)
+        }
+    }
 
     LaunchedEffect(adminMessage) {
         if (!adminMessage.isNullOrBlank()) {

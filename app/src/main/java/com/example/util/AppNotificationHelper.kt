@@ -1,26 +1,42 @@
 package com.example.util
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 
+data class NotificationLaunchTarget(
+    val type: String,
+    val referenceId: String,
+    val actorId: String
+)
+
 object AppNotificationHelper {
     private const val CHANNEL_ANNOUNCEMENTS = "mimo_dz_announcements"
-    private const val CHANNEL_ACTIVITY = "mimo_dz_activity"
+    private const val CHANNEL_ACTIVITY_LEGACY = "mimo_dz_activity"
+    private const val CHANNEL_ACTIVITY = "mimo_dz_activity_v2"
     const val CHANNEL_MESSAGES = "mimo_dz_messages"
     const val CHANNEL_UPLOADS = "mimo_dz_uploads"
     const val UPLOAD_PROGRESS_NOTIF_ID = 4401
     const val UPLOAD_DONE_NOTIF_ID = 4402
+
+    const val EXTRA_NOTIF_TYPE = "mimo_notif_type"
+    const val EXTRA_NOTIF_REF_ID = "mimo_notif_ref_id"
+    const val EXTRA_NOTIF_ACTOR_ID = "mimo_notif_actor_id"
+
     private const val PREFS_NAME = "mimo_dz_notif_prefs"
     private const val KEY_DELIVERED_IDS = "delivered_notif_ids"
 
@@ -35,10 +51,53 @@ object AppNotificationHelper {
         }
     }
 
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        return runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+        }.getOrDefault(true)
+    }
+
+    fun openBatteryOptimizationSettings(context: Context) {
+        val candidates = listOf(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            )
+        )
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val resolved = intent.resolveActivity(context.packageManager)
+            if (resolved != null) {
+                runCatching { context.startActivity(intent); return }
+            }
+        }
+    }
+
+    fun parseLaunchTarget(intent: Intent?): NotificationLaunchTarget? {
+        intent ?: return null
+        val type = intent.getStringExtra(EXTRA_NOTIF_TYPE)?.trim().orEmpty()
+        val refId = intent.getStringExtra(EXTRA_NOTIF_REF_ID)?.trim().orEmpty()
+        val actorId = intent.getStringExtra(EXTRA_NOTIF_ACTOR_ID)?.trim().orEmpty()
+        if (type.isBlank() && refId.isBlank() && actorId.isBlank()) return null
+        return NotificationLaunchTarget(type = type, referenceId = refId, actorId = actorId)
+    }
+
+    fun clearLaunchTarget(intent: Intent?) {
+        intent ?: return
+        intent.removeExtra(EXTRA_NOTIF_TYPE)
+        intent.removeExtra(EXTRA_NOTIF_REF_ID)
+        intent.removeExtra(EXTRA_NOTIF_ACTOR_ID)
+    }
+
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
+
+            // Remove old lower-importance activity channel if present
+            runCatching { manager.deleteNotificationChannel(CHANNEL_ACTIVITY_LEGACY) }
 
             val announcementsChannel = NotificationChannel(
                 CHANNEL_ANNOUNCEMENTS,
@@ -46,22 +105,31 @@ object AppNotificationHelper {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "التنبيهات الرسمية والبلاغات الموجهة من إدارة MIMO DZ"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                enableVibration(true)
+                enableLights(true)
             }
 
             val messagesChannel = NotificationChannel(
                 CHANNEL_MESSAGES,
-                "الرسائل المباشرة",
+                "الرسائل المباشرة والدردشات",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "تنبيهات الرسائل الواردة والدردشات الخاصة الفورية"
+                description = "تنبيهات الرسائل الواردة والدردشات العامة والخاصة الفورية"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                enableVibration(true)
+                enableLights(true)
             }
 
             val activityChannel = NotificationChannel(
                 CHANNEL_ACTIVITY,
-                "النشاط والتفاعلات",
-                NotificationManager.IMPORTANCE_DEFAULT
+                "النشاط والمنشورات والتفاعلات",
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "المنشورات الجديدة والمتابعات والإعجابات والتعليقات ودعوات المنافسات"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                enableVibration(true)
+                enableLights(true)
             }
 
             val uploadsChannel = NotificationChannel(
@@ -85,7 +153,10 @@ object AppNotificationHelper {
         title: String,
         body: String,
         isAnnouncement: Boolean,
-        channelOverride: String? = null
+        channelOverride: String? = null,
+        notifType: String = "",
+        referenceId: String = "",
+        actorId: String = ""
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -97,6 +168,9 @@ object AppNotificationHelper {
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (notifType.isNotBlank()) putExtra(EXTRA_NOTIF_TYPE, notifType)
+            if (referenceId.isNotBlank()) putExtra(EXTRA_NOTIF_REF_ID, referenceId)
+            if (actorId.isNotBlank()) putExtra(EXTRA_NOTIF_ACTOR_ID, actorId)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -106,10 +180,10 @@ object AppNotificationHelper {
         )
 
         val channelId = channelOverride ?: if (isAnnouncement) CHANNEL_ANNOUNCEMENTS else CHANNEL_ACTIVITY
-        val priority = if (isAnnouncement || channelId == CHANNEL_MESSAGES) {
-            NotificationCompat.PRIORITY_HIGH
-        } else {
-            NotificationCompat.PRIORITY_DEFAULT
+        val category = when (channelId) {
+            CHANNEL_MESSAGES -> NotificationCompat.CATEGORY_MESSAGE
+            CHANNEL_ANNOUNCEMENTS -> NotificationCompat.CATEGORY_STATUS
+            else -> NotificationCompat.CATEGORY_SOCIAL
         }
 
         val notification = NotificationCompat.Builder(context, channelId)
@@ -117,7 +191,10 @@ object AppNotificationHelper {
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(priority)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(category)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
@@ -144,7 +221,7 @@ object AppNotificationHelper {
         body: String,
         progressPct: Int,
         indeterminate: Boolean
-    ): android.app.Notification {
+    ): Notification {
         ensureChannels(context)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -191,6 +268,7 @@ object AppNotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setPriority(if (isError) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pendingIntent)
             .build()
 

@@ -13,6 +13,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -101,11 +102,18 @@ private object BlobChunkCache {
             }
 
             val snap = try {
-                Tasks.await(
-                    db.collection("video_blobs").document(blobId).get(),
-                    FETCH_TIMEOUT_SEC,
-                    TimeUnit.SECONDS
-                )
+                runCatching {
+                    Tasks.await(
+                        db.collection("video_blobs").document(blobId).get(Source.CACHE),
+                        4L,
+                        TimeUnit.SECONDS
+                    )
+                }.getOrNull()?.takeIf { it.exists() }
+                    ?: Tasks.await(
+                        db.collection("video_blobs").document(blobId).get(),
+                        FETCH_TIMEOUT_SEC,
+                        TimeUnit.SECONDS
+                    )
             } catch (ie: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw InterruptedIOException("Interrupted while loading reel metadata")
@@ -159,16 +167,15 @@ private object BlobChunkCache {
                 }
             }
 
+            val chunkDocRef = db.collection("video_blobs")
+                .document(blobId)
+                .collection("chunks")
+                .document(chunkIndex.toString())
             val snap = try {
-                Tasks.await(
-                    db.collection("video_blobs")
-                        .document(blobId)
-                        .collection("chunks")
-                        .document(chunkIndex.toString())
-                        .get(),
-                    FETCH_TIMEOUT_SEC,
-                    TimeUnit.SECONDS
-                )
+                runCatching {
+                    Tasks.await(chunkDocRef.get(Source.CACHE), 4L, TimeUnit.SECONDS)
+                }.getOrNull()?.takeIf { it.exists() }
+                    ?: Tasks.await(chunkDocRef.get(), FETCH_TIMEOUT_SEC, TimeUnit.SECONDS)
             } catch (ie: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw InterruptedIOException("Interrupted while loading reel chunk")
@@ -397,17 +404,29 @@ object FirestoreBlobPrefetcher {
         if (blobId.isBlank()) return@withContext
 
         runCatching {
-            val metaSnap = db.collection("video_blobs").document(blobId).get().await()
-            if (!metaSnap.exists()) return@runCatching
-            val totalChunks = (metaSnap.getLong("totalChunks") ?: 1L).toInt().coerceAtLeast(1)
-            val totalBytes = (metaSnap.getLong("totalBytes") ?: 0L).coerceAtLeast(0L)
-            val chunkSize = (metaSnap.getLong("chunkSize") ?: 480_000L).coerceAtLeast(1L)
-
             val dir = File(File(context.applicationContext.cacheDir, "reel_stream"), blobId).apply {
                 if (!exists()) mkdirs()
             }
-            if (totalBytes > 0L) {
-                File(dir, "meta.txt").writeText("$totalChunks,$totalBytes,$chunkSize")
+            val metaFile = File(dir, "meta.txt")
+            val cachedTotalChunks = if (metaFile.exists()) {
+                metaFile.readText().trim().split(",").getOrNull(0)?.toIntOrNull()?.takeIf { it > 0 }
+            } else null
+
+            val totalChunks = if (cachedTotalChunks != null) {
+                cachedTotalChunks
+            } else {
+                val docRef = db.collection("video_blobs").document(blobId)
+                val metaSnap = runCatching { docRef.get(Source.CACHE).await() }
+                    .getOrNull()?.takeIf { it.exists() }
+                    ?: docRef.get().await()
+                if (!metaSnap.exists()) return@runCatching
+                val tc = (metaSnap.getLong("totalChunks") ?: 1L).toInt().coerceAtLeast(1)
+                val totalBytes = (metaSnap.getLong("totalBytes") ?: 0L).coerceAtLeast(0L)
+                val chunkSize = (metaSnap.getLong("chunkSize") ?: 480_000L).coerceAtLeast(1L)
+                if (totalBytes > 0L) {
+                    metaFile.writeText("$tc,$totalBytes,$chunkSize")
+                }
+                tc
             }
 
             // Prefetch chunk 0 (start of video) + last chunk (MP4 moov atom if placed at EOF)

@@ -94,7 +94,8 @@ class SearchViewModel(
     private var livePublicRooms: List<PrivateRoom> = emptyList()
     private var blockedUidSet: Set<String> = emptySet()
     private var currentProfile: UserProfile? = null
-    private var hasLoadedInitialDirectory = false
+    private var lastDirectoryLoadedAtMs: Long = 0L
+    private var lastRemoteQueryKey: String = ""
 
     private var remoteSearchJob: Job? = null
 
@@ -122,23 +123,20 @@ class SearchViewModel(
 
     fun ensureDirectoryLoaded(profile: UserProfile, forceRefresh: Boolean = false) {
         currentProfile = profile
-        if (hasLoadedInitialDirectory && !forceRefresh) return
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh && lastDirectoryLoadedAtMs > 0L && (nowMs - lastDirectoryLoadedAtMs) < DIRECTORY_TTL_MS) {
+            return
+        }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isInitialLoading = true, errorMessage = null) }
-            val (result, scholarsResult) = coroutineScope {
-                val snapshotDef = async { repository.fetchDirectorySnapshot(profile.wilayaCode) }
-                val scholarsDef = async { repository.fetchTopScholarsLeaderboard(30L) }
-                snapshotDef.await() to scholarsDef.await()
-            }
-            scholarsResult.onSuccess { scholars ->
-                directoryScholars = scholars
-            }
+            val result = repository.fetchDirectorySnapshot(profile.wilayaCode, forceRefresh = forceRefresh)
             result.onSuccess { snapshot ->
-                hasLoadedInitialDirectory = true
+                lastDirectoryLoadedAtMs = System.currentTimeMillis()
                 directoryUsers = snapshot.users
                 directoryPosts = snapshot.posts
                 directoryPublicRooms = snapshot.publicRooms
+                directoryScholars = snapshot.users
                 _uiState.update { it.copy(isInitialLoading = false) }
                 recomputeResults()
             }.onFailure { err ->
@@ -160,15 +158,17 @@ class SearchViewModel(
 
         remoteSearchJob?.cancel()
         val trimmed = capped.trim()
-        if (trimmed.length >= 2) {
+        val normalizedKey = trimmed.lowercase()
+        if (trimmed.length >= 2 && normalizedKey != lastRemoteQueryKey) {
             remoteSearchJob = viewModelScope.launch {
                 _uiState.update { it.copy(isRemoteSearching = true) }
-                delay(260L)
+                delay(550L)
+                lastRemoteQueryKey = normalizedKey
                 coroutineScope {
                     val usersDef = async { repository.searchUsersLive(trimmed).getOrDefault(emptyList()) }
                     val matchedSubjects = findSubjectsMatchingQuery(trimmed).take(2)
                     val subjectPostsDefs = matchedSubjects.map { subj ->
-                        async { repository.searchPostsBySubject(subj, 40L).getOrDefault(emptyList()) }
+                        async { repository.searchPostsBySubject(subj, 20L).getOrDefault(emptyList()) }
                     }
 
                     val fetchedUsers = usersDef.await()
@@ -444,6 +444,7 @@ class SearchViewModel(
 
     companion object {
         private const val RECENT_KEY = "recent_queries_v1"
+        private const val DIRECTORY_TTL_MS = 300_000L
 
         fun normalizeForSearch(input: String): String {
             if (input.isBlank()) return ""

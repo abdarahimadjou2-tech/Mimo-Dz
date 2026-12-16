@@ -27,6 +27,8 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -95,19 +97,31 @@ class ModerationRepository(
         val fetchedAtMs: Long
     )
 
-    private val recentMessagesByUser = ConcurrentHashMap<String, ArrayDeque<String>>()
-    private val cachedWarningByUid = ConcurrentHashMap<String, CachedWarningEntry>()
-    private val verifiedDmPairs = ConcurrentHashMap<String, Long>()
-    private val lastSentAtByUid = ConcurrentHashMap<String, Long>()
-
-    @Volatile
-    private var cachedModerationConfig: ModerationConfig? = null
-
-    @Volatile
-    private var cachedModerationConfigAtMs: Long = 0L
+    private data class CachedSetEntry(
+        val values: Set<String>,
+        val fetchedAtMs: Long
+    )
 
     companion object {
         const val SLOW_MODE_COOLDOWN_MS = 3_000L
+        private const val WARNING_CACHE_TTL_MS = 600_000L
+        private const val MOD_CONFIG_CACHE_TTL_MS = 900_000L
+        private const val DM_PAIR_CACHE_TTL_MS = 180_000L
+        private const val USER_SET_CACHE_TTL_MS = 600_000L
+
+        private val recentMessagesByUser = ConcurrentHashMap<String, ArrayDeque<String>>()
+        private val cachedWarningByUid = ConcurrentHashMap<String, CachedWarningEntry>()
+        private val cachedFollowerIdsByUid = ConcurrentHashMap<String, CachedSetEntry>()
+        private val cachedBlockedByMeByUid = ConcurrentHashMap<String, CachedSetEntry>()
+        private val cachedBlockedMeByUid = ConcurrentHashMap<String, CachedSetEntry>()
+        private val verifiedDmPairs = ConcurrentHashMap<String, Long>()
+        private val lastSentAtByUid = ConcurrentHashMap<String, Long>()
+
+        @Volatile
+        private var cachedModerationConfig: ModerationConfig? = null
+
+        @Volatile
+        private var cachedModerationConfigAtMs: Long = 0L
     }
 
     private fun requireUserId(): String {
@@ -133,11 +147,99 @@ class ModerationRepository(
 
     // --- FOLLOWS (FOLLOWERS) & USER BLOCKING ---
 
-    fun observeFollowerIds(): Flow<Set<String>> = flow {
+    suspend fun fetchFollowerIdsOnce(
+        limitCount: Long = 250L,
+        forceRefresh: Boolean = false
+    ): Set<String> {
+        val uid = requireUserId()
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedFollowerIdsByUid[uid]?.let { cached ->
+                if ((nowMs - cached.fetchedAtMs) < USER_SET_CACHE_TTL_MS) {
+                    return cached.values
+                }
+            }
+        }
+        val query = db.collection("follows")
+            .whereEqualTo("targetId", uid)
+            .limit(limitCount.coerceIn(1L, 300L))
+        return runCatching {
+            val snap = query.get().await()
+            snap.documents.mapNotNull { it.getString("followerId") }.toSet().also { parsed ->
+                cachedFollowerIdsByUid[uid] = CachedSetEntry(parsed, nowMs)
+            }
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().documents
+                    .mapNotNull { it.getString("followerId") }.toSet()
+            }.getOrDefault(cachedFollowerIdsByUid[uid]?.values.orEmpty())
+        }
+    }
+
+    suspend fun fetchBlockedByMeIdsOnce(
+        limitCount: Long = 100L,
+        forceRefresh: Boolean = false
+    ): Set<String> {
+        val uid = requireUserId()
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedBlockedByMeByUid[uid]?.let { cached ->
+                if ((nowMs - cached.fetchedAtMs) < USER_SET_CACHE_TTL_MS) {
+                    return cached.values
+                }
+            }
+        }
+        val query = db.collection("blocked_users")
+            .whereEqualTo("blockerId", uid)
+            .limit(limitCount.coerceIn(1L, 150L))
+        return runCatching {
+            val snap = query.get().await()
+            snap.documents.mapNotNull { it.getString("blockedId") }.toSet().also { parsed ->
+                cachedBlockedByMeByUid[uid] = CachedSetEntry(parsed, nowMs)
+            }
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().documents
+                    .mapNotNull { it.getString("blockedId") }.toSet()
+            }.getOrDefault(cachedBlockedByMeByUid[uid]?.values.orEmpty())
+        }
+    }
+
+    suspend fun fetchBlockedMeIdsOnce(
+        limitCount: Long = 100L,
+        forceRefresh: Boolean = false
+    ): Set<String> {
+        val uid = requireUserId()
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedBlockedMeByUid[uid]?.let { cached ->
+                if ((nowMs - cached.fetchedAtMs) < USER_SET_CACHE_TTL_MS) {
+                    return cached.values
+                }
+            }
+        }
+        val query = db.collection("blocked_users")
+            .whereEqualTo("blockedId", uid)
+            .limit(limitCount.coerceIn(1L, 150L))
+        return runCatching {
+            val snap = query.get().await()
+            snap.documents.mapNotNull { it.getString("blockerId") }.toSet().also { parsed ->
+                cachedBlockedMeByUid[uid] = CachedSetEntry(parsed, nowMs)
+            }
+        }.getOrElse {
+            runCatching {
+                query.get(Source.CACHE).await().documents
+                    .mapNotNull { it.getString("blockerId") }.toSet()
+            }.getOrDefault(cachedBlockedMeByUid[uid]?.values.orEmpty())
+        }
+    }
+
+    fun observeFollowerIds(limitCount: Long = 250L): Flow<Set<String>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("follows")
                 .whereEqualTo("targetId", uid)
+                .limit(limitCount.coerceIn(1L, 300L))
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { it.getString("followerId") }.toSet()
@@ -146,11 +248,12 @@ class ModerationRepository(
         )
     }
 
-    fun observeBlockedByMeIds(): Flow<Set<String>> = flow {
+    fun observeBlockedByMeIds(limitCount: Long = 100L): Flow<Set<String>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("blocked_users")
                 .whereEqualTo("blockerId", uid)
+                .limit(limitCount.coerceIn(1L, 150L))
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { it.getString("blockedId") }.toSet()
@@ -159,11 +262,12 @@ class ModerationRepository(
         )
     }
 
-    fun observeBlockedMeIds(): Flow<Set<String>> = flow {
+    fun observeBlockedMeIds(limitCount: Long = 100L): Flow<Set<String>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("blocked_users")
                 .whereEqualTo("blockedId", uid)
+                .limit(limitCount.coerceIn(1L, 150L))
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { it.getString("blockerId") }.toSet()
@@ -210,6 +314,9 @@ class ModerationRepository(
             batch.commit().await()
             verifiedDmPairs.remove("${uid}_$targetUid")
             verifiedDmPairs.remove("${targetUid}_$uid")
+            cachedBlockedByMeByUid[uid]?.let { prev ->
+                cachedBlockedByMeByUid[uid] = CachedSetEntry(prev.values + targetUid, System.currentTimeMillis())
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -225,6 +332,9 @@ class ModerationRepository(
             val uid = requireUserId()
             val blockId = "${uid}_$targetUid"
             db.collection("blocked_users").document(blockId).delete().await()
+            cachedBlockedByMeByUid[uid]?.let { prev ->
+                cachedBlockedByMeByUid[uid] = CachedSetEntry(prev.values - targetUid, System.currentTimeMillis())
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -250,7 +360,7 @@ class ModerationRepository(
             val nowMs = System.currentTimeMillis()
             val pairKey = "${uid}_$peerUid"
             val cachedAt = verifiedDmPairs[pairKey]
-            if (cachedAt != null && (nowMs - cachedAt) < 30_000L) {
+            if (cachedAt != null && (nowMs - cachedAt) < DM_PAIR_CACHE_TTL_MS) {
                 return Result.success(Unit)
             }
             val (bA, bB, f1, f2) = coroutineScope {
@@ -282,6 +392,39 @@ class ModerationRepository(
     }
 
     // --- WARNINGS, PENALTIES & APPEALS ---
+
+    suspend fun fetchMyWarningStatusOnce(forceRefresh: Boolean = false): UserWarningStatus? {
+        val uid = requireUserId()
+        val nowMs = System.currentTimeMillis()
+        val cached = cachedWarningByUid[uid]
+        if (!forceRefresh && cached != null && (nowMs - cached.fetchedAtMs) < WARNING_CACHE_TTL_MS) {
+            return cached.status
+        }
+        val docRef = db.collection("user_warnings").document(uid)
+        return try {
+            val snap = docRef.get().await()
+            val status = if (snap.exists()) {
+                snap.toObject(
+                    UserWarningStatus::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } else null
+            cachedWarningByUid[uid] = CachedWarningEntry(status, nowMs)
+            status
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            runCatching {
+                val snap = docRef.get(Source.CACHE).await()
+                if (snap.exists()) {
+                    snap.toObject(
+                        UserWarningStatus::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else null
+            }.getOrDefault(cached?.status)
+        }
+    }
 
     fun observeMyWarningStatus(): Flow<UserWarningStatus?> = flow {
         val uid = requireUserId()
@@ -329,11 +472,14 @@ class ModerationRepository(
     suspend fun getModerationConfigOnce(): ModerationConfig {
         val nowMs = System.currentTimeMillis()
         val cached = cachedModerationConfig
-        if (cached != null && (nowMs - cachedModerationConfigAtMs) < 60_000L) {
+        if (cached != null && (nowMs - cachedModerationConfigAtMs) < MOD_CONFIG_CACHE_TTL_MS) {
             return cached
         }
+        val docRef = db.collection("app_config").document("moderation_config")
         return try {
-            val snap = db.collection("app_config").document("moderation_config").get().await()
+            val snap = runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
+                ?.takeIf { it.exists() }
+                ?: docRef.get().await()
             val loaded = if (snap.exists()) {
                 snap.toObject(
                     ModerationConfig::class.java,
@@ -412,19 +558,19 @@ class ModerationRepository(
         val uid = requireUserId()
         val nowMs = System.currentTimeMillis()
 
-        // 1 & 2. التحقق السريع المتوازي من العقوبات النشطة وقائمة الكلمات الممنوعة (من الذاكرة المؤقتة أو القاعدة بالتوازي)
+        // 1 & 2. التحقق السريع المتوازي من العقوبات النشطة وقائمة الكلمات الممنوعة (من الذاكرة المؤقتة المشتركة)
         val cachedEntry = cachedWarningByUid[uid]
-        val hasFreshWarning = cachedEntry != null && (nowMs - cachedEntry.fetchedAtMs) < 30_000L
+        val hasFreshWarning = cachedEntry != null && (nowMs - cachedEntry.fetchedAtMs) < WARNING_CACHE_TTL_MS
         val cachedConfigSnapshot = cachedModerationConfig
-        val hasFreshConfig = cachedConfigSnapshot != null && (nowMs - cachedModerationConfigAtMs) < 60_000L
+        val hasFreshConfig = cachedConfigSnapshot != null && (nowMs - cachedModerationConfigAtMs) < MOD_CONFIG_CACHE_TTL_MS
 
-        val (existingWarning, config) = if (hasFreshWarning && hasFreshConfig) {
-            cachedEntry!!.status to cachedConfigSnapshot!!
+        val (existingWarning, config) = if (cachedEntry != null && hasFreshWarning && cachedConfigSnapshot != null && hasFreshConfig) {
+            cachedEntry.status to cachedConfigSnapshot
         } else {
             coroutineScope {
                 val warningDef = async {
-                    if (hasFreshWarning) {
-                        cachedEntry!!.status
+                    if (cachedEntry != null && hasFreshWarning) {
+                        cachedEntry.status
                     } else {
                         try {
                             db.collection("user_warnings").document(uid).get().await().toObject(
@@ -441,8 +587,8 @@ class ModerationRepository(
                     }
                 }
                 val configDef = async {
-                    if (hasFreshConfig) {
-                        cachedConfigSnapshot!!
+                    if (cachedConfigSnapshot != null && hasFreshConfig) {
+                        cachedConfigSnapshot
                     } else {
                         getModerationConfigOnce()
                     }
@@ -996,11 +1142,12 @@ class ModerationRepository(
 
     // --- ADMIN MODERATION CENTER ---
 
-    fun observeAllModerationLogs(limitCount: Long = 60L): Flow<List<ModerationLogEntry>> = flow {
+    fun observeAllModerationLogs(limitCount: Long = 30L): Flow<List<ModerationLogEntry>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("moderation_logs")
-                .limit(limitCount)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(1L, 60L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -1012,11 +1159,11 @@ class ModerationRepository(
         )
     }
 
-    fun observeModerationQueue(limitCount: Long = 40L): Flow<List<ModerationQueueItem>> = flow {
+    fun observeModerationQueue(limitCount: Long = 30L): Flow<List<ModerationQueueItem>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("moderation_queue")
-                .limit(limitCount)
+                .limit(limitCount.coerceIn(1L, 60L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -1028,11 +1175,11 @@ class ModerationRepository(
         )
     }
 
-    fun observeAllUserWarnings(limitCount: Long = 50L): Flow<List<UserWarningStatus>> = flow {
+    fun observeAllUserWarnings(limitCount: Long = 30L): Flow<List<UserWarningStatus>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("user_warnings")
-                .limit(limitCount)
+                .limit(limitCount.coerceIn(1L, 60L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(

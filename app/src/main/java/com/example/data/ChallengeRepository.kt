@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 class ChallengeRepository(
@@ -38,6 +39,10 @@ class ChallengeRepository(
     private val moderationRepo: ModerationRepository,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    companion object {
+        private val lastSpeakerStateByRoom = ConcurrentHashMap<String, Pair<String, Long>>()
+    }
+
     fun moderation(): ModerationRepository = moderationRepo
     private fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -66,7 +71,7 @@ class ChallengeRepository(
             db.collection("challenge_rooms")
                 .whereArrayContains("speakerIds", uid)
                 .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .limit(25)
+                .limit(15)
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull {
@@ -83,7 +88,7 @@ class ChallengeRepository(
             db.collection("challenge_rooms")
                 .whereEqualTo("publicInvite", true)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(30)
+                .limit(15)
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull {
@@ -94,11 +99,11 @@ class ChallengeRepository(
         )
     }
 
-    fun observeAllChallengeRoomsAdmin(limitCount: Long = 30L): Flow<List<ChallengeRoom>> = flow {
+    fun observeAllChallengeRoomsAdmin(limitCount: Long = 20L): Flow<List<ChallengeRoom>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("challenge_rooms")
-                .limit(limitCount.coerceIn(1L, 80L))
+                .limit(limitCount.coerceIn(1L, 50L))
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull {
@@ -123,14 +128,14 @@ class ChallengeRepository(
         )
     }
 
-    fun observeChallengeMessages(roomId: String, limitCount: Long = 80L): Flow<List<ChallengeMessage>> = flow {
+    fun observeChallengeMessages(roomId: String, limitCount: Long = 35L): Flow<List<ChallengeMessage>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("challenge_rooms")
                 .document(roomId)
                 .collection("messages")
                 .orderBy("createdAt", Query.Direction.ASCENDING)
-                .limitToLast(limitCount)
+                .limitToLast(limitCount.coerceIn(1L, 80L))
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull {
@@ -219,7 +224,7 @@ class ChallengeRepository(
             val roomPayload = hashMapOf<String, Any>(
                 "hostId" to uid,
                 "hostName" to host.fullName.ifBlank { "تلميذ MIMO" },
-                "hostAvatarBase64" to host.avatarBase64.take(160_000),
+                "hostAvatarBase64" to host.avatarBase64.take(24_000),
                 "hostVerifiedTeacher" to host.verifiedTeacher,
                 "title" to cleanTitle,
                 "subject" to cleanSubject,
@@ -304,7 +309,7 @@ class ChallengeRepository(
                     id = roomId,
                     hostId = uid,
                     hostName = host.fullName.ifBlank { "تلميذ MIMO" },
-                    hostAvatarBase64 = host.avatarBase64.take(160_000),
+                    hostAvatarBase64 = host.avatarBase64.take(24_000),
                     hostVerifiedTeacher = host.verifiedTeacher,
                     title = cleanTitle,
                     subject = cleanSubject,
@@ -341,7 +346,7 @@ class ChallengeRepository(
         runCatching {
             val snap = db.collection("users")
                 .orderBy("lastActiveAtMs", Query.Direction.DESCENDING)
-                .limit(24)
+                .limit(10)
                 .get()
                 .await()
 
@@ -349,7 +354,7 @@ class ChallengeRepository(
                 .mapNotNull { it.getString("uid") }
                 .filter { it.isNotBlank() && it != host.uid && !it.startsWith("dz_comm_") }
                 .distinct()
-                .take(12)
+                .take(8)
 
             if (targets.isEmpty()) return
 
@@ -368,7 +373,7 @@ class ChallengeRepository(
                     "read" to false,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
-                if (host.avatarBase64.isNotBlank() && host.avatarBase64.length <= 160_000) {
+                if (host.avatarBase64.isNotBlank() && host.avatarBase64.length <= 24_000) {
                     payload["actorAvatarBase64"] = host.avatarBase64
                 }
                 batch.set(notifRef, payload)
@@ -881,17 +886,28 @@ class ChallengeRepository(
     }
 
     suspend fun updateActiveSpeaker(roomId: String, speaking: Boolean, speakerName: String) {
+        if (roomId.isBlank()) return
         runCatching {
             val uid = auth.currentUser?.uid ?: return
+            val targetUid = if (speaking) uid else ""
+            val prev = lastSpeakerStateByRoom[roomId]
+            val nowMs = System.currentTimeMillis()
+            if (prev != null && prev.first == targetUid && (nowMs - prev.second) < 60_000L) {
+                return
+            }
+            if (!speaking && prev == null) {
+                return
+            }
             db.collection("challenge_rooms").document(roomId)
                 .update(
                     mapOf(
-                        "activeSpeakerUid" to if (speaking) uid else "",
+                        "activeSpeakerUid" to targetUid,
                         "activeSpeakerName" to if (speaking) speakerName.take(90) else "",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
                 .await()
+            lastSpeakerStateByRoom[roomId] = targetUid to nowMs
         }
     }
 
