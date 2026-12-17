@@ -73,10 +73,8 @@ jobs:
           else
             echo "HAS_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
           fi
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            if [ ! -f app/google-services.json ] || printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"com.mimodz.app"'; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            fi
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
           if [ ! -f app/google-services.json ]; then
             echo "::error::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON in GitHub Secrets or commit app/google-services.json."
@@ -189,6 +187,12 @@ jobs:
             export STORE_PASSWORD=$(printf '%s' "$RAW_STORE_PASSWORD" | tr -d '\r\n')
             export KEY_PASSWORD=$(printf '%s' "$RAW_KEY_PASSWORD" | tr -d '\r\n')
           fi
+          DEBUG_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/ {print $2; exit}')
+          echo "DEBUG_SHA1=$DEBUG_SHA1" >> "$GITHUB_ENV"
+          if [ -f my-upload-key.jks ] && [ -n "${STORE_PASSWORD:-}" ]; then
+            RELEASE_SHA1=$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload 2>/dev/null | awk '/SHA1:/ {print $2; exit}')
+            echo "RELEASE_SHA1=$RELEASE_SHA1" >> "$GITHUB_ENV"
+          fi
           if [ -x ./gradlew ]; then
             ./gradlew signingReport --no-daemon
           else
@@ -214,7 +218,7 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Build Release AAB (If Signing Secrets Configured)
+      - name: Build Release AAB & Release APK (If Signing Secrets Configured)
         if: env.HAS_RELEASE_SIGNING == 'true'
         env:
           RAW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -222,7 +226,7 @@ jobs:
         run: |
           export STORE_PASSWORD=$(printf '%s' "$RAW_STORE_PASSWORD" | tr -d '\r\n')
           export KEY_PASSWORD=$(printf '%s' "$RAW_KEY_PASSWORD" | tr -d '\r\n')
-          gradle bundleRelease --no-daemon
+          gradle bundleRelease assembleRelease --no-daemon
 
       - name: Clean Up Previous Workflow Artifacts
         continue-on-error: true
@@ -311,6 +315,7 @@ jobs:
           existing_assets = {a["name"]: a["id"] for a in release.get("assets", [])}
           files_to_upload = [
               ("app-release.aab", Path("app/build/outputs/bundle/release/app-release.aab")),
+              ("app-release.apk", Path("app/build/outputs/apk/release/app-release.apk")),
               ("app-debug.apk", Path("app/build/outputs/apk/debug/app-debug.apk")),
           ]
 
@@ -366,9 +371,11 @@ jobs:
         if: always()
         run: |
           if [ "${{ env.HAS_RELEASE_SIGNING }}" = "true" ]; then
-            echo "## MIMO DZ Signed Release AAB Ready" >> "$GITHUB_STEP_SUMMARY"
-            echo "Download **app-release.aab** directly from **Releases**: ${{ env.RELEASE_PAGE_URL }} (or from **MIMO-DZ-RELEASE-AAB** artifact if quota is available)." >> "$GITHUB_STEP_SUMMARY"
+            echo "## MIMO DZ Signed Release AAB & APK Ready" >> "$GITHUB_STEP_SUMMARY"
+            echo "Download **app-release.aab** (Play Console) and **app-release.apk** / **app-debug.apk** directly from **Releases**: ${{ env.RELEASE_PAGE_URL }}" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Release Upload SHA-1: \`${{ env.RELEASE_SHA1 }}\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Debug SHA-1: \`${{ env.DEBUG_SHA1 }}\`" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "## Missing Release Signing Secrets" >> "$GITHUB_STEP_SUMMARY"
-            echo "Only debug APK was built (available in **Releases**: ${{ env.RELEASE_PAGE_URL }}). To generate **app-release.aab** for Google Play Console, add repository secrets: \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "Only debug APK was built (available in **Releases**: ${{ env.RELEASE_PAGE_URL }}). Debug SHA-1: \`${{ env.DEBUG_SHA1 }}\`" >> "$GITHUB_STEP_SUMMARY"
           fi

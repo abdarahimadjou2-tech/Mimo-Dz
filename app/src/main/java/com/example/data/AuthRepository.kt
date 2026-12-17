@@ -124,15 +124,14 @@ object AuthRepository {
                 IllegalStateException("إعدادات تسجيل الدخول عبر Google غير مكتملة")
             )
 
+        val credContext = activityContext.findActivity() ?: activityContext
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
             .build()
 
-        return try {
-            val credContext = activityContext.findActivity() ?: activityContext
-            val credential = credentialManager.getCredential(credContext, request).credential
-            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        suspend fun signInWithCredential(credential: androidx.credentials.Credential): Result<FirebaseUser> {
+            return if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 val authResult = Firebase.auth
                     .signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
@@ -143,9 +142,38 @@ object AuthRepository {
             } else {
                 Result.failure(IllegalStateException("نوع بيانات الاعتماد غير مدعوم"))
             }
+        }
+
+        return try {
+            val credential = credentialManager.getCredential(credContext, request).credential
+            signInWithCredential(credential)
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            Result.failure(e)
+            val detail = e.errorMessage?.toString().orEmpty()
+            val isExplicitUserCancel =
+                detail.contains("cancelled by the user", ignoreCase = true) ||
+                    detail.contains("canceled by the user", ignoreCase = true)
+            if (isExplicitUserCancel) {
+                Log.w(TAG, "Google Sign-In cancelled by user: $detail", e)
+                return Result.failure(e)
+            }
+            // Fallback to GetGoogleIdOption when Play Services bottom sheet throws [16] Account reauth failed
+            try {
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                val credential = credentialManager.getCredential(credContext, fallbackRequest).credential
+                signInWithCredential(credential)
+            } catch (fallbackErr: CancellationException) {
+                throw fallbackErr
+            } catch (fallbackErr: Exception) {
+                Log.w(TAG, "Google Sign-In fallback also failed: ${fallbackErr.message}", fallbackErr)
+                Result.failure(e)
+            }
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google account available on device: ${e.message}", e)
             Result.failure(

@@ -109,14 +109,15 @@ fun LoginScreen(
             }.onFailure { err ->
                 errorMessage = if (err is GetCredentialCancellationException) {
                     val detail = err.errorMessage?.toString()?.trim().orEmpty()
-                    if (
+                    when {
+                        detail.contains("reauth", ignoreCase = true) || detail.contains("[16]") ->
+                            "تعذر التحقق من حساب Google ($detail). امسح كاش خدمات Google Play أو تأكد من تسجيل بصمة التوقيع SHA-1 في Firebase."
                         detail.isNotBlank() &&
-                        !detail.contains("cancelled by the user", ignoreCase = true) &&
-                        !detail.contains("canceled by the user", ignoreCase = true)
-                    ) {
-                        "تم إلغاء نافذة تسجيل الدخول ($detail)"
-                    } else {
-                        "تم إلغاء نافذة تسجيل الدخول. يرجى اختيار حساب Google للمتابعة."
+                            !detail.contains("cancelled by the user", ignoreCase = true) &&
+                            !detail.contains("canceled by the user", ignoreCase = true) ->
+                            "تم إلغاء نافذة تسجيل الدخول ($detail)"
+                        else ->
+                            "تم إلغاء نافذة تسجيل الدخول. يرجى اختيار حساب Google للمتابعة."
                     }
                 } else {
                     err.localizedMessage ?: "تعذر تسجيل الدخول عبر Google"
