@@ -73,8 +73,11 @@ import com.example.model.Post
 import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.teacher.BacMathCurriculum
+import com.example.teacher.MathMascotMood
 import com.example.ui.components.AdMobNativeAdCard
 import com.example.ui.components.SponsoredNativeAdCard
+import com.example.ui.screens.mimo_teacher.MimoTeacherMascot
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.InputBackground
@@ -135,7 +138,8 @@ fun FeedScreen(
     onVotePoll: (Post, Int) -> Unit = { _, _ -> },
     onOpenChallengesHub: () -> Unit = {},
     onOpenStudyFocus: () -> Unit = {},
-    isStudyFocusActive: Boolean = false
+    isStudyFocusActive: Boolean = false,
+    onOpenMimoTeacher: () -> Unit = {}
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
@@ -271,6 +275,78 @@ fun FeedScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MutedSlate
                         )
+                    }
+                }
+            }
+
+            // Featured "المعلم MIMO" Interactive BAC Math Banner
+            item(key = "mimo_teacher_banner", contentType = "banner") {
+                val mimoStats = remember { BacMathCurriculum.totalGlobalStats() }
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenMimoTeacher)
+                        .testTag("open_mimo_teacher_banner"),
+                    shape = RoundedCornerShape(18.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(RoyalBlueDark, RoyalBlue, Color(0xFF7C3AED))
+                                )
+                            )
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            MimoTeacherMascot(mood = MathMascotMood.CELEBRATING, size = 54.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "المعلم MIMO • رياضيات + تاريخ وجغرافيا",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color.White
+                                    )
+                                    Surface(
+                                        color = Color(0xFFFBBF24),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "جديد",
+                                            color = Color(0xFF0F172A),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${mimoStats.unitCount} وحدة • ${mimoStats.exerciseCount} تمريناً • ${mimoStats.quizCount} كويز + مختبر تفاعلي",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.92f)
+                                )
+                            }
+                            Surface(
+                                color = Color.White,
+                                shape = RoundedCornerShape(20.dp)
+                            ) {
+                                Text(
+                                    text = "ابدأ",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = RoyalBlue,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -620,15 +696,6 @@ fun FeedScreen(
                             modifier = Modifier
                                 .size(26.dp)
                                 .clickable(onClick = onOpenCreatePost)
-                        )
-                        Icon(
-                            imageVector = Icons.Filled.VideoCall,
-                            contentDescription = "رفع فيديو أو ريلز",
-                            tint = RoyalBlue,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clickable(onClick = onOpenCreateReel)
-                                .testTag("quick_post_video_button")
                         )
                     }
                 }

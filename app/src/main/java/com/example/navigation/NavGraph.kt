@@ -140,6 +140,7 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RoomDetailScreen
 import com.example.ui.screens.StudyFocusScreen
 import com.example.ui.screens.TeacherGroupChatScreen
+import com.example.ui.screens.mimo_teacher.MimoTeacherScreen
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
@@ -181,6 +182,7 @@ const val ROUTE_PEER_PROFILE = "peer_profile/{userId}"
 const val ROUTE_ADMIN = "admin_dashboard"
 const val ROUTE_ABOUT_PRIVACY = "about_privacy/{tab}"
 const val ROUTE_STUDY_FOCUS = "study_focus"
+const val ROUTE_MIMO_TEACHER = "mimo_teacher"
 
 private data class PendingReportTarget(
     val targetType: ReportTargetType,
@@ -862,6 +864,8 @@ private fun MainNavHost(
     }
 
     var selectedBottomTab by remember { mutableStateOf(MainBottomTab.HOME) }
+    var communitySubTabIndex by remember { mutableIntStateOf(0) }
+    var showNotificationsSheetExternal by remember { mutableStateOf(false) }
     val studyFocusState by StudyFocusManager.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         StudyFocusManager.refreshFromPrefs(context)
@@ -892,7 +896,8 @@ private fun MainNavHost(
                     roomsChatVm.openRoom(target.referenceId)
                     navController.navigate("room_detail/${target.referenceId}")
                 } else {
-                    selectedBottomTab = MainBottomTab.ROOMS
+                    communitySubTabIndex = 1
+                    selectedBottomTab = MainBottomTab.COMMUNITY
                 }
             }
             "CHALLENGE_INVITE" -> {
@@ -900,18 +905,19 @@ private fun MainNavHost(
                     challengeVm.openChallenge(target.referenceId)
                     navController.navigate("challenge_detail/${target.referenceId}")
                 } else {
-                    selectedBottomTab = MainBottomTab.ROOMS
+                    communitySubTabIndex = 1
+                    selectedBottomTab = MainBottomTab.COMMUNITY
                 }
             }
             "FOLLOW" -> {
                 if (target.actorId.isNotBlank() && target.actorId != currentUser.uid) {
                     navController.navigate("peer_profile/${target.actorId}")
                 } else {
-                    selectedBottomTab = MainBottomTab.NOTIFICATIONS
+                    showNotificationsSheetExternal = true
                 }
             }
             "ANNOUNCEMENT" -> {
-                selectedBottomTab = MainBottomTab.NOTIFICATIONS
+                showNotificationsSheetExternal = true
             }
             "STUDY_FOCUS_DONE" -> {
                 navController.navigate(ROUTE_STUDY_FOCUS)
@@ -926,7 +932,6 @@ private fun MainNavHost(
     var selectedRoomsSectionIndex by remember { mutableIntStateOf(0) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
     var createPostAsReelMode by remember { mutableStateOf(false) }
-    var focusedReelPostId by remember { mutableStateOf<String?>(null) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
     var pendingReport by remember { mutableStateOf<PendingReportTarget?>(null) }
     var showAppealDialog by remember { mutableStateOf(false) }
@@ -964,19 +969,12 @@ private fun MainNavHost(
 
     LaunchedEffect(selectedBottomTab) {
         when (selectedBottomTab) {
-            MainBottomTab.REELS -> feedVm.ensureReelsLoaded()
             MainBottomTab.PROFILE -> {
                 feedVm.ensureOwnPostsLoaded()
                 feedVm.ensureFollowersLoaded()
             }
             else -> Unit
         }
-    }
-
-    val reelsState by if (selectedBottomTab == MainBottomTab.REELS) {
-        feedVm.reelsPostsState.collectAsStateWithLifecycle()
-    } else {
-        remember { mutableStateOf<UiState<List<Post>>>(UiState.Loading) }
     }
     val likedPostIds by feedVm.likedPostIds.collectAsStateWithLifecycle()
     val bookmarkedPostIds by feedVm.bookmarkedPostIds.collectAsStateWithLifecycle()
@@ -1009,7 +1007,7 @@ private fun MainNavHost(
         }
     }
 
-    val shouldLoadMyRooms = selectedBottomTab == MainBottomTab.ROOMS ||
+    val shouldLoadMyRooms = selectedBottomTab == MainBottomTab.COMMUNITY ||
         activeRoute == ROUTE_SEARCH ||
         activeRoute == ROUTE_CHAT_INBOX ||
         activeRoute?.startsWith("room_detail") == true
@@ -1018,19 +1016,19 @@ private fun MainNavHost(
     } else {
         remember { mutableStateOf<UiState<List<PrivateRoom>>>(UiState.Success(emptyList())) }
     }
-    val shouldLoadPublicRooms = selectedBottomTab == MainBottomTab.ROOMS || activeRoute == ROUTE_SEARCH
+    val shouldLoadPublicRooms = selectedBottomTab == MainBottomTab.COMMUNITY || activeRoute == ROUTE_SEARCH
     val publicRoomsState by if (shouldLoadPublicRooms) {
         roomsChatVm.publicRoomsState.collectAsStateWithLifecycle()
     } else {
         remember { mutableStateOf<UiState<List<PrivateRoom>>>(UiState.Success(emptyList())) }
     }
     val conversationsState by roomsChatVm.conversationsState.collectAsStateWithLifecycle()
-    val myChallengesState by if (selectedBottomTab == MainBottomTab.ROOMS) {
+    val myChallengesState by if (selectedBottomTab == MainBottomTab.COMMUNITY) {
         challengeVm.myChallengesState.collectAsStateWithLifecycle()
     } else {
         remember { mutableStateOf<UiState<List<ChallengeRoom>>>(UiState.Success(emptyList())) }
     }
-    val publicChallengesState by if (selectedBottomTab == MainBottomTab.ROOMS) {
+    val publicChallengesState by if (selectedBottomTab == MainBottomTab.COMMUNITY) {
         challengeVm.publicChallengesState.collectAsStateWithLifecycle()
     } else {
         remember { mutableStateOf<UiState<List<ChallengeRoom>>>(UiState.Success(emptyList())) }
@@ -1332,9 +1330,6 @@ private fun MainNavHost(
                 selectedBottomTab = selectedBottomTab,
                 onSelectBottomTab = { tab ->
                     if (tab != selectedBottomTab) {
-                        if (tab == MainBottomTab.REELS) {
-                            focusedReelPostId = null
-                        }
                         selectedBottomTab = tab
                         maybeTriggerInterstitial()
                     }
@@ -1479,17 +1474,10 @@ private fun MainNavHost(
                         }
                         NotificationType.LIKE.name, NotificationType.COMMENT.name, NotificationType.NEW_POST.name -> {
                             val postId = notif.referenceId
-                            val allLoadedPosts = (feedState as? UiState.Success)?.data.orEmpty() +
-                                (reelsState as? UiState.Success)?.data.orEmpty() +
-                                ownPosts
+                            val allLoadedPosts = (feedState as? UiState.Success)?.data.orEmpty() + ownPosts
                             val matchedPost = allLoadedPosts.firstOrNull { it.id == postId }
                             if (matchedPost != null) {
-                                if (matchedPost.isReelVideo()) {
-                                    focusedReelPostId = matchedPost.id
-                                    selectedBottomTab = MainBottomTab.REELS
-                                } else {
-                                    feedVm.openComments(matchedPost)
-                                }
+                                feedVm.openComments(matchedPost)
                             } else if (notif.actorId.isNotBlank() && notif.actorId != currentUser.uid) {
                                 navController.navigate("peer_profile/${notif.actorId}")
                             }
@@ -1550,23 +1538,7 @@ private fun MainNavHost(
                 admobNativeEnabled = adSettings.admobEnabled && adSettings.admobNativeEnabled,
                 admobNativeUnitId = adSettings.effectiveNativeUnitId(),
                 firestoreDb = feedVm.firestoreDb(),
-                reelsState = reelsState,
                 followingIds = followingIds,
-                focusedReelPostId = focusedReelPostId,
-                onConsumeFocusedReelPostId = { focusedReelPostId = null },
-                onOpenUploadReel = {
-                    createPostAsReelMode = true
-                    showCreatePostSheet = true
-                },
-                onOpenVideoInReels = { post ->
-                    focusedReelPostId = post.id
-                    selectedBottomTab = MainBottomTab.REELS
-                },
-                onDoubleTapLikeReel = { post ->
-                    if (post.id !in likedPostIds) {
-                        feedVm.toggleLike(post, currentUser)
-                    }
-                },
                 onToggleFollow = { targetUid -> feedVm.toggleFollow(currentUser, targetUid) },
                 onShowLikersClick = { post -> userListMode = UserListSheetMode.Likers(post) },
                 onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) },
@@ -1575,10 +1547,15 @@ private fun MainNavHost(
                 onDismissUploadStatus = { MediaUploadCoordinator.dismissStatus() },
                 roomsSectionIndex = selectedRoomsSectionIndex,
                 onSelectRoomsSectionIndex = { selectedRoomsSectionIndex = it },
+                communitySubTabIndex = communitySubTabIndex,
+                onSelectCommunitySubTabIndex = { communitySubTabIndex = it },
                 onOpenChallengesHub = {
                     selectedRoomsSectionIndex = 0
-                    selectedBottomTab = MainBottomTab.ROOMS
+                    communitySubTabIndex = 1
+                    selectedBottomTab = MainBottomTab.COMMUNITY
                 },
+                showNotificationsSheetExternal = showNotificationsSheetExternal,
+                onDismissNotificationsSheetExternal = { showNotificationsSheetExternal = false },
                 myChallengesState = myChallengesState,
                 publicChallengesState = publicChallengesState,
                 challengeBusy = challengeBusy,
@@ -1612,7 +1589,8 @@ private fun MainNavHost(
                     }
                 },
                 onOpenStudyFocus = { navController.navigate(ROUTE_STUDY_FOCUS) },
-                isStudyFocusActive = studyFocusState.isCurrentlyRunning()
+                isStudyFocusActive = studyFocusState.isCurrentlyRunning(),
+                onOpenMimoTeacher = { navController.navigate(ROUTE_MIMO_TEACHER) }
             )
         }
 
@@ -1709,11 +1687,7 @@ private fun MainNavHost(
                     )
                 },
                 firestoreDb = feedVm.firestoreDb(),
-                onOpenVideoInReels = { post ->
-                    focusedReelPostId = post.id
-                    selectedBottomTab = MainBottomTab.REELS
-                    navController.popBackStack(ROUTE_MAIN, inclusive = false)
-                },
+                onOpenVideoInReels = {},
                 onShowLikersClick = { post -> userListMode = UserListSheetMode.Likers(post) },
                 onVotePoll = { post, idx -> feedVm.voteOnPoll(post, idx) }
             )
@@ -2555,11 +2529,7 @@ private fun MainNavHost(
                                         )
                                     },
                                     firestoreDb = feedVm.firestoreDb(),
-                                    onOpenVideoInReels = { post ->
-                                        focusedReelPostId = post.id
-                                        selectedBottomTab = MainBottomTab.REELS
-                                        navController.popBackStack(ROUTE_MAIN, inclusive = false)
-                                    },
+                                    onOpenVideoInReels = {},
                                     onOpenFollowers = {
                                         userListMode = UserListSheetMode.Followers(peer.uid, peer.fullName)
                                     },
@@ -2775,6 +2745,13 @@ private fun MainNavHost(
 
         composable(ROUTE_STUDY_FOCUS) {
             StudyFocusScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(ROUTE_MIMO_TEACHER) {
+            MimoTeacherScreen(
+                currentUser = currentUser,
                 onBack = { navController.popBackStack() }
             )
         }
