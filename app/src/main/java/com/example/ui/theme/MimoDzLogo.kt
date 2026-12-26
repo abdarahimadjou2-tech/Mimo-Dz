@@ -139,6 +139,14 @@ fun MimoDzLogo(
                 radius = w * 0.045f,
                 center = Offset(w * 0.49f, h * 0.59f)
             )
+            // Subtle crisp border for refined global icon presence
+            drawRoundRect(
+                color = RoyalBlueDark.copy(alpha = 0.22f),
+                topLeft = Offset.Zero,
+                size = Size(w, h),
+                cornerRadius = CornerRadius(w * 0.26f, w * 0.26f),
+                style = Stroke(width = w * 0.035f)
+            )
         }
 
         if (showText) {
@@ -147,23 +155,23 @@ fun MimoDzLogo(
                     Text(
                         text = "MIMO",
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontFamily = CairoFontFamily,
+                            fontFamily = ReadexProFontFamily,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (compact) 19.sp else 23.sp,
-                            letterSpacing = 0.5.sp
+                            fontSize = if (compact) 19.sp else 25.sp,
+                            letterSpacing = (-0.2).sp
                         ),
-                        color = RoyalBlue
+                        color = AcademyNavy
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(
                         text = "DZ",
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontFamily = CairoFontFamily,
+                            fontFamily = ReadexProFontFamily,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (compact) 19.sp else 23.sp,
-                            letterSpacing = 0.5.sp
+                            fontSize = if (compact) 19.sp else 25.sp,
+                            letterSpacing = 0.2.sp
                         ),
-                        color = EmeraldGreen
+                        color = RoyalBlue
                     )
                 }
             }

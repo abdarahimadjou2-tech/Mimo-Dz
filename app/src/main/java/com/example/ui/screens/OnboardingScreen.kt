@@ -1,10 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,13 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -37,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,23 +50,34 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.AlgerianData
 import com.example.model.UserRole
+import com.example.ui.components.MimoHighlightedTitle
+import com.example.ui.components.MimoMascot
+import com.example.ui.components.MimoMascotMood
+import com.example.ui.components.MimoNotebookBackground
+import com.example.ui.components.MimoNotebookButton
+import com.example.ui.components.MimoNotebookCard
+import com.example.ui.components.MimoStickyNote
+import com.example.ui.theme.AcademyNavy
+import com.example.ui.theme.AcademyTeal
+import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
+import com.example.ui.theme.ReadexProFontFamily
 import com.example.ui.theme.MimoDzLogo
+import com.example.ui.theme.MimoHighlighterGold
+import com.example.ui.theme.MimoHighlighterMint
+import com.example.ui.theme.MimoInkBorder
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
-import com.example.ui.theme.SurfaceBackground
-
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.ui.graphics.Brush
-import com.example.ui.theme.DangerRed
-import com.example.ui.theme.DangerRedContainer
+import com.example.ui.theme.TajawalFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,19 +119,18 @@ fun OnboardingScreen(
         AlgerianData.teacherLevelsForCycle(selectedCycle)
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(RoyalBlueContainer.copy(alpha = 0.42f), SurfaceBackground, SurfaceBackground)
-                )
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-    ) {
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = RoyalBlue,
+        unfocusedBorderColor = MimoInkBorder.copy(alpha = 0.5f),
+        focusedContainerColor = Color(0xFFF9FBFF),
+        unfocusedContainerColor = Color(0xFFF9FBFF)
+    )
+
+    MimoNotebookBackground {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -131,7 +139,7 @@ fun OnboardingScreen(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -140,29 +148,51 @@ fun OnboardingScreen(
                 ) {
                     MimoDzLogo(iconSize = 36.dp, compact = true)
                     TextButton(onClick = onSignOut) {
-                        Text("تغيير الحساب", color = MutedSlate)
+                        Text(
+                            "تغيير الحساب",
+                            fontFamily = CairoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = MutedSlate
+                        )
                     }
                 }
 
-                Text(
-                    text = "إكمال ملفك الدراسي",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = SlateText
-                )
-                Text(
-                    text = "اختر صفتك وولايتك وشعبتك لتخصيص المنشورات والدردشة العامة تلقائياً.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MutedSlate
-                )
+                // Friendly Mascot Welcome Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    MimoMascot(
+                        mood = if (role == UserRole.TEACHER) MimoMascotMood.PROUD else MimoMascotMood.HAPPY,
+                        size = 70.dp
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        MimoHighlightedTitle(
+                            text = "نكمّلو بطاقتك",
+                            highlightColor = if (role == UserRole.TEACHER) MimoHighlighterMint else MimoHighlighterGold,
+                            fontSize = 19.sp,
+                            tiltDegrees = -1.2f
+                        )
+                        Text(
+                            text = "اختر صفتك وولايتك وشعبتك لتخصيص المنشورات والدردشة العامة تلقائياً.",
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 13.sp,
+                            color = MutedSlate,
+                            lineHeight = 19.sp
+                        )
+                    }
+                }
 
                 if (isDeviceBlockedByAnotherAccount) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("device_lock_blocked_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = DangerRedContainer),
-                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.35f))
+                    MimoNotebookCard(
+                        containerColor = DangerRedContainer,
+                        borderColor = DangerRed,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "device_lock_blocked_card"
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -172,20 +202,18 @@ fun OnboardingScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = DangerRed
-                                )
+                                Icon(Icons.Filled.Lock, contentDescription = null, tint = DangerRed)
                                 Text(
                                     text = "حساب واحد فقط لكل هاتف",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
                                     color = DangerRed
                                 )
                             }
                             Text(
                                 text = "يُسمح بإنشاء حساب واحد فقط لكل هاتف — هذا الجهاز مسجل بالفعل بحساب آخر. يرجى تسجيل الدخول بحسابك الأصلي للمتابعة.",
-                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = TajawalFontFamily,
                                 color = SlateText
                             )
                             Button(
@@ -203,13 +231,13 @@ fun OnboardingScreen(
                     }
                 }
 
-                // Role toggle: Student vs Teacher
+                // Role toggle cards
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     RoleOptionCard(
-                        title = "أنا تلميذ 🎓",
+                        title = "أنا تلميذ",
                         subtitle = "متوسط أو ثانوي",
                         selected = role == UserRole.STUDENT,
                         accent = RoyalBlue,
@@ -220,7 +248,7 @@ fun OnboardingScreen(
                             .testTag("role_student_toggle")
                     )
                     RoleOptionCard(
-                        title = "أنا أستاذ 👨‍🏫",
+                        title = "أنا أستاذ",
                         subtitle = "شارة توثيق + غرف خاصة",
                         selected = role == UserRole.TEACHER,
                         accent = EmeraldGreen,
@@ -232,16 +260,17 @@ fun OnboardingScreen(
                     )
                 }
 
-                Card(
+                MimoNotebookCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = CardWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    containerColor = CardWhite,
+                    cornerRadius = 22.dp,
+                    shadowOffset = 4.dp,
+                    showPinColor = if (role == UserRole.TEACHER) EmeraldGreen else RoyalBlue
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
@@ -253,6 +282,8 @@ fun OnboardingScreen(
                                 onValueChange = { if (it.length <= 40) firstName = it },
                                 label = { Text("الاسم") },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("first_name_input")
@@ -262,13 +293,14 @@ fun OnboardingScreen(
                                 onValueChange = { if (it.length <= 40) lastName = it },
                                 label = { Text("اللقب") },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("last_name_input")
                             )
                         }
 
-                        // 58 Algerian Wilayas Dropdown
                         SelectorDropdown(
                             label = "الولاية (01 - 58)",
                             selectedText = selectedWilaya.displayName,
@@ -337,28 +369,13 @@ fun OnboardingScreen(
                                 testTag = "subject_dropdown"
                             )
 
-                            Surface(
-                                color = EmeraldGreenContainer,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = EmeraldGreen
-                                    )
-                                    Text(
-                                        text = "ستحصل تلقائياً على شارة أستاذ موثق، وتنضم مباشرة إلى مجموعة أساتذة $selectedSubject (${selectedTeacherLevel.code}) للتعاون وتبادل المواضيع مع الأساتذة، بالإضافة إلى غرفك الخاصة.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFF065F46)
-                                    )
-                                }
-                            }
+                            MimoStickyNote(
+                                title = "ميزة الأستاذ الموثق",
+                                text = "ستحصل تلقائياً على شارة أستاذ موثق، وتنضم مباشرة إلى مجموعة أساتذة $selectedSubject (${selectedTeacherLevel.code}) بالإضافة إلى غرفك الخاصة.",
+                                noteColor = EmeraldGreenContainer,
+                                tapeColor = AcademyTeal.copy(alpha = 0.55f),
+                                tiltDegrees = 0f
+                            )
                         }
 
                         val displayError = localError ?: errorMessage
@@ -366,15 +383,17 @@ fun OnboardingScreen(
                             Text(
                                 text = displayError,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error
+                                color = DangerRed,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
 
-                        Button(
+                        MimoNotebookButton(
+                            text = if (isBusy) "جاري تجهيز حسابك..." else "إنشاء الحساب والبدء",
                             onClick = {
                                 if (firstName.isBlank() || lastName.isBlank()) {
                                     localError = "يرجى إدخال الاسم واللقب للمتابعة"
-                                    return@Button
+                                    return@MimoNotebookButton
                                 }
                                 localError = null
                                 val finalLevel = if (role == UserRole.STUDENT) {
@@ -410,28 +429,11 @@ fun OnboardingScreen(
                                 )
                             },
                             enabled = !isBusy && !isDeviceBlockedByAnotherAccount,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("complete_onboarding_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (role == UserRole.TEACHER) EmeraldGreen else RoyalBlue
-                            )
-                        ) {
-                            if (isBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text(
-                                    text = "إنشاء الحساب والبدء",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
-                        }
+                            containerColor = if (role == UserRole.TEACHER) EmeraldGreen else RoyalBlue,
+                            ledgeColor = AcademyNavy,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "complete_onboarding_button"
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
@@ -450,19 +452,18 @@ private fun RoleOptionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) container else CardWhite,
-        border = androidx.compose.foundation.BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) accent else Color(0xFFE4E6EB)
-        )
+    MimoNotebookCard(
+        modifier = modifier,
+        containerColor = if (selected) container else CardWhite,
+        borderColor = if (selected) RoyalBlue else MimoInkBorder,
+        borderWidth = if (selected) 2.dp else 1.3.dp,
+        shadowOffset = if (selected) 3.5.dp else 2.dp,
+        onClick = onClick
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -473,12 +474,16 @@ private fun RoleOptionCard(
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                fontFamily = ReadexProFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
                 color = if (selected) accent else SlateText
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
+                fontFamily = TajawalFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
                 color = MutedSlate
             )
         }
@@ -506,6 +511,13 @@ fun SelectorDropdown(
             onValueChange = {},
             readOnly = true,
             label = { Text(label) },
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = RoyalBlue,
+                unfocusedBorderColor = MimoInkBorder.copy(alpha = 0.5f),
+                focusedContainerColor = Color(0xFFF9FBFF),
+                unfocusedContainerColor = Color(0xFFF9FBFF)
+            ),
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)

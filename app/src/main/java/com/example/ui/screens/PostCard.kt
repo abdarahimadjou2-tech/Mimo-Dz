@@ -74,6 +74,15 @@ import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedTeacherBadge
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.theme.AcademyNavy
+import com.example.ui.theme.EmeraldGreenContainer
+import com.example.ui.theme.IbmPlexSansArabicFontFamily
+import com.example.ui.theme.MimoInkBorder
+import com.example.ui.theme.MimoShadowInk
+import com.example.ui.theme.ReadexProFontFamily
+import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.formatTimestampAr
 import com.example.util.rememberAsyncBase64Bitmap
 import com.google.firebase.firestore.FirebaseFirestore
@@ -121,11 +130,13 @@ fun PostCard(
     }
 
     Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        border = BorderStroke(0.8.dp, DividerGray),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        border = BorderStroke(1.dp, MimoInkBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Header row
@@ -230,7 +241,7 @@ fun PostCard(
                 }
             }
 
-            // Post Type + Subject + Target Cohort Tag Pills
+            // Refined Post Type + Subject + Target Cohort Tag Pills
             if (post.subjectTag.isNotBlank() || post.postType.isNotBlank() || post.cohortKey.isNotBlank()) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
@@ -240,37 +251,45 @@ fun PostCard(
                     if (post.postType.isNotBlank()) {
                         Surface(
                             color = EmeraldGreenContainer,
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
                                 text = post.postType,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                fontFamily = ReadexProFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldGreen,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
                     }
                     if (post.subjectTag.isNotBlank()) {
                         Surface(
                             color = RoyalBlueContainer,
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
                                 text = post.subjectTag,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                fontFamily = ReadexProFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = RoyalBlue,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
                     }
                     if (post.cohortKey.isNotBlank()) {
                         Surface(
                             color = InputBackground,
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
                                 text = AlgerianData.cohortLabel(post.cohortKey),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                fontFamily = IbmPlexSansArabicFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MutedSlate,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -285,8 +304,10 @@ fun PostCard(
             if (post.title.isNotBlank()) {
                 Text(
                     text = post.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = SlateText,
+                    fontFamily = ReadexProFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AcademyNavy,
                     modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 2.dp)
                 )
             }
@@ -295,6 +316,7 @@ fun PostCard(
             if (post.content.isNotBlank()) {
                 Text(
                     text = post.content,
+                    fontFamily = IbmPlexSansArabicFontFamily,
                     style = MaterialTheme.typography.bodyLarge,
                     color = SlateText,
                     modifier = Modifier.padding(
@@ -492,7 +514,7 @@ fun PostCard(
                 color = DividerGray
             )
 
-            // Facebook-style action bar
+            // Clean non-overlapping action bar (counts already displayed above)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -502,7 +524,7 @@ fun PostCard(
             ) {
                 PostActionButton(
                     icon = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                    label = if (post.likesCount > 0) "أعجبني (${post.likesCount})" else "أعجبني",
+                    label = "إعجاب",
                     tint = if (isLiked) RoyalBlue else MutedSlate,
                     onClick = onLikeClick,
                     modifier = Modifier
@@ -512,7 +534,7 @@ fun PostCard(
 
                 PostActionButton(
                     icon = Icons.Outlined.ChatBubbleOutline,
-                    label = if (post.commentsCount > 0) "تعليق (${post.commentsCount})" else "تعليق",
+                    label = "تعليق",
                     tint = MutedSlate,
                     onClick = onCommentClick,
                     modifier = Modifier
@@ -781,9 +803,10 @@ private fun PostActionButton(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 2.dp),
+            .padding(vertical = 11.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -793,10 +816,12 @@ private fun PostActionButton(
             tint = tint,
             modifier = Modifier.size(18.dp)
         )
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            fontFamily = ReadexProFontFamily,
+            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium,
             color = tint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

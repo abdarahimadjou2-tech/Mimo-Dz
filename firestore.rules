@@ -634,6 +634,21 @@ service cloud.firestore {
         allow delete: if isSignedIn() && request.auth.uid == userId;
       }
 
+      match /course_enrollments/{courseId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(courseId) &&
+                         isNotSuspended() &&
+                         incoming().courseId == courseId &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll(['courseId', 'userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['courseId', 'userId', 'createdAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+        allow delete: if isSignedIn() && request.auth.uid == userId;
+      }
+
       match /notifications/{notifId} {
         allow get, list: if isSignedIn() && request.auth.uid == userId;
         allow create: if isSignedIn() &&
@@ -1597,6 +1612,117 @@ service cloud.firestore {
           existing().authorId == request.auth.uid ||
           (exists(/databases/$(database)/documents/challenge_rooms/$(roomId)) && challengeRoomData(roomId).hostId == request.auth.uid) ||
           isAdmin()
+        );
+      }
+    }
+
+    // --- COURSES & ENROLLMENTS ---
+    function isValidCourse(data) {
+      return isValidString(data.title, 2, 120) &&
+             isValidString(data.subject, 1, 60) &&
+             isValidString(data.cohortKey, 2, 80) &&
+             isValidString(data.instructorName, 2, 90) &&
+             (!('description' in data) || isValidString(data.description, 0, 1500)) &&
+             isValidString(data.scheduleText, 1, 120) &&
+             (!('durationText' in data) || isValidString(data.durationText, 0, 80)) &&
+             (data.mode in ['ONLINE', 'IN_PERSON', 'RECORDED']) &&
+             isValidString(data.priceLabel, 1, 40) &&
+             (!('accentTheme' in data) || data.accentTheme in ['COBALT', 'EMERALD', 'AMBER', 'VIOLET', 'OBSIDIAN']) &&
+             (!('coverImageBase64' in data) || isValidString(data.coverImageBase64, 0, 220000)) &&
+             data.maxSeats is int &&
+             data.maxSeats >= 0 &&
+             data.maxSeats <= 5000 &&
+             data.enrolledCount is int &&
+             data.enrolledCount >= 0 &&
+             data.openForRegistration is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidCourseEnrollment(data, courseId, userId) {
+      return data.courseId == courseId &&
+             data.userId == userId &&
+             isValidString(data.studentName, 1, 90) &&
+             isValidString(data.studentShortId, 2, 20) &&
+             (!('wilayaName' in data) || isValidString(data.wilayaName, 0, 60)) &&
+             (!('cohortKey' in data) || isValidString(data.cohortKey, 0, 80)) &&
+             (!('phoneNumber' in data) || isValidString(data.phoneNumber, 0, 30)) &&
+             (!('note' in data) || isValidString(data.note, 0, 300)) &&
+             (data.status in ['REGISTERED', 'CONFIRMED', 'CANCELLED']) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    match /courses/{courseId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(courseId) &&
+                       incoming().keys().hasAll(['title', 'subject', 'cohortKey', 'instructorName', 'scheduleText', 'mode', 'priceLabel', 'maxSeats', 'enrolledCount', 'openForRegistration', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'subject', 'cohortKey', 'instructorName', 'description', 'scheduleText', 'durationText', 'mode', 'priceLabel', 'accentTheme', 'coverImageBase64', 'maxSeats', 'enrolledCount', 'openForRegistration', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().enrolledCount == 0 &&
+                       isValidCourse(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(courseId) &&
+                       isValidCourse(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow update: if isSignedIn() &&
+                       isValidId(courseId) &&
+                       isNotSuspended() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['enrolledCount', 'updatedAt']) &&
+                       incoming().enrolledCount is int &&
+                       incoming().enrolledCount >= 0 &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time && (
+                         (
+                           incoming().enrolledCount == existing().enrolledCount + 1 &&
+                           existing().openForRegistration == true &&
+                           (existing().maxSeats == 0 || existing().enrolledCount < existing().maxSeats) &&
+                           !exists(/databases/$(database)/documents/courses/$(courseId)/enrollments/$(request.auth.uid)) &&
+                           existsAfter(/databases/$(database)/documents/courses/$(courseId)/enrollments/$(request.auth.uid))
+                         ) ||
+                         (
+                           incoming().enrolledCount == existing().enrolledCount - 1 &&
+                           exists(/databases/$(database)/documents/courses/$(courseId)/enrollments/$(request.auth.uid)) &&
+                           !existsAfter(/databases/$(database)/documents/courses/$(courseId)/enrollments/$(request.auth.uid))
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(courseId);
+
+      match /enrollments/{userId} {
+        allow get: if isSignedIn() && isValidId(courseId) && isValidId(userId) && (
+          request.auth.uid == userId || isAdmin()
+        );
+        allow list: if isAdmin() && isValidId(courseId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(courseId) &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isNotSuspended() &&
+                         incoming().keys().hasAll(['courseId', 'userId', 'studentName', 'studentShortId', 'status', 'createdAt']) &&
+                         incoming().keys().hasOnly(['courseId', 'userId', 'studentName', 'studentShortId', 'wilayaName', 'cohortKey', 'phoneNumber', 'note', 'status', 'createdAt']) &&
+                         incoming().status == 'REGISTERED' &&
+                         isValidCourseEnrollment(incoming(), courseId, userId) &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         get(/databases/$(database)/documents/courses/$(courseId)).data.openForRegistration == true;
+
+        allow update: if isAdmin() &&
+                         isValidId(courseId) &&
+                         isValidId(userId) &&
+                         isValidCourseEnrollment(incoming(), courseId, userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+        allow delete: if isSignedIn() && isValidId(courseId) && isValidId(userId) && (
+          request.auth.uid == userId || isAdmin()
         );
       }
     }

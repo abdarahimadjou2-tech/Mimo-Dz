@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,32 +14,30 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,30 +46,50 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
 import com.example.data.AuthRepository
+import com.example.ui.components.MimoHighlightedTitle
+import com.example.ui.components.MimoMascot
+import com.example.ui.components.MimoMascotMood
+import com.example.ui.components.MimoNotebookBackground
+import com.example.ui.components.MimoNotebookButton
+import com.example.ui.components.MimoNotebookCard
+import com.example.ui.components.MimoNotebookCoverHero
+import com.example.ui.components.MimoStickyNote
+import com.example.ui.components.MimoUnderlinedText
+import com.example.ui.theme.AcademyNavy
+import com.example.ui.theme.AcademyTeal
+import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
-import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
-import com.example.ui.theme.EmeraldGreenContainer
-import com.example.ui.theme.MimoDzLogo
+import com.example.ui.theme.ReadexProFontFamily
+import com.example.ui.theme.MimoHighlighterGold
+import com.example.ui.theme.MimoHighlighterMint
+import com.example.ui.theme.MimoInkBorder
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
-import com.example.ui.theme.SurfaceBackground
+import com.example.ui.theme.TajawalFontFamily
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun LoginScreen(
@@ -87,6 +107,10 @@ fun LoginScreen(
     var showAdminDialog by remember { mutableStateOf(false) }
     var acceptedPrivacyPolicy by remember { mutableStateOf(false) }
     var consentHighlightError by remember { mutableStateOf(false) }
+
+    val todayLabel = remember {
+        SimpleDateFormat("EEEE d MMMM", Locale.forLanguageTag("ar-DZ")).format(Date())
+    }
 
     fun launchGoogleSignIn(isAdminFlow: Boolean) {
         if (!acceptedPrivacyPolicy) {
@@ -126,90 +150,137 @@ fun LoginScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        RoyalBlueContainer.copy(alpha = 0.55f),
-                        SurfaceBackground,
-                        EmeraldGreenContainer.copy(alpha = 0.25f)
-                    )
-                )
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    MimoNotebookBackground {
+        // Subtle decorative stationery sparkles on graph-paper background
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val starColor = MimoHighlighterGold.copy(alpha = 0.7f)
+            val tealColor = AcademyTeal.copy(alpha = 0.35f)
+            // Top-left doodle star
+            val sx1 = size.width * 0.14f
+            val sy1 = size.height * 0.16f
+            drawLine(starColor, Offset(sx1 - 10f, sy1), Offset(sx1 + 10f, sy1), 3.dp.toPx(), StrokeCap.Round)
+            drawLine(starColor, Offset(sx1, sy1 - 10f), Offset(sx1, sy1 + 10f), 3.dp.toPx(), StrokeCap.Round)
+            // Mid-left ring
+            drawCircle(tealColor, radius = 9.dp.toPx(), center = Offset(size.width * 0.10f, size.height * 0.36f))
+            // Bottom-left tiny dot
+            drawCircle(RoyalBlue.copy(alpha = 0.25f), radius = 5.dp.toPx(), center = Offset(size.width * 0.18f, size.height * 0.88f))
+        }
+
         Column(
             modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxWidth(),
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            MimoDzLogo(iconSize = 68.dp, showText = true)
+            // Top notebook date line (authentic tactile diary header!)
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MimoUnderlinedText(
+                    text = todayLabel,
+                    color = AcademyNavy.copy(alpha = 0.82f),
+                    underlineColor = RoyalBlue.copy(alpha = 0.6f),
+                    fontSize = 14.sp,
+                    fontFamily = ReadexProFontFamily
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MimoHighlighterMint,
+                    border = BorderStroke(1.3.dp, MimoInkBorder)
+                ) {
+                    Text(
+                        text = "58 ولاية • مجتمع حر",
+                        fontFamily = CairoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = AcademyNavy,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+            // Centerpiece tilted Royal-Blue MIMO DZ notebook cover + peeking mascot
+            Box(
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .rotate(-1.5f),
+                contentAlignment = Alignment.Center
+            ) {
+                MimoNotebookCoverHero(
+                    subtitle = "منشورات • دردشة • تحديات"
+                )
+            }
+
+            // Expressive Marhey greeting
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.widthIn(max = 460.dp)
+            ) {
+                Text(
+                    text = "أول مرة؟ مرحباً بيك معانا",
+                    fontFamily = TajawalFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = MutedSlate,
+                    textAlign = TextAlign.Center
+                )
+                MimoHighlightedTitle(
+                    text = "افتح مساحتك في MIMO DZ",
+                    highlightColor = MimoHighlighterGold,
+                    textColor = AcademyNavy,
+                    fontSize = 21.sp,
+                    tiltDegrees = -1.2f
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.tagline),
+                    fontFamily = TajawalFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.5.sp,
+                    color = MutedSlate,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 20.sp
+                )
+            }
+
+            // Tactile inked sign-in sheet card
+            MimoNotebookCard(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(),
+                containerColor = CardWhite,
+                cornerRadius = 22.dp,
+                shadowOffset = 4.5.dp,
+                showPinColor = AcademyTeal
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(24.dp),
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
-                    Surface(
-                        color = RoyalBlueContainer,
-                        shape = RoundedCornerShape(24.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.School,
-                                contentDescription = null,
-                                tint = RoyalBlue,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "المجتمع الدراسي الجزائري • 58 ولاية",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = RoyalBlue
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "مرحباً بك في MIMO DZ",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = SlateText,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Text(
-                        text = stringResource(R.string.tagline),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MutedSlate,
-                        textAlign = TextAlign.Center
-                    )
-
                     if (errorMessage != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.4.dp, DangerRed),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = errorMessage ?: "",
                                 style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.SemiBold,
                                 color = DangerRed,
                                 modifier = Modifier.padding(12.dp),
                                 textAlign = TextAlign.Center
@@ -217,21 +288,22 @@ fun LoginScreen(
                         }
                     }
 
+                    // Crisp inked privacy consent box
                     Surface(
                         color = when {
                             consentHighlightError && !acceptedPrivacyPolicy -> MaterialTheme.colorScheme.errorContainer
-                            acceptedPrivacyPolicy -> RoyalBlueContainer.copy(alpha = 0.55f)
-                            else -> SurfaceBackground
+                            acceptedPrivacyPolicy -> RoyalBlueContainer.copy(alpha = 0.65f)
+                            else -> Color(0xFFF8FAFF)
                         },
                         border = BorderStroke(
-                            1.2.dp,
+                            1.4.dp,
                             when {
                                 consentHighlightError && !acceptedPrivacyPolicy -> DangerRed
                                 acceptedPrivacyPolicy -> RoyalBlue
-                                else -> DividerGray
+                                else -> MimoInkBorder.copy(alpha = 0.4f)
                             }
                         ),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
@@ -248,7 +320,7 @@ fun LoginScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
@@ -268,14 +340,19 @@ fun LoginScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "أوافق على سياسة الخصوصية وشروط الاستخدام (إجباري)",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                    fontFamily = CairoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
                                     color = SlateText
                                 )
                                 Text(
                                     text = "قراءة مركز الخصوصية (القانون 18-07)",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp,
                                     color = RoyalBlue,
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clickable { onOpenAboutPrivacy(1) }
                                         .padding(top = 2.dp)
                                         .testTag("consent_read_privacy_link")
@@ -284,117 +361,130 @@ fun LoginScreen(
                         }
                     }
 
-                    Button(
+                    // Chunky 3D Google Sign-In button
+                    MimoNotebookButton(
+                        text = if (isLoading) "جاري فتح حسابات Google..." else stringResource(R.string.continue_with_google),
                         onClick = { launchGoogleSignIn(isAdminFlow = false) },
                         enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("google_sign_in_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RoyalBlue,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        if (isLoading) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                        containerColor = RoyalBlue,
+                        ledgeColor = AcademyNavy,
+                        fontSize = 15.5.sp,
+                        cornerRadius = 16.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "google_sign_in_button",
+                        leadingContent = {
+                            if (isLoading) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     color = Color.White,
-                                    strokeWidth = 2.5.dp
+                                    strokeWidth = 2.4.dp
                                 )
-                                Text(
-                                    text = "جاري فتح حسابات Google...",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
-                        } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    color = Color.White,
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(26.dp)
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .border(1.3.dp, MimoInkBorder, CircleShape),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "G",
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.ExtraBold
-                                            ),
-                                            color = RoyalBlue
-                                        )
-                                    }
+                                    Text(
+                                        text = "G",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = RoyalBlue
+                                    )
                                 }
-                                Text(
-                                    text = stringResource(R.string.continue_with_google),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
                             }
                         }
-                    }
+                    )
 
-                    OutlinedButton(
-                        onClick = {
-                            if (!acceptedPrivacyPolicy) {
-                                consentHighlightError = true
-                                errorMessage = "يجب الموافقة على سياسة الخصوصية أولاً للمتابعة"
-                            } else {
-                                showAdminDialog = true
-                            }
-                        },
-                        enabled = !isLoading,
+                    // Tactile admin portal button
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !isLoading) {
+                                if (!acceptedPrivacyPolicy) {
+                                    consentHighlightError = true
+                                    errorMessage = "يجب الموافقة على سياسة الخصوصية أولاً للمتابعة"
+                                } else {
+                                    showAdminDialog = true
+                                }
+                            }
                             .testTag("admin_portal_button"),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFF1F5F9),
+                        border = BorderStroke(1.4.dp, MimoInkBorder.copy(alpha = 0.55f))
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AdminPanelSettings,
-                            contentDescription = stringResource(R.string.admin_portal),
-                            tint = EmeraldGreen,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.admin_portal),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = SlateText
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AdminPanelSettings,
+                                contentDescription = stringResource(R.string.admin_portal),
+                                tint = EmeraldGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.admin_portal),
+                                fontFamily = CairoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp,
+                                color = AcademyNavy
+                            )
+                        }
                     }
                 }
             }
 
-            Text(
-                text = "منصة آمنة وموثوقة للتلاميذ والأساتذة في جميع الأطوار",
-                style = MaterialTheme.typography.labelMedium,
-                color = MutedSlate,
-                textAlign = TextAlign.Center
+            // Warm taped sticky note with app spirit
+            MimoStickyNote(
+                title = "مجتمع تلاميذ وأساتذة الجزائر",
+                text = "شارك منشوراتك، انضم لغرف الشعبة، ناقش التمارين بالصوت في التحديات المباشرة، ونظّم تركيزك في مساحة وحدة بعيداً عن تشتيت الشبكات العادية.",
+                modifier = Modifier
+                    .widthIn(max = 440.dp)
+                    .padding(horizontal = 4.dp),
+                tiltDegrees = -0.8f
             )
 
+            // Footer links
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
             ) {
                 TextButton(
                     onClick = { onOpenAboutPrivacy(0) },
                     modifier = Modifier.testTag("login_about_button")
                 ) {
-                    Text("حول التطبيق", color = RoyalBlue)
+                    Text(
+                        "حول التطبيق",
+                        fontFamily = CairoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = RoyalBlue,
+                        fontSize = 12.5.sp
+                    )
                 }
                 Text("•", color = MutedSlate)
                 TextButton(
                     onClick = { onOpenAboutPrivacy(1) },
                     modifier = Modifier.testTag("login_privacy_button")
                 ) {
-                    Text("سياسة الخصوصية (القانون 18-07)", color = RoyalBlue)
+                    Text(
+                        "سياسة الخصوصية (18-07)",
+                        fontFamily = CairoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = RoyalBlue,
+                        fontSize = 12.5.sp
+                    )
                 }
             }
         }
@@ -403,38 +493,47 @@ fun LoginScreen(
     if (showAdminDialog) {
         AlertDialog(
             onDismissRequest = { showAdminDialog = false },
+            containerColor = CardWhite,
             icon = {
-                Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = null,
-                    tint = RoyalBlue
-                )
+                MimoMascot(mood = MimoMascotMood.THINKING, size = 54.dp)
             },
             title = {
                 Text(
                     text = "بوابة دخول الإدارة",
-                    style = MaterialTheme.typography.titleLarge
+                    fontFamily = ReadexProFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = AcademyNavy
                 )
             },
             text = {
                 Text(
                     text = "للدخول إلى لوحة الإشراف ومعالجة البلاغات، يرجى تسجيل الدخول بحساب Google المعتمد للإدارة.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MutedSlate
+                    fontFamily = TajawalFontFamily,
+                    color = MutedSlate,
+                    textAlign = TextAlign.Center
                 )
             },
             confirmButton = {
-                Button(
+                MimoNotebookButton(
+                    text = "الدخول كمسؤول عبر Google",
                     onClick = { launchGoogleSignIn(isAdminFlow = true) },
                     enabled = !isLoading,
-                    modifier = Modifier.testTag("confirm_admin_google_signin")
-                ) {
-                    Text("الدخول كمسؤول عبر Google")
-                }
+                    testTag = "confirm_admin_google_signin",
+                    leadingContent = {
+                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showAdminDialog = false }) {
-                    Text("إلغاء")
+                    MimoUnderlinedText(
+                        text = "إلغاء",
+                        color = DangerRed,
+                        underlineColor = DangerRed,
+                        fontSize = 13.5.sp,
+                        fontFamily = CairoFontFamily,
+                        wavy = true
+                    )
                 }
             }
         )

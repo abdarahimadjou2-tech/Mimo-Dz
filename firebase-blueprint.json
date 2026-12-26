@@ -521,6 +521,49 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "dateKey", "fullName", "role", "visitCount", "lastSeenAtMs", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Admin-managed educational course organized by Algerian academic year and stream (cohortKey) and subject",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "cohortKey": { "type": "string" },
+        "instructorName": { "type": "string" },
+        "description": { "type": "string" },
+        "scheduleText": { "type": "string" },
+        "durationText": { "type": "string" },
+        "mode": { "type": "string", "enum": ["ONLINE", "IN_PERSON", "RECORDED"] },
+        "priceLabel": { "type": "string" },
+        "accentTheme": { "type": "string", "enum": ["COBALT", "EMERALD", "AMBER", "VIOLET", "OBSIDIAN"] },
+        "coverImageBase64": { "type": "string" },
+        "maxSeats": { "type": "integer" },
+        "enrolledCount": { "type": "integer" },
+        "openForRegistration": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subject", "cohortKey", "instructorName", "scheduleText", "mode", "priceLabel", "maxSeats", "enrolledCount", "openForRegistration", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CourseEnrollment": {
+      "title": "CourseEnrollment",
+      "description": "Student registration record inside a course",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "userId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "studentShortId": { "type": "string" },
+        "wilayaName": { "type": "string" },
+        "cohortKey": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["REGISTERED", "CONFIRMED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "userId", "studentName", "studentShortId", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -627,6 +670,18 @@
     "/daily_visits/{visitId}": {
       "schema": { "$ref": "#/entities/DailyVisitRecord" },
       "description": "Daily active user app visit tracker keyed by YYYY-MM-DD_uid for admin reporting"
+    },
+    "/users/{userId}/course_enrollments/{courseId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Lightweight per-user mirror of enrolled course IDs"
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Admin-managed courses organized by academic year, stream, and subject"
+    },
+    "/courses/{courseId}/enrollments/{userId}": {
+      "schema": { "$ref": "#/entities/CourseEnrollment" },
+      "description": "Student enrollments per course keyed by user UID"
     }
   }
 }

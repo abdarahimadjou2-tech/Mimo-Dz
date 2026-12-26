@@ -108,9 +108,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import com.example.data.CourseRepository
 import com.example.data.MimoFirestoreProvider
 import com.example.data.ModerationNoticeBus
 import com.example.model.AlgerianData
+import com.example.model.Course
+import com.example.model.CourseEnrollment
 import com.example.model.NotificationType
 import com.example.service.BackgroundNotificationScheduler
 import com.example.service.FcmTopicManager
@@ -139,8 +142,8 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RoomDetailScreen
 import com.example.ui.screens.StudyFocusScreen
+import com.example.ui.components.MimoNotebookLoadingScreen
 import com.example.ui.screens.TeacherGroupChatScreen
-import com.example.ui.screens.mimo_teacher.MimoTeacherScreen
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
@@ -156,6 +159,7 @@ import com.example.util.DeviceIdentityHelper
 import com.example.util.NotificationLaunchTarget
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.ChallengeViewModel
+import com.example.viewmodel.CoursesViewModel
 import com.example.viewmodel.FeedTab
 import com.example.viewmodel.FeedViewModel
 import com.example.viewmodel.RoomsChatViewModel
@@ -182,7 +186,6 @@ const val ROUTE_PEER_PROFILE = "peer_profile/{userId}"
 const val ROUTE_ADMIN = "admin_dashboard"
 const val ROUTE_ABOUT_PRIVACY = "about_privacy/{tab}"
 const val ROUTE_STUDY_FOCUS = "study_focus"
-const val ROUTE_MIMO_TEACHER = "mimo_teacher"
 
 private data class PendingReportTarget(
     val targetType: ReportTargetType,
@@ -295,20 +298,7 @@ private fun AuthenticatedAppRoot(
     }
     val deviceHash = resolvedDeviceHash
     if (deviceHash == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(SurfaceBackground),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                MimoDzLogo(iconSize = 54.dp)
-                CircularProgressIndicator(color = RoyalBlue)
-            }
-        }
+        MimoNotebookLoadingScreen()
         return
     }
 
@@ -346,6 +336,30 @@ private fun AuthenticatedAppRoot(
                 }
             }
         )
+        val directCoursesVm: CoursesViewModel = viewModel(
+            key = "courses_direct_${currentUserId}_$isSuperAdmin",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY])
+                    val db = MimoFirestoreProvider.get(app)
+                    CoursesViewModel(CourseRepository(db))
+                }
+            }
+        )
+        val directProfileObj = (profileState as? UiState.Success)?.data ?: UserProfile(uid = currentUserId, role = "TEACHER")
+        LaunchedEffect(currentUserId, isAdmin) {
+            directCoursesVm.start(directProfileObj, isAdmin = true)
+        }
+        val directCoursesState by directCoursesVm.coursesState.collectAsStateWithLifecycle()
+        val directEnrollmentsState by directCoursesVm.enrollmentsState.collectAsStateWithLifecycle()
+        val directCoursesBusy by directCoursesVm.busy.collectAsStateWithLifecycle()
+        val directCoursesMsg by directCoursesVm.message.collectAsStateWithLifecycle()
+        LaunchedEffect(directCoursesMsg) {
+            if (!directCoursesMsg.isNullOrBlank()) {
+                android.widget.Toast.makeText(appContext, directCoursesMsg, android.widget.Toast.LENGTH_SHORT).show()
+                directCoursesVm.clearMessage()
+            }
+        }
         val directDisplayName = (profileState as? UiState.Success)?.data?.fullName?.takeIf { it.isNotBlank() }
             ?: if (isSuperAdmin) "إدارة MIMO DZ" else "مشرف MIMO DZ"
         LaunchedEffect(directDisplayName) {
@@ -510,27 +524,24 @@ private fun AuthenticatedAppRoot(
             onOpenTeacherGroup = { subject, cycle -> navigateFromDirectAdmin(AdminNavTarget.TeacherGroup(subject, cycle)) },
             onOpenRoom = { roomId -> navigateFromDirectAdmin(AdminNavTarget.Room(roomId)) },
             onOpenChallengeRoom = { roomId -> navigateFromDirectAdmin(AdminNavTarget.Challenge(roomId)) },
-            onActiveTabChanged = { activeDirectAdminTab = it }
+            onActiveTabChanged = { activeDirectAdminTab = it },
+            coursesState = directCoursesState,
+            courseEnrollmentsState = directEnrollmentsState,
+            coursesBusy = directCoursesBusy,
+            onCreateCourse = { course, onDone -> directCoursesVm.createCourse(course, currentUserId, onDone) },
+            onUpdateCourse = { course, onDone -> directCoursesVm.updateCourse(course, onDone) },
+            onToggleCourseOpen = { course -> directCoursesVm.toggleCourseOpen(course) },
+            onDeleteCourse = { id -> directCoursesVm.deleteCourse(id) },
+            onWatchCourseEnrollments = { id -> directCoursesVm.watchCourseEnrollments(id) },
+            onStopWatchingCourseEnrollments = { directCoursesVm.stopWatchingEnrollments() },
+            onUpdateCourseEnrollmentStatus = { cid, uid, status -> directCoursesVm.updateEnrollmentStatus(cid, uid, status) }
         )
         return
     }
 
     when (val state = profileState) {
         is UiState.Loading -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(SurfaceBackground),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    MimoDzLogo(iconSize = 54.dp)
-                    CircularProgressIndicator(color = RoyalBlue)
-                }
-            }
+            MimoNotebookLoadingScreen(headline = "نجيبو حسابك...")
         }
 
         is UiState.Error -> {
@@ -812,6 +823,27 @@ private fun MainNavHost(
             }
         }
     )
+
+    val coursesVm: CoursesViewModel = viewModel(
+        key = "courses_${currentUser.uid}",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = MimoFirestoreProvider.get(app)
+                CoursesViewModel(CourseRepository(db))
+            }
+        }
+    )
+    LaunchedEffect(currentUser.uid, currentUser.cohortKey, isAdmin) {
+        coursesVm.start(currentUser, isAdmin)
+    }
+    val coursesState by coursesVm.coursesState.collectAsStateWithLifecycle()
+    val enrolledCourseIds by coursesVm.enrolledCourseIds.collectAsStateWithLifecycle()
+    val courseEnrollmentsState by coursesVm.enrollmentsState.collectAsStateWithLifecycle()
+    val selectedCourseCohortFilter by coursesVm.selectedCohortFilter.collectAsStateWithLifecycle()
+    val selectedCourseSubjectFilter by coursesVm.selectedSubjectFilter.collectAsStateWithLifecycle()
+    val coursesBusy by coursesVm.busy.collectAsStateWithLifecycle()
+    val coursesMsg by coursesVm.message.collectAsStateWithLifecycle()
 
     var adminTeacherSubject by remember { mutableStateOf("") }
     var adminTeacherCycle by remember { mutableStateOf("") }
@@ -1320,6 +1352,12 @@ private fun MainNavHost(
             challengeVm.clearMessage()
         }
     }
+    LaunchedEffect(coursesMsg) {
+        if (!coursesMsg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(coursesMsg!!)
+            coursesVm.clearMessage()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(navController = navController, startDestination = ROUTE_MAIN) {
@@ -1590,7 +1628,19 @@ private fun MainNavHost(
                 },
                 onOpenStudyFocus = { navController.navigate(ROUTE_STUDY_FOCUS) },
                 isStudyFocusActive = studyFocusState.isCurrentlyRunning(),
-                onOpenMimoTeacher = { navController.navigate(ROUTE_MIMO_TEACHER) }
+                coursesState = coursesState,
+                enrolledCourseIds = enrolledCourseIds,
+                selectedCourseCohortFilter = selectedCourseCohortFilter,
+                selectedCourseSubjectFilter = selectedCourseSubjectFilter,
+                coursesBusy = coursesBusy,
+                onSelectCourseCohortFilter = { coursesVm.selectCohortFilter(it) },
+                onSelectCourseSubjectFilter = { coursesVm.selectSubjectFilter(it) },
+                onEnrollInCourse = { course, phone, note, onDone ->
+                    coursesVm.enrollInCourse(course, currentUser, phone, note, onDone)
+                },
+                onCancelCourseEnrollment = { course, onDone ->
+                    coursesVm.cancelEnrollment(course, currentUser.uid, onDone)
+                }
             )
         }
 
@@ -2719,7 +2769,17 @@ private fun MainNavHost(
                     challengeVm.openChallenge(roomId)
                     navController.navigate("challenge_detail/$roomId")
                 },
-                onActiveTabChanged = { activeRouteAdminTab = it }
+                onActiveTabChanged = { activeRouteAdminTab = it },
+                coursesState = coursesState,
+                courseEnrollmentsState = courseEnrollmentsState,
+                coursesBusy = coursesBusy,
+                onCreateCourse = { course, onDone -> coursesVm.createCourse(course, currentUser.uid, onDone) },
+                onUpdateCourse = { course, onDone -> coursesVm.updateCourse(course, onDone) },
+                onToggleCourseOpen = { course -> coursesVm.toggleCourseOpen(course) },
+                onDeleteCourse = { id -> coursesVm.deleteCourse(id) },
+                onWatchCourseEnrollments = { id -> coursesVm.watchCourseEnrollments(id) },
+                onStopWatchingCourseEnrollments = { coursesVm.stopWatchingEnrollments() },
+                onUpdateCourseEnrollmentStatus = { cid, uid, status -> coursesVm.updateEnrollmentStatus(cid, uid, status) }
             )
         }
 
@@ -2745,13 +2805,6 @@ private fun MainNavHost(
 
         composable(ROUTE_STUDY_FOCUS) {
             StudyFocusScreen(
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(ROUTE_MIMO_TEACHER) {
-            MimoTeacherScreen(
-                currentUser = currentUser,
                 onBack = { navController.popBackStack() }
             )
         }

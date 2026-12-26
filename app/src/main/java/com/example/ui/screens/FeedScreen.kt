@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,26 +16,34 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.VideoCall
-import androidx.compose.material.icons.outlined.PostAdd
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -41,13 +51,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
-import androidx.compose.foundation.border
-import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,43 +60,58 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.model.AlgerianData
+import androidx.compose.ui.unit.sp
 import com.example.model.AdSettings
+import com.example.model.AlgerianData
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.Post
 import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
-import com.example.teacher.BacMathCurriculum
-import com.example.teacher.MathMascotMood
 import com.example.ui.components.AdMobNativeAdCard
+import com.example.ui.components.MimoMascot
+import com.example.ui.components.MimoMascotMood
+import com.example.ui.components.MimoStickyNote
 import com.example.ui.components.SponsoredNativeAdCard
-import com.example.ui.screens.mimo_teacher.MimoTeacherMascot
+import com.example.ui.theme.AcademyNavy
+import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.EmeraldGreenContainer
+import com.example.ui.theme.EmeraldGreenDark
+import com.example.ui.theme.IbmPlexSansArabicFontFamily
+import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.InputBackground
+import com.example.ui.theme.MimoInkBorder
+import com.example.ui.theme.MimoTintLavender
 import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.ObsidianNavy
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ReadexProFontFamily
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueBright
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.RoyalBlueDark
 import com.example.ui.theme.SlateText
-import com.example.ui.theme.SurfaceBackground
+import com.example.ui.theme.StickyNoteTape
+import com.example.ui.theme.StickyNoteYellow
 import com.example.ui.theme.UserAvatar
-import com.example.ui.theme.VerifiedGold
-import com.example.ui.theme.WarningAmberBorder
-import com.example.ui.theme.WarningAmberContainer
 import com.example.viewmodel.FeedTab
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,7 +158,7 @@ fun FeedScreen(
     onOpenChallengesHub: () -> Unit = {},
     onOpenStudyFocus: () -> Unit = {},
     isStudyFocusActive: Boolean = false,
-    onOpenMimoTeacher: () -> Unit = {}
+    onOpenCourses: () -> Unit = {}
 ) {
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var adRotationStep by remember(nativeAds.size) { mutableIntStateOf(0) }
@@ -197,36 +216,46 @@ fun FeedScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceBackground)
+            .background(Color.Transparent)
     ) {
-        // 3-Tab Selector
+        // Sleek 3-Tab Selector with refined Readex Pro typography
         val tabs = FeedTab.entries
         val selectedIndex = tabs.indexOf(selectedTab)
         TabRow(
             selectedTabIndex = selectedIndex,
             containerColor = CardWhite,
             contentColor = RoyalBlue,
+            divider = {
+                HorizontalDivider(color = MimoInkBorder, thickness = 1.dp)
+            },
             indicator = { tabPositions ->
                 TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedIndex]),
+                    modifier = Modifier
+                        .tabIndicatorOffset(tabPositions[selectedIndex])
+                        .padding(horizontal = 24.dp)
+                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
                     color = RoyalBlue,
                     height = 3.dp
                 )
             }
         ) {
             tabs.forEach { tab ->
+                val isActive = tab == selectedTab
                 Tab(
-                    selected = tab == selectedTab,
+                    selected = isActive,
                     onClick = { onSelectTab(tab) },
-                    modifier = Modifier.testTag("feed_tab_${tab.name}"),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("feed_tab_${tab.name}"),
                     text = {
                         Text(
                             text = tab.labelAr,
                             maxLines = 1,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (tab == selectedTab) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (tab == selectedTab) RoyalBlue else MutedSlate
+                            overflow = TextOverflow.Ellipsis,
+                            fontFamily = ReadexProFontFamily,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isActive) RoyalBlue else MutedSlate
                         )
                     }
                 )
@@ -240,500 +269,364 @@ fun FeedScreen(
         ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 640.dp)
+                    .align(Alignment.TopCenter),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-            // Facebook-style Universal Search Entry Pill
-            item(key = "feed_global_search_entry", contentType = "search_entry") {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = CardWhite,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, com.example.ui.theme.DividerGray, RoundedCornerShape(24.dp))
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable(onClick = onOpenGlobalSearch)
-                        .testTag("feed_open_global_search")
-                ) {
-                    Row(
+                // 1) Flagship Midnight Obsidian Welcome Hero Card
+                item(key = "flagship_home_hero", contentType = "hero") {
+                    val bannerCohortKey = if (currentUser.isTeacherRole) activeCohortFilter else currentUser.cohortKey
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            .shadow(
+                                elevation = 12.dp,
+                                shape = RoundedCornerShape(26.dp),
+                                ambientColor = ObsidianNavy.copy(alpha = 0.25f),
+                                spotColor = RoyalBlue.copy(alpha = 0.22f)
+                            ),
+                        shape = RoundedCornerShape(26.dp),
+                        color = Color.Transparent
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "بحث شامل",
-                            tint = RoyalBlue,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "ابحث عن تلاميذ، أساتذة، منشورات، أو غرف...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlate
-                        )
-                    }
-                }
-            }
-
-            // Featured "المعلم MIMO" Interactive BAC Math Banner
-            item(key = "mimo_teacher_banner", contentType = "banner") {
-                val mimoStats = remember { BacMathCurriculum.totalGlobalStats() }
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenMimoTeacher)
-                        .testTag("open_mimo_teacher_banner"),
-                    shape = RoundedCornerShape(18.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(RoyalBlueDark, RoyalBlue, Color(0xFF7C3AED))
-                                )
-                            )
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            MimoTeacherMascot(mood = MathMascotMood.CELEBRATING, size = 54.dp)
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "المعلم MIMO • رياضيات + تاريخ وجغرافيا",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = Color.White
-                                    )
-                                    Surface(
-                                        color = Color(0xFFFBBF24),
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "جديد",
-                                            color = Color(0xFF0F172A),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "${mimoStats.unitCount} وحدة • ${mimoStats.exerciseCount} تمريناً • ${mimoStats.quizCount} كويز + مختبر تفاعلي",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.92f)
-                                )
-                            }
-                            Surface(
-                                color = Color.White,
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
-                                Text(
-                                    text = "ابدأ",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = RoyalBlue,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // General Cohort Chat Featured Card
-            item(key = "general_chat_banner", contentType = "banner") {
-                val bannerCohortKey = if (currentUser.isTeacherRole) activeCohortFilter else currentUser.cohortKey
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenGeneralChat)
-                        .testTag("open_general_chat_banner"),
-                    shape = RoundedCornerShape(16.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(RoyalBlue, RoyalBlueDark, EmeraldGreen)
-                                )
-                            )
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Surface(
-                                    color = Color.White.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Forum,
-                                        contentDescription = "الدردشة العامة",
-                                        tint = Color.White,
-                                        modifier = Modifier
-                                            .padding(8.dp)
-                                            .size(22.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "الدردشة العامة • ${AlgerianData.cohortLabel(bannerCohortKey)}",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = "تواصل مباشر مع تلاميذ وأساتذة نفس الشعبة والسنة",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.9f)
-                                    )
-                                }
-                            }
-                            Surface(
-                                color = Color.White,
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
-                                Text(
-                                    text = "دخول",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = RoyalBlue,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Live Study Challenges Entry Banner
-            item(key = "study_challenges_banner", contentType = "banner") {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenChallengesHub)
-                        .testTag("open_challenges_hub_banner"),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            color = EmeraldGreen.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.GraphicEq,
-                                contentDescription = "تحديات الدراسة المباشرة",
-                                tint = EmeraldGreen,
-                                modifier = Modifier
-                                    .padding(8.dp)
-                                    .size(22.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "تحدي الأصدقاء • حل المواضيع بالصوت",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                            Text(
-                                text = "أنشئ رمز دعوة أو افتح نداءً عاماً لمناقشة تمرين مع التكبير والمايك",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.8f)
-                            )
-                        }
-                        Surface(
-                            color = EmeraldGreen,
-                            shape = RoundedCornerShape(18.dp)
-                        ) {
-                            Text(
-                                text = "تحدي",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Study Focus Mode Entry Card
-            item(key = "study_focus_banner", contentType = "banner") {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenStudyFocus)
-                        .testTag("open_study_focus_banner"),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isStudyFocusActive) Color(0xFF064E3B) else CardWhite
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                1.dp,
-                                if (isStudyFocusActive) EmeraldGreen else com.example.ui.theme.DividerGray,
-                                RoundedCornerShape(14.dp)
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            color = if (isStudyFocusActive) Color.White.copy(alpha = 0.18f) else RoyalBlueContainer,
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Timer,
-                                contentDescription = "وقت الدراسة",
-                                tint = if (isStudyFocusActive) Color.White else RoyalBlue,
-                                modifier = Modifier
-                                    .padding(8.dp)
-                                    .size(20.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isStudyFocusActive) "وضع وقت الدراسة نشط الآن" else "وقت الدراسة • تركيز بدون تشتيت",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isStudyFocusActive) Color.White else SlateText
-                            )
-                            Text(
-                                text = if (isStudyFocusActive) {
-                                    "التطبيقات المشتتة محظورة حالياً — اضغط لعرض المؤقت"
-                                } else {
-                                    "اختر تطبيقات الدراسة فقط واحظر باقي تطبيقات الهاتف مؤقتاً"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isStudyFocusActive) Color.White.copy(alpha = 0.85f) else MutedSlate
-                            )
-                        }
-                        Surface(
-                            color = if (isStudyFocusActive) Color.White else EmeraldGreen,
-                            shape = RoundedCornerShape(18.dp)
-                        ) {
-                            Text(
-                                text = if (isStudyFocusActive) "نشط" else "ابدأ",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (isStudyFocusActive) EmeraldGreen else Color.White,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Official Admin Announcement Banner (if active & not dismissed)
-            if (latestAnnouncement != null && latestAnnouncement.id != dismissedAnnouncementId) {
-                item(key = "feed_announcement_${latestAnnouncement.id}", contentType = "announcement") {
-                    val isImportant = latestAnnouncement.priority == AnnouncementPriority.IMPORTANT.name
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                1.dp,
-                                if (isImportant) WarningAmberBorder else RoyalBlue.copy(alpha = 0.35f),
-                                RoundedCornerShape(14.dp)
-                            )
-                            .testTag("feed_announcement_banner"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isImportant) WarningAmberContainer else RoyalBlueContainer
-                        )
-                    ) {
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Campaign,
-                                contentDescription = null,
-                                tint = if (isImportant) VerifiedGold else RoyalBlue,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = latestAnnouncement.title,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = SlateText
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(ObsidianNavy, ObsidianSurface, Color(0xFF173068))
+                                    )
                                 )
-                                Text(
-                                    text = latestAnnouncement.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SlateText
+                        ) {
+                            androidx.compose.foundation.Canvas(modifier = Modifier.matchParentSize()) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(RoyalBlueBright.copy(alpha = 0.30f), Color.Transparent),
+                                        center = Offset(size.width * 0.10f, size.height * 0.18f),
+                                        radius = size.width * 0.48f
+                                    ),
+                                    center = Offset(size.width * 0.10f, size.height * 0.18f),
+                                    radius = size.width * 0.48f
+                                )
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(EmeraldGreen.copy(alpha = 0.22f), Color.Transparent),
+                                        center = Offset(size.width * 0.92f, size.height * 0.85f),
+                                        radius = size.width * 0.42f
+                                    ),
+                                    center = Offset(size.width * 0.92f, size.height * 0.85f),
+                                    radius = size.width * 0.42f
                                 )
                             }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color.White.copy(alpha = 0.12f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                                        ) {
+                                            Text(
+                                                text = AlgerianData.cohortLabel(bannerCohortKey),
+                                                fontFamily = ReadexProFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.sp,
+                                                color = AmberGold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "مرحباً، ${currentUser.firstName.ifBlank { "بطل MIMO" }}",
+                                            fontFamily = ReadexProFontFamily,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 20.sp,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "شارك ملخصاتك، تصفّح الدورات المفتوحة، وتواصل مع زملائك.",
+                                            fontFamily = IbmPlexSansArabicFontFamily,
+                                            fontSize = 12.sp,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 2
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    UserAvatar(
+                                        fullName = currentUser.fullName,
+                                        isTeacher = currentUser.verifiedTeacher,
+                                        size = 54.dp,
+                                        avatarBase64 = currentUser.avatarBase64,
+                                        online = true,
+                                        onClick = { onAuthorClick(currentUser.uid) }
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        onClick = onOpenCourses,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = RoyalBlueBright,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("hero_open_courses_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Filled.School, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "تصفّح الدورات",
+                                                fontFamily = ReadexProFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = Color.White,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = onOpenCreatePost,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("quick_post_bar")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "منشور جديد",
+                                                fontFamily = ReadexProFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = Color.White,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2) Crisp 2x2 Flagship Feature Shortcut Grid
+                item(key = "feed_quick_actions_grid", contentType = "quick_actions") {
+                    val bannerCohortKey = if (currentUser.isTeacherRole) activeCohortFilter else currentUser.cohortKey
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FeedQuickActionTile(
+                                icon = Icons.Filled.School,
+                                label = "الدورات",
+                                subtitle = "حسب السنة والشعبة",
+                                iconTint = Color.White,
+                                badgeGradient = listOf(RoyalBlue, RoyalBlueBright),
+                                onClick = onOpenCourses,
+                                testTag = "open_courses_grid_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                            FeedQuickActionTile(
+                                icon = Icons.Filled.Forum,
+                                label = "الدردشة العامة",
+                                subtitle = AlgerianData.cohortLabel(bannerCohortKey),
+                                iconTint = Color.White,
+                                badgeGradient = listOf(IndigoAccent, Color(0xFF7C3AED)),
+                                onClick = onOpenGeneralChat,
+                                testTag = "open_general_chat_banner",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FeedQuickActionTile(
+                                icon = Icons.Filled.GraphicEq,
+                                label = "تحديات مباشرة",
+                                subtitle = "مناقشة وصوت",
+                                iconTint = Color.White,
+                                badgeGradient = listOf(Color(0xFFD97706), AmberGold),
+                                onClick = onOpenChallengesHub,
+                                testTag = "open_challenges_hub_banner",
+                                modifier = Modifier.weight(1f)
+                            )
+                            FeedQuickActionTile(
+                                icon = Icons.Filled.Timer,
+                                label = if (isStudyFocusActive) "التركيز نشط" else "وقت الدراسة",
+                                subtitle = if (isStudyFocusActive) "اضغط للمؤقت" else "حظر التشتيت",
+                                iconTint = Color.White,
+                                badgeGradient = listOf(EmeraldGreenDark, EmeraldGreen),
+                                containerColor = if (isStudyFocusActive) EmeraldGreenContainer else CardWhite,
+                                borderColor = if (isStudyFocusActive) EmeraldGreen.copy(alpha = 0.6f) else MimoInkBorder,
+                                showLiveDot = isStudyFocusActive,
+                                onClick = onOpenStudyFocus,
+                                testTag = "open_study_focus_banner",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // 3) Optional Official Admin Announcement Note (compact & dismissible)
+                if (latestAnnouncement != null && latestAnnouncement.id != dismissedAnnouncementId) {
+                    item(key = "feed_announcement_${latestAnnouncement.id}", contentType = "announcement") {
+                        val isImportant = latestAnnouncement.priority == AnnouncementPriority.IMPORTANT.name
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("feed_announcement_banner")
+                        ) {
+                            MimoStickyNote(
+                                title = latestAnnouncement.title,
+                                text = latestAnnouncement.message,
+                                noteColor = if (isImportant) StickyNoteYellow else RoyalBlueContainer,
+                                tapeColor = if (isImportant) StickyNoteTape else RoyalBlue.copy(alpha = 0.35f),
+                                tiltDegrees = 0f
+                            )
                             IconButton(
                                 onClick = { dismissedAnnouncementId = latestAnnouncement.id },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
-                                    contentDescription = "إخفاء الإشعار",
-                                    tint = MutedSlate,
-                                    modifier = Modifier.size(16.dp)
+                                    contentDescription = "إخفاء الإعلان",
+                                    tint = AcademyNavy.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
                 }
-            }
 
-            if (currentUser.isTeacherRole && selectedTab == FeedTab.COHORT) {
-                item(key = "teacher_cohort_selector_card", contentType = "teacher_filter") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = CardWhite),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                // 4) Optional Teacher Cohort Filter Dropdown
+                if (currentUser.isTeacherRole && selectedTab == FeedTab.COHORT) {
+                    item(key = "teacher_cohort_selector_card", contentType = "teacher_filter") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = CardWhite,
+                            border = BorderStroke(1.dp, MimoInkBorder)
+                        ) {
+                            Box(modifier = Modifier.padding(12.dp)) {
+                                SelectorDropdown(
+                                    label = "تصفح منشورات السنة والشعبة",
+                                    selectedText = AlgerianData.cohortLabel(activeCohortFilter),
+                                    options = AlgerianData.allChatCohorts.map { it.labelAr },
+                                    onOptionSelected = { idx ->
+                                        onSelectTeacherCohortFilter(AlgerianData.allChatCohorts[idx].id)
+                                    },
+                                    testTag = "feed_teacher_cohort_selector"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 5) Clean Subject Filter Chips (borderless soft pills when unselected!)
+                item(key = "subject_chips_row", contentType = "chips") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 1.dp)
                     ) {
-                        Box(modifier = Modifier.padding(12.dp)) {
-                            SelectorDropdown(
-                                label = "تصفح منشورات السنة والشعبة",
-                                selectedText = AlgerianData.cohortLabel(activeCohortFilter),
-                                options = AlgerianData.allChatCohorts.map { it.labelAr },
-                                onOptionSelected = { idx ->
-                                    onSelectTeacherCohortFilter(AlgerianData.allChatCohorts[idx].id)
+                        item(key = "subject_filter_all") {
+                            val allSelected = selectedSubjectFilter == null
+                            FilterChip(
+                                selected = allSelected,
+                                onClick = { onSelectSubjectFilter(null) },
+                                label = {
+                                    Text(
+                                        text = "الكل",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
                                 },
-                                testTag = "feed_teacher_cohort_selector"
+                                shape = RoundedCornerShape(20.dp),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = allSelected,
+                                    borderColor = MimoInkBorder,
+                                    selectedBorderColor = RoyalBlue,
+                                    borderWidth = 1.dp
+                                ),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = CardWhite,
+                                    labelColor = MutedSlate,
+                                    selectedContainerColor = RoyalBlue,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("subject_filter_all")
+                            )
+                        }
+                        items(AlgerianData.subjects, key = { it }) { subject ->
+                            val isSelected = selectedSubjectFilter == subject
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectSubjectFilter(subject) },
+                                label = {
+                                    Text(
+                                        text = subject,
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                },
+                                shape = RoundedCornerShape(20.dp),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = MimoInkBorder,
+                                    selectedBorderColor = RoyalBlue,
+                                    borderWidth = 1.dp
+                                ),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = CardWhite,
+                                    labelColor = SlateText,
+                                    selectedContainerColor = RoyalBlue,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("subject_filter_$subject")
                             )
                         }
                     }
                 }
-            }
-
-            // Facebook-style quick-post bar
-            item(key = "quick_post_card", contentType = "quick_post") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = CardWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        UserAvatar(
-                            fullName = currentUser.fullName,
-                            isTeacher = currentUser.verifiedTeacher,
-                            size = 40.dp,
-                            avatarBase64 = currentUser.avatarBase64,
-                            online = true,
-                            onClick = { onAuthorClick(currentUser.uid) }
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(24.dp))
-                                .clickable(onClick = onOpenCreatePost)
-                                .testTag("quick_post_bar"),
-                            color = InputBackground,
-                            shape = RoundedCornerShape(24.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (selectedTab == FeedTab.PUBLIC) {
-                                        "بماذا تفكر يا ${currentUser.firstName.ifBlank { "زميلنا" }}؟ شارك مع الجميع..."
-                                    } else {
-                                        "اكتب سؤالاً أو شارك ملخصاً..."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MutedSlate,
-                                    maxLines = 1
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.EditNote,
-                                    contentDescription = null,
-                                    tint = RoyalBlue,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Filled.PhotoLibrary,
-                            contentDescription = "إرفاق صور",
-                            tint = EmeraldGreen,
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clickable(onClick = onOpenCreatePost)
-                        )
-                    }
-                }
-            }
-
-            // Subject Filter Chips
-            item(key = "subject_chips_row", contentType = "chips") {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp)
-                ) {
-                    item(key = "subject_filter_all") {
-                        FilterChip(
-                            selected = selectedSubjectFilter == null,
-                            onClick = { onSelectSubjectFilter(null) },
-                            label = { Text("الكل") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RoyalBlue,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier.testTag("subject_filter_all")
-                        )
-                    }
-                    items(AlgerianData.subjects, key = { it }) { subject ->
-                        val isSelected = selectedSubjectFilter == subject
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { onSelectSubjectFilter(subject) },
-                            label = { Text(subject) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RoyalBlue,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier.testTag("subject_filter_$subject")
-                        )
-                    }
-                }
-            }
 
             // Quick #DZ-XXXX User Profile Lookup Card when searching by ID
             val normalizedIdSearch = searchQuery.trim().removePrefix("#").uppercase()
@@ -814,35 +707,34 @@ fun FeedScreen(
 
                     if (filtered.isEmpty()) {
                         item {
-                            Card(
+                            Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = CardWhite)
+                                shape = RoundedCornerShape(20.dp),
+                                color = CardWhite,
+                                border = BorderStroke(1.dp, MimoInkBorder)
                             ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(32.dp),
+                                        .padding(28.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.PostAdd,
-                                        contentDescription = null,
-                                        tint = RoyalBlue,
-                                        modifier = Modifier.size(44.dp)
-                                    )
+                                    MimoMascot(mood = MimoMascotMood.THINKING, size = 72.dp)
                                     Text(
                                         text = if (selectedTab == FeedTab.FOLLOWING) {
                                             "لا توجد منشورات من المتابَعين بعد"
                                         } else {
-                                            "لا توجد منشورات مطابقة في هذا القسم"
+                                            "لا توجد منشورات مطابقة هنا"
                                         },
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = SlateText
+                                        color = AcademyNavy
                                     )
                                     Text(
                                         text = "كن أول من يطرح سؤالاً أو يشارك ملخصاً مفيداً!",
+                                        fontFamily = IbmPlexSansArabicFontFamily,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MutedSlate
                                     )
@@ -954,6 +846,88 @@ fun FeedScreen(
             }
             item { Spacer(modifier = Modifier.height(12.dp)) }
         }
+        }
+    }
+}
+
+@Composable
+private fun FeedQuickActionTile(
+    icon: ImageVector,
+    label: String,
+    subtitle: String,
+    iconTint: Color,
+    badgeGradient: List<Color>,
+    containerColor: Color = CardWhite,
+    borderColor: Color = MimoInkBorder,
+    showLiveDot: Boolean = false,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(Brush.linearGradient(badgeGradient)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                if (showLiveDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldGreen)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    fontFamily = ReadexProFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = AcademyNavy,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontFamily = IbmPlexSansArabicFontFamily,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MutedSlate,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

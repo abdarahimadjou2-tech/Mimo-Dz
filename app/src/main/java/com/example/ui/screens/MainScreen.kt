@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,21 +25,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,7 +58,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,55 +68,44 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.model.AdSettings
 import com.example.model.Announcement
 import com.example.model.AppNotification
 import com.example.model.ChallengeRoom
 import com.example.model.ChallengeRoomMode
+import com.example.model.Course
 import com.example.model.Post
 import com.example.model.PrivateRoom
 import com.example.model.SponsoredAd
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.service.BackgroundUploadState
-import com.example.teacher.BacFullSuggestedExam
-import com.example.teacher.BacSubject
-import com.example.teacher.MathUnit
-import com.example.teacher.MimoTeacherProgressManager
-import com.example.teacher.resolveDefaultStreamFromProfile
 import com.example.ui.components.AdMobBannerStrip
+import com.example.ui.components.MimoNotebookBackground
 import com.example.ui.components.SponsoredBannerAdStrip
-import com.example.ui.screens.mimo_academy.MimoAcademyHomeScreen
-import com.example.ui.screens.mimo_academy.MimoAcademySetupScreen
-import com.example.ui.screens.mimo_academy.MimoAcademySubjectsScreen
-import com.example.ui.screens.mimo_academy.MimoAcademyToolsScreen
-import com.example.ui.screens.mimo_academy.MimoCommunityChatsPane
-import com.example.ui.screens.mimo_academy.MimoCommunityHubHeader
-import com.example.ui.screens.mimo_academy.MimoLessonExperienceScreen
-import com.example.ui.screens.mimo_teacher.MimoBacGpaCalculatorDialog
-import com.example.ui.screens.mimo_teacher.MimoFullBacExamScreen
-import com.example.ui.screens.mimo_teacher.MimoScratchpadDialog
-import com.example.ui.theme.AcademyBorder
-import com.example.ui.theme.CairoFontFamily
+import com.example.ui.theme.AcademyNavy
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
-import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
 import com.example.ui.theme.MimoDzLogo
+import com.example.ui.theme.MimoHighlighterGold
+import com.example.ui.theme.MimoInkBorder
 import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.ObsidianNavy
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ReadexProFontFamily
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueBright
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
-import com.example.ui.theme.SurfaceBackground
 import com.example.viewmodel.FeedTab
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
@@ -129,9 +116,8 @@ enum class MainBottomTab(
     val unselectedIcon: ImageVector
 ) {
     HOME("الرئيسية", Icons.Filled.Home, Icons.Outlined.Home),
-    SUBJECTS("المواد", Icons.Filled.MenuBook, Icons.Outlined.MenuBook),
+    COURSES("الدورات", Icons.Filled.School, Icons.Outlined.School),
     COMMUNITY("المجتمع", Icons.Filled.Groups, Icons.Outlined.Groups),
-    TOOLS("الأدوات", Icons.Filled.Build, Icons.Outlined.Build),
     PROFILE("حسابي", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
@@ -216,7 +202,7 @@ fun MainScreen(
     onPostViewed: (Post) -> Unit = {},
     uploadState: BackgroundUploadState? = null,
     onDismissUploadStatus: () -> Unit = {},
-    // Community / Challenges props (0=Chats, 1=Groups & Challenges, 2=Feed)
+    // Rooms / Challenges props
     roomsSectionIndex: Int = 0,
     onSelectRoomsSectionIndex: (Int) -> Unit = {},
     communitySubTabIndex: Int = 0,
@@ -231,57 +217,25 @@ fun MainScreen(
     onJoinPublicChallenge: (ChallengeRoom, Boolean) -> Unit = { _, _ -> },
     onOpenStudyFocus: () -> Unit = {},
     isStudyFocusActive: Boolean = false,
-    onOpenMimoTeacher: () -> Unit = {},
     showNotificationsSheetExternal: Boolean = false,
-    onDismissNotificationsSheetExternal: () -> Unit = {}
+    onDismissNotificationsSheetExternal: () -> Unit = {},
+    // Courses props
+    coursesState: UiState<List<Course>> = UiState.Success(emptyList()),
+    enrolledCourseIds: Set<String> = emptySet(),
+    selectedCourseCohortFilter: String = "ALL",
+    selectedCourseSubjectFilter: String? = null,
+    coursesBusy: Boolean = false,
+    onSelectCourseCohortFilter: (String) -> Unit = {},
+    onSelectCourseSubjectFilter: (String?) -> Unit = {},
+    onEnrollInCourse: (Course, String, String, () -> Unit) -> Unit = { _, _, _, _ -> },
+    onCancelCourseEnrollment: (Course, () -> Unit) -> Unit = { _, _ -> }
 ) {
-    val context = LocalContext.current
-    val fallbackStream = remember(currentUser.cohortKey, currentUser.stream) {
-        resolveDefaultStreamFromProfile(currentUser.cohortKey, currentUser.stream)
-    }
-    LaunchedEffect(Unit) {
-        MimoTeacherProgressManager.ensureLoaded(context, fallbackStream)
-    }
-    val progress by MimoTeacherProgressManager.progress.collectAsState()
-
     var bannerIndex by remember(bannerAds.size) { mutableIntStateOf(0) }
-    var activeUnit by remember { mutableStateOf<MathUnit?>(null) }
-    var showGpaDialog by remember { mutableStateOf(false) }
-    var showScratchpadDialog by remember { mutableStateOf(false) }
-    var activeExamPaper by remember { mutableStateOf<BacFullSuggestedExam?>(null) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
-    var showSetupDialog by remember { mutableStateOf(false) }
-    var pendingSubject by remember { mutableStateOf<BacSubject?>(null) }
 
     val effectiveShowNotifications = showNotificationsSheet || showNotificationsSheetExternal
 
-    // First-run mandatory stream, year & wilaya setup before showing the tailored academy
-    if (!progress.academySetupCompleted) {
-        MimoAcademySetupScreen(
-            initialStream = progress.selectedStream,
-            initialWilayaCode = currentUser.wilayaCode.toInt().takeIf { it in 1..58 } ?: progress.homeWilayaCode,
-            initialNickname = progress.studentNickname.ifBlank {
-                currentUser.firstName.ifBlank { currentUser.fullName.trim().split(" ").firstOrNull().orEmpty() }
-            },
-            initialDreamMajor = progress.dreamMajor,
-            initialStudyMinutes = progress.dailyStudyMinutes,
-            isEditMode = false,
-            onComplete = { year, stream, wilayaCode, nickname, dreamMajor, studyMins ->
-                MimoTeacherProgressManager.completeAcademySetup(
-                    context = context,
-                    year = year,
-                    stream = stream,
-                    wilayaCode = wilayaCode,
-                    nickname = nickname,
-                    dreamMajor = dreamMajor,
-                    dailyStudyMinutes = studyMins
-                )
-            }
-        )
-        return
-    }
-
-    BackHandler(enabled = selectedBottomTab != MainBottomTab.HOME && activeUnit == null && activeExamPaper == null) {
+    BackHandler(enabled = selectedBottomTab != MainBottomTab.HOME) {
         onSelectBottomTab(MainBottomTab.HOME)
     }
 
@@ -299,23 +253,27 @@ fun MainScreen(
         (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     }
 
-    val showGlobalTopBar = selectedBottomTab == MainBottomTab.COMMUNITY || selectedBottomTab == MainBottomTab.PROFILE
-
-    Scaffold(
-        containerColor = SurfaceBackground,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            if (showGlobalTopBar) {
-                Column {
+    MimoNotebookBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                Column(modifier = Modifier.background(CardWhite)) {
                     TopAppBar(
-                        title = { MimoDzLogo(iconSize = 32.dp, compact = true) },
+                        title = {
+                            MimoDzLogo(iconSize = 32.dp, compact = true)
+                        },
                         actions = {
                             if (isAdmin) {
                                 IconButton(
                                     onClick = onOpenAdminDashboard,
                                     modifier = Modifier.testTag("topbar_admin_button")
                                 ) {
-                                    Icon(Icons.Filled.AdminPanelSettings, contentDescription = "الإدارة", tint = EmeraldGreen)
+                                    Icon(
+                                        Icons.Filled.AdminPanelSettings,
+                                        contentDescription = "الإدارة",
+                                        tint = EmeraldGreen
+                                    )
                                 }
                             }
                             IconButton(
@@ -328,7 +286,7 @@ fun MainScreen(
                                     Icon(
                                         Icons.Filled.Timer,
                                         contentDescription = "وقت الدراسة",
-                                        tint = if (isStudyFocusActive) EmeraldGreen else RoyalBlue
+                                        tint = if (isStudyFocusActive) EmeraldGreen else AcademyNavy
                                     )
                                 }
                             }
@@ -358,7 +316,7 @@ fun MainScreen(
                                 },
                                 modifier = Modifier.testTag("topbar_search_button")
                             ) {
-                                Icon(Icons.Filled.Search, contentDescription = "بحث", tint = RoyalBlue)
+                                Icon(Icons.Filled.Search, contentDescription = "بحث", tint = AcademyNavy)
                             }
                             IconButton(
                                 onClick = { showNotificationsSheet = true },
@@ -376,55 +334,40 @@ fun MainScreen(
                                         }
                                     }
                                 ) {
-                                    Icon(Icons.Filled.Notifications, contentDescription = "الإشعارات", tint = MutedSlate)
+                                    Icon(Icons.Filled.Notifications, contentDescription = "الإشعارات", tint = AcademyNavy)
                                 }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = CardWhite)
                     )
-                    HorizontalDivider(color = DividerGray, thickness = 0.8.dp)
+                    HorizontalDivider(color = MimoInkBorder, thickness = 1.dp)
                 }
-            }
-        },
-        bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (bannerAds.isNotEmpty()) {
-                    val activeBanner = bannerAds[bannerIndex % bannerAds.size]
-                    Crossfade(targetState = activeBanner, label = "bottom_banner_ad_rotation") { ad ->
-                        SponsoredBannerAdStrip(ad = ad, onAdClick = onAdClick)
+            },
+            bottomBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (bannerAds.isNotEmpty()) {
+                        val activeBanner = bannerAds[bannerIndex % bannerAds.size]
+                        Crossfade(targetState = activeBanner, label = "bottom_banner_ad_rotation") { ad ->
+                            SponsoredBannerAdStrip(ad = ad, onAdClick = onAdClick)
+                        }
                     }
-                }
-                if (admobBannerEnabled) {
-                    AdMobBannerStrip(adUnitId = admobBannerUnitId)
-                }
-                // Tactile floating pill bottom navigation bar (pure MIMO DZ identity)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Transparent)
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                    if (admobBannerEnabled) {
+                        AdMobBannerStrip(adUnitId = admobBannerUnitId)
+                    }
+                    // Flagship dark Obsidian floating pill navigation dock
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 4.dp)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        // Solid tactile shadow ledge
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .offset(y = 4.dp)
-                                .clip(RoundedCornerShape(28.dp))
-                                .background(com.example.ui.theme.MimoShadowInk.copy(alpha = 0.22f))
-                        )
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(28.dp),
-                            color = CardWhite,
-                            border = BorderStroke(1.6.dp, com.example.ui.theme.MimoInkBorder),
-                            shadowElevation = 0.dp
+                            shape = RoundedCornerShape(30.dp),
+                            color = ObsidianNavy.copy(alpha = 0.97f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                            shadowElevation = 14.dp
                         ) {
                             Row(
                                 modifier = Modifier
@@ -435,16 +378,24 @@ fun MainScreen(
                             ) {
                                 MainBottomTab.entries.forEach { tab ->
                                     val selected = tab == selectedBottomTab
+                                    val pillBg by animateColorAsState(
+                                        targetValue = if (selected) RoyalBlue else Color.Transparent,
+                                        animationSpec = tween(durationMillis = 200),
+                                        label = "nav_pill_bg"
+                                    )
+                                    val contentTint by animateColorAsState(
+                                        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                                        animationSpec = tween(durationMillis = 200),
+                                        label = "nav_content_tint"
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .background(
-                                                if (selected) RoyalBlue else Color.Transparent
-                                            )
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(pillBg)
                                             .clickable { onSelectBottomTab(tab) }
-                                            .padding(vertical = 7.dp, horizontal = 2.dp)
+                                            .padding(vertical = 8.dp, horizontal = 4.dp)
                                             .testTag("bottom_tab_${tab.name}"),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -452,53 +403,55 @@ fun MainScreen(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                if (tab == MainBottomTab.COMMUNITY && unreadMessagesCount > 0) {
-                                                    BadgedBox(
-                                                        badge = {
-                                                            Badge(containerColor = DangerRed) {
-                                                                Text(
-                                                                    if (unreadMessagesCount > 9) "9+" else "$unreadMessagesCount",
-                                                                    color = Color.White,
-                                                                    fontSize = 9.sp
-                                                                )
-                                                            }
+                                            if (tab == MainBottomTab.COMMUNITY && unreadMessagesCount > 0) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge(containerColor = DangerRed) {
+                                                            Text(
+                                                                if (unreadMessagesCount > 9) "9+" else "$unreadMessagesCount",
+                                                                color = Color.White,
+                                                                fontSize = 9.sp
+                                                            )
                                                         }
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                            contentDescription = tab.labelAr,
-                                                            tint = if (selected) Color.White else MutedSlate,
-                                                            modifier = Modifier.size(21.dp)
-                                                        )
                                                     }
-                                                } else {
+                                                ) {
                                                     Icon(
                                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                                         contentDescription = tab.labelAr,
-                                                        tint = if (selected) Color.White else MutedSlate,
+                                                        tint = contentTint,
                                                         modifier = Modifier.size(21.dp)
                                                     )
                                                 }
+                                            } else if (tab == MainBottomTab.COURSES && enrolledCourseIds.isNotEmpty() && !selected) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge(containerColor = EmeraldGreen)
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = tab.unselectedIcon,
+                                                        contentDescription = tab.labelAr,
+                                                        tint = contentTint,
+                                                        modifier = Modifier.size(21.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.labelAr,
+                                                    tint = contentTint,
+                                                    modifier = Modifier.size(21.dp)
+                                                )
                                             }
                                             Text(
                                                 text = tab.labelAr,
-                                                fontFamily = CairoFontFamily,
-                                                color = if (selected) Color.White else MutedSlate,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                                fontSize = 10.sp,
+                                                fontFamily = ReadexProFontFamily,
+                                                color = contentTint,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 11.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (selected) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(14.dp)
-                                                        .height(2.5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(com.example.ui.theme.MimoHighlighterGold)
-                                                )
-                                            }
                                         }
                                     }
                                 }
@@ -507,367 +460,228 @@ fun MainScreen(
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when (selectedBottomTab) {
-                MainBottomTab.HOME -> {
-                    MimoAcademyHomeScreen(
-                        studentName = currentUser.fullName,
-                        unreadNotificationsCount = unreadCount,
-                        onOpenSubjectsTab = {
-                            pendingSubject = null
-                            onSelectBottomTab(MainBottomTab.SUBJECTS)
-                        },
-                        onOpenSubject = { subj ->
-                            pendingSubject = subj
-                            onSelectBottomTab(MainBottomTab.SUBJECTS)
-                        },
-                        onOpenToolsTab = { onSelectBottomTab(MainBottomTab.TOOLS) },
-                        onOpenCommunityTab = { onSelectBottomTab(MainBottomTab.COMMUNITY) },
-                        onOpenUnit = { unit -> activeUnit = unit },
-                        onOpenGpaCalculator = { showGpaDialog = true },
-                        onOpenStudyFocus = onOpenStudyFocus,
-                        onOpenSearch = onOpenGlobalSearch,
-                        onOpenNotifications = { showNotificationsSheet = true },
-                        onEditSetup = { showSetupDialog = true }
-                    )
-                }
-
-                MainBottomTab.SUBJECTS -> {
-                    MimoAcademySubjectsScreen(
-                        onOpenUnit = { unit -> activeUnit = unit },
-                        onOpenExamPaper = { exam -> activeExamPaper = exam },
-                        onEditStream = { showSetupDialog = true },
-                        initialSubject = pendingSubject,
-                        onInitialSubjectConsumed = { pendingSubject = null }
-                    )
-                }
-
-                MainBottomTab.COMMUNITY -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        MimoCommunityHubHeader(
-                            selectedTabIndex = communitySubTabIndex.coerceIn(0, 2),
-                            onSelectTabIndex = onSelectCommunitySubTabIndex,
-                            unreadMessagesCount = unreadMessagesCount
-                        )
-                        HorizontalDivider(color = DividerGray, thickness = 1.dp)
-
-                        Box(modifier = Modifier.weight(1f)) {
-                            when (communitySubTabIndex.coerceIn(0, 2)) {
-                                // 0 = المحادثات
-                                0 -> {
-                                    MimoCommunityChatsPane(
-                                        stream = progress.selectedStream,
-                                        unreadMessagesCount = unreadMessagesCount,
-                                        onOpenGeneralChat = onOpenGeneralChat,
-                                        onOpenTeacherGroup = onOpenTeacherGroup,
-                                        onOpenChatInbox = onOpenChatInbox,
-                                        onOpenGroupsTab = { onSelectCommunitySubTabIndex(1) }
-                                    )
-                                }
-                                // 1 = المجموعات والتحديات
-                                1 -> {
-                                    val recentImagePosts = remember(feedState) {
-                                        (feedState as? UiState.Success)?.data
-                                            ?.filter { it.allImages().isNotEmpty() }
-                                            .orEmpty()
-                                    }
-                                    RoomsScreen(
-                                        currentUser = currentUser,
-                                        roomsState = roomsState,
-                                        publicRoomsState = publicRoomsState,
-                                        onOpenRoom = onOpenRoom,
-                                        onOpenGeneralChat = onOpenGeneralChat,
-                                        onCreateRoom = onCreateRoom,
-                                        onJoinPublicRoom = onJoinPublicRoom,
-                                        onOpenTeacherGroup = onOpenTeacherGroup,
-                                        selectedSectionIndex = roomsSectionIndex,
-                                        onSelectSectionIndex = onSelectRoomsSectionIndex,
-                                        myChallengesState = myChallengesState,
-                                        publicChallengesState = publicChallengesState,
-                                        recentPostsWithImages = recentImagePosts,
-                                        challengeBusy = challengeBusy,
-                                        onCreateChallenge = onCreateChallenge,
-                                        onJoinChallengeByCode = onJoinChallengeByCode,
-                                        onOpenChallengeRoom = onOpenChallengeRoom,
-                                        onJoinPublicChallenge = onJoinPublicChallenge
-                                    )
-                                }
-                                // 2 = المنشورات الدراسية
-                                else -> {
-                                    FeedScreen(
-                                        currentUser = currentUser,
-                                        selectedTab = selectedFeedTab,
-                                        searchQuery = searchQuery,
-                                        selectedSubjectFilter = selectedSubjectFilter,
-                                        activeCohortFilter = activeCohortFilter,
-                                        feedState = feedState,
-                                        likedPostIds = likedPostIds,
-                                        bookmarkedPostIds = bookmarkedPostIds,
-                                        onSelectTab = onSelectFeedTab,
-                                        onSelectSubjectFilter = onSelectSubjectFilter,
-                                        onSelectTeacherCohortFilter = onSelectTeacherCohortFilter,
-                                        onLookupShortId = onLookupShortId,
-                                        onOpenGlobalSearch = onOpenGlobalSearch,
-                                        onOpenCreatePost = onOpenCreatePost,
-                                        onOpenGeneralChat = onOpenGeneralChat,
-                                        onAuthorClick = onAuthorClick,
-                                        onLikeClick = onLikeClick,
-                                        onCommentClick = onCommentClick,
-                                        onBookmarkClick = onBookmarkClick,
-                                        onReportClick = onReportPost,
-                                        onEditClick = onEditPost,
-                                        onDeleteClick = onDeletePost,
-                                        latestAnnouncement = announcements.firstOrNull(),
-                                        nativeAds = nativeAds,
-                                        feedAdInterval = feedAdInterval,
-                                        onAdClick = onAdClick,
-                                        onReportPostImage = onReportPostImage,
-                                        onLoadMorePosts = onLoadMorePosts,
-                                        isRefreshing = isRefreshingFeed,
-                                        isLoadingMore = isLoadingMoreFeed,
-                                        hasMorePosts = hasMoreFeedPosts,
-                                        onRefresh = onRefreshFeed,
-                                        admobNativeEnabled = admobNativeEnabled,
-                                        admobNativeUnitId = admobNativeUnitId,
-                                        firestoreDb = firestoreDb,
-                                        onOpenVideoInReels = {},
-                                        onOpenCreateReel = onOpenCreatePost,
-                                        onShowLikersClick = onShowLikersClick,
-                                        onVotePoll = onVotePoll,
-                                        onOpenChallengesHub = {
-                                            onSelectRoomsSectionIndex(0)
-                                            onSelectCommunitySubTabIndex(1)
-                                        },
-                                        onOpenStudyFocus = onOpenStudyFocus,
-                                        isStudyFocusActive = isStudyFocusActive,
-                                        onOpenMimoTeacher = { onSelectBottomTab(MainBottomTab.SUBJECTS) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                MainBottomTab.TOOLS -> {
-                    MimoAcademyToolsScreen(
-                        onOpenGpaCalculator = { showGpaDialog = true },
-                        onOpenScratchpad = { showScratchpadDialog = true },
-                        onOpenStudyFocus = onOpenStudyFocus,
-                        onOpenExamPaper = { exam -> activeExamPaper = exam },
-                        onEditSetup = { showSetupDialog = true }
-                    )
-                }
-
-                MainBottomTab.PROFILE -> {
-                    ProfileScreen(
-                        profile = currentUser,
-                        currentUser = currentUser,
-                        isOwnProfile = true,
-                        isAdmin = isAdmin,
-                        isFollowing = false,
-                        userPosts = ownPosts,
-                        bookmarkedPosts = bookmarkedPosts,
-                        likedPostIds = likedPostIds,
-                        bookmarkedPostIds = bookmarkedPostIds,
-                        onCopyIdFeedback = onCopyIdFeedback,
-                        onToggleFollow = {},
-                        onUpdateBioAndName = onUpdateBioAndName,
-                        onOpenAdminDashboard = onOpenAdminDashboard,
-                        onOpenAboutPrivacy = onOpenAboutPrivacy,
-                        onSignOut = onSignOut,
-                        onAuthorClick = onAuthorClick,
-                        onLikeClick = onLikeClick,
-                        onCommentClick = onCommentClick,
-                        onBookmarkClick = onBookmarkClick,
-                        onReportClick = onReportPost,
-                        onEditClick = onEditPost,
-                        onDeleteClick = onDeletePost,
-                        onLoadBookmarks = onLoadBookmarks,
-                        onReportPostImage = onReportPostImage,
-                        firestoreDb = firestoreDb,
-                        onOpenVideoInReels = {},
-                        onUpdateAvatar = onUpdateAvatar,
-                        onOpenFollowers = onOpenFollowers,
-                        onOpenFollowing = onOpenFollowing,
-                        onShowLikersClick = onShowLikersClick,
-                        onVotePoll = onVotePoll
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = uploadState != null,
+        ) { innerPadding ->
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .fillMaxSize()
+                    .padding(innerPadding)
             ) {
-                uploadState?.let { state ->
-                    val bannerBg = when {
-                        state.errorMessage != null -> Color(0xFFFEF2F2)
-                        state.completedSuccess -> EmeraldGreenContainer
-                        else -> CardWhite
+                when (selectedBottomTab) {
+                    MainBottomTab.HOME -> {
+                        FeedScreen(
+                            currentUser = currentUser,
+                            selectedTab = selectedFeedTab,
+                            searchQuery = searchQuery,
+                            selectedSubjectFilter = selectedSubjectFilter,
+                            activeCohortFilter = activeCohortFilter,
+                            feedState = feedState,
+                            likedPostIds = likedPostIds,
+                            bookmarkedPostIds = bookmarkedPostIds,
+                            onSelectTab = onSelectFeedTab,
+                            onSelectSubjectFilter = onSelectSubjectFilter,
+                            onSelectTeacherCohortFilter = onSelectTeacherCohortFilter,
+                            onLookupShortId = onLookupShortId,
+                            onOpenGlobalSearch = onOpenGlobalSearch,
+                            onOpenCreatePost = onOpenCreatePost,
+                            onOpenGeneralChat = onOpenGeneralChat,
+                            onAuthorClick = onAuthorClick,
+                            onLikeClick = onLikeClick,
+                            onCommentClick = onCommentClick,
+                            onBookmarkClick = onBookmarkClick,
+                            onReportClick = onReportPost,
+                            onEditClick = onEditPost,
+                            onDeleteClick = onDeletePost,
+                            latestAnnouncement = announcements.firstOrNull(),
+                            nativeAds = nativeAds,
+                            feedAdInterval = feedAdInterval,
+                            onAdClick = onAdClick,
+                            onReportPostImage = onReportPostImage,
+                            onLoadMorePosts = onLoadMorePosts,
+                            isRefreshing = isRefreshingFeed,
+                            isLoadingMore = isLoadingMoreFeed,
+                            hasMorePosts = hasMoreFeedPosts,
+                            onRefresh = onRefreshFeed,
+                            admobNativeEnabled = admobNativeEnabled,
+                            admobNativeUnitId = admobNativeUnitId,
+                            firestoreDb = firestoreDb,
+                            onOpenVideoInReels = {},
+                            onOpenCreateReel = onOpenCreatePost,
+                            onShowLikersClick = onShowLikersClick,
+                            onVotePoll = onVotePoll,
+                            onOpenChallengesHub = {
+                                onSelectRoomsSectionIndex(0)
+                                onSelectBottomTab(MainBottomTab.COMMUNITY)
+                            },
+                            onOpenStudyFocus = onOpenStudyFocus,
+                            isStudyFocusActive = isStudyFocusActive,
+                            onOpenCourses = { onSelectBottomTab(MainBottomTab.COURSES) }
+                        )
                     }
-                    val accent = when {
-                        state.errorMessage != null -> DangerRed
-                        state.completedSuccess -> EmeraldGreen
-                        else -> RoyalBlue
+
+                    MainBottomTab.COURSES -> {
+                        CoursesScreen(
+                            currentUser = currentUser,
+                            coursesState = coursesState,
+                            enrolledCourseIds = enrolledCourseIds,
+                            selectedCohortFilter = selectedCourseCohortFilter,
+                            selectedSubjectFilter = selectedCourseSubjectFilter,
+                            busy = coursesBusy,
+                            onSelectCohortFilter = onSelectCourseCohortFilter,
+                            onSelectSubjectFilter = onSelectCourseSubjectFilter,
+                            onEnrollInCourse = onEnrollInCourse,
+                            onCancelEnrollment = onCancelCourseEnrollment
+                        )
                     }
-                    Surface(
-                        color = bannerBg,
-                        shape = RoundedCornerShape(14.dp),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("background_upload_banner")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                    MainBottomTab.COMMUNITY -> {
+                        val recentImagePosts = remember(feedState) {
+                            (feedState as? UiState.Success)?.data
+                                ?.filter { it.allImages().isNotEmpty() }
+                                .orEmpty()
+                        }
+                        RoomsScreen(
+                            currentUser = currentUser,
+                            roomsState = roomsState,
+                            publicRoomsState = publicRoomsState,
+                            onOpenRoom = onOpenRoom,
+                            onOpenGeneralChat = onOpenGeneralChat,
+                            onCreateRoom = onCreateRoom,
+                            onJoinPublicRoom = onJoinPublicRoom,
+                            onOpenTeacherGroup = onOpenTeacherGroup,
+                            selectedSectionIndex = roomsSectionIndex,
+                            onSelectSectionIndex = onSelectRoomsSectionIndex,
+                            myChallengesState = myChallengesState,
+                            publicChallengesState = publicChallengesState,
+                            recentPostsWithImages = recentImagePosts,
+                            challengeBusy = challengeBusy,
+                            onCreateChallenge = onCreateChallenge,
+                            onJoinChallengeByCode = onJoinChallengeByCode,
+                            onOpenChallengeRoom = onOpenChallengeRoom,
+                            onJoinPublicChallenge = onJoinPublicChallenge
+                        )
+                    }
+
+                    MainBottomTab.PROFILE -> {
+                        ProfileScreen(
+                            profile = currentUser,
+                            currentUser = currentUser,
+                            isOwnProfile = true,
+                            isAdmin = isAdmin,
+                            isFollowing = false,
+                            userPosts = ownPosts,
+                            bookmarkedPosts = bookmarkedPosts,
+                            likedPostIds = likedPostIds,
+                            bookmarkedPostIds = bookmarkedPostIds,
+                            onCopyIdFeedback = onCopyIdFeedback,
+                            onToggleFollow = {},
+                            onUpdateBioAndName = onUpdateBioAndName,
+                            onOpenAdminDashboard = onOpenAdminDashboard,
+                            onOpenAboutPrivacy = onOpenAboutPrivacy,
+                            onSignOut = onSignOut,
+                            onAuthorClick = onAuthorClick,
+                            onLikeClick = onLikeClick,
+                            onCommentClick = onCommentClick,
+                            onBookmarkClick = onBookmarkClick,
+                            onReportClick = onReportPost,
+                            onEditClick = onEditPost,
+                            onDeleteClick = onDeletePost,
+                            onLoadBookmarks = onLoadBookmarks,
+                            onReportPostImage = onReportPostImage,
+                            firestoreDb = firestoreDb,
+                            onOpenVideoInReels = {},
+                            onUpdateAvatar = onUpdateAvatar,
+                            onOpenFollowers = onOpenFollowers,
+                            onOpenFollowing = onOpenFollowing,
+                            onShowLikersClick = onShowLikersClick,
+                            onVotePoll = onVotePoll
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = uploadState != null,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    uploadState?.let { state ->
+                        val bannerBg = when {
+                            state.errorMessage != null -> Color(0xFFFEF2F2)
+                            state.completedSuccess -> EmeraldGreenContainer
+                            else -> CardWhite
+                        }
+                        val accent = when {
+                            state.errorMessage != null -> DangerRed
+                            state.completedSuccess -> EmeraldGreen
+                            else -> RoyalBlue
+                        }
+                        Surface(
+                            color = bannerBg,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MimoInkBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("background_upload_banner")
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = state.phaseLabelAr,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = accent
-                                    )
-                                    Text(
-                                        text = state.errorMessage ?: state.title,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SlateText,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (state.isRunning) {
-                                    Text(
-                                        text = "${(state.progress * 100).toInt()}%",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = accent
-                                    )
-                                } else {
-                                    IconButton(
-                                        onClick = onDismissUploadStatus,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "إغلاق التنبيه",
-                                            tint = MutedSlate,
-                                            modifier = Modifier.size(18.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = state.phaseLabelAr,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = accent
+                                        )
+                                        Text(
+                                            text = state.errorMessage ?: state.title,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SlateText,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    if (state.isRunning) {
+                                        Text(
+                                            text = "${(state.progress * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = accent
+                                        )
+                                    } else {
+                                        IconButton(
+                                            onClick = onDismissUploadStatus,
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "إغلاق التنبيه",
+                                                tint = MutedSlate,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                            }
-                            if (state.isRunning) {
-                                LinearProgressIndicator(
-                                    progress = { state.progress.coerceIn(0.02f, 1f) },
-                                    color = accent,
-                                    trackColor = RoyalBlueContainer,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(6.dp))
-                                )
+                                if (state.isRunning) {
+                                    LinearProgressIndicator(
+                                        progress = { state.progress.coerceIn(0.02f, 1f) },
+                                        color = accent,
+                                        trackColor = RoyalBlueContainer,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
-
-    // Full-screen Rich Interactive Unit Hub & Lesson Reader (Zero truncation + station-to-station progression!)
-    activeUnit?.let { unit ->
-        val subjectUnits = remember(unit.subject, progress.selectedStream) {
-            com.example.teacher.BacMathCurriculum.unitsFor(unit.subject, progress.selectedStream)
-        }
-        val currentIdx = subjectUnits.indexOfFirst { it.id == unit.id }
-        val nextStation = if (currentIdx >= 0 && currentIdx < subjectUnits.lastIndex) {
-            subjectUnits[currentIdx + 1]
-        } else null
-
-        Dialog(
-            onDismissRequest = { activeUnit = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false)
-        ) {
-            MimoLessonExperienceScreen(
-                unit = unit,
-                stream = progress.selectedStream,
-                studentName = progress.studentNickname.ifBlank { currentUser.fullName },
-                nextUnit = nextStation,
-                onOpenNextUnit = { next -> activeUnit = next },
-                onClose = { activeUnit = null }
-            )
-        }
-    }
-
-    // Edit Stream / Wilaya / Goal Setup Dialog
-    if (showSetupDialog) {
-        Dialog(
-            onDismissRequest = { showSetupDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            MimoAcademySetupScreen(
-                initialStream = progress.selectedStream,
-                initialWilayaCode = progress.homeWilayaCode,
-                initialNickname = progress.studentNickname.ifBlank { currentUser.firstName },
-                initialDreamMajor = progress.dreamMajor,
-                initialStudyMinutes = progress.dailyStudyMinutes,
-                isEditMode = true,
-                onCancel = { showSetupDialog = false },
-                onComplete = { year, stream, wilayaCode, nickname, dreamMajor, studyMins ->
-                    MimoTeacherProgressManager.completeAcademySetup(
-                        context = context,
-                        year = year,
-                        stream = stream,
-                        wilayaCode = wilayaCode,
-                        nickname = nickname,
-                        dreamMajor = dreamMajor,
-                        dailyStudyMinutes = studyMins
-                    )
-                    showSetupDialog = false
-                }
-            )
-        }
-    }
-
-    // Full-screen suggested /20 BAC Exam Paper
-    activeExamPaper?.let { exam ->
-        Dialog(
-            onDismissRequest = { activeExamPaper = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            MimoFullBacExamScreen(
-                exam = exam,
-                studentName = progress.studentNickname.ifBlank { currentUser.fullName },
-                onBack = { activeExamPaper = null }
-            )
-        }
-    }
-
-    if (showGpaDialog) {
-        MimoBacGpaCalculatorDialog(
-            stream = progress.selectedStream,
-            onDismiss = { showGpaDialog = false }
-        )
-    }
-
-    if (showScratchpadDialog) {
-        MimoScratchpadDialog(
-            studentName = progress.studentNickname.ifBlank { currentUser.fullName },
-            pinnedTitle = "مسودة أكاديمية MIMO DZ",
-            onDismiss = { showScratchpadDialog = false }
-        )
     }
 
     if (effectiveShowNotifications) {

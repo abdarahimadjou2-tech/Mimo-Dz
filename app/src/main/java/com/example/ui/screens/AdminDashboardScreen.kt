@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.Today
@@ -73,6 +74,9 @@ import com.example.model.AdminRoleRecord
 import com.example.model.Announcement
 import com.example.model.AnnouncementPriority
 import com.example.model.ChallengeRoom
+import com.example.model.Course
+import com.example.model.CourseEnrollment
+import com.example.model.CourseEnrollmentStatus
 import com.example.model.DailyVisitRecord
 import com.example.model.ModerationConfig
 import com.example.model.ModerationContentType
@@ -109,6 +113,7 @@ import com.example.util.rememberAsyncBase64Bitmap
 
 private enum class AdminTabKind {
     REPORTS,
+    COURSES,
     CONTROL,
     DAILY_VISITS,
     SUPERVISORS,
@@ -203,7 +208,18 @@ fun AdminDashboardScreen(
     onOpenTeacherGroup: (String, String) -> Unit = { _, _ -> },
     onOpenRoom: (String) -> Unit = {},
     onOpenChallengeRoom: (String) -> Unit = {},
-    onActiveTabChanged: (String) -> Unit = {}
+    onActiveTabChanged: (String) -> Unit = {},
+    // Courses management props
+    coursesState: UiState<List<Course>> = UiState.Success(emptyList()),
+    courseEnrollmentsState: UiState<List<CourseEnrollment>> = UiState.Success(emptyList()),
+    coursesBusy: Boolean = false,
+    onCreateCourse: (Course, onDone: () -> Unit) -> Unit = { _, _ -> },
+    onUpdateCourse: (Course, onDone: () -> Unit) -> Unit = { _, _ -> },
+    onToggleCourseOpen: (Course) -> Unit = {},
+    onDeleteCourse: (String) -> Unit = {},
+    onWatchCourseEnrollments: (String) -> Unit = {},
+    onStopWatchingCourseEnrollments: () -> Unit = {},
+    onUpdateCourseEnrollmentStatus: (String, String, CourseEnrollmentStatus) -> Unit = { _, _, _ -> }
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -229,13 +245,22 @@ fun AdminDashboardScreen(
     val pendingImagesCount = pendingImageReportsCount + pendingQueueImagesCount
     val todayVisitsCount = (dailyVisitsState as? UiState.Success)?.data?.size ?: 0
 
-    val adminTabs = remember(isSuperAdmin, pendingReportsCount, pendingImagesCount, activeSupervisors.size, todayVisitsCount) {
+    val coursesCount = (coursesState as? UiState.Success)?.data?.size ?: 0
+
+    val adminTabs = remember(isSuperAdmin, pendingReportsCount, pendingImagesCount, activeSupervisors.size, todayVisitsCount, coursesCount) {
         buildList {
             add(
                 AdminTabItem(
                     AdminTabKind.REPORTS,
                     if (pendingReportsCount > 0) "البلاغات ($pendingReportsCount)" else "البلاغات",
                     Icons.Filled.Flag
+                )
+            )
+            add(
+                AdminTabItem(
+                    AdminTabKind.COURSES,
+                    if (coursesCount > 0) "الدورات ($coursesCount)" else "الدورات",
+                    Icons.Filled.School
                 )
             )
             add(AdminTabItem(AdminTabKind.CONTROL, "التحكم الشامل", Icons.Filled.ManageAccounts))
@@ -399,6 +424,19 @@ fun AdminDashboardScreen(
                     onDismissReport = onDismissReport,
                     onSuspendUser = { uid -> onSuspendUser(uid, true) },
                     onSeedCommunity = onSeedCommunity
+                )
+
+                AdminTabKind.COURSES -> AdminCoursesTab(
+                    coursesState = coursesState,
+                    enrollmentsState = courseEnrollmentsState,
+                    isSubmitting = coursesBusy || isSubmitting,
+                    onCreateCourse = onCreateCourse,
+                    onUpdateCourse = onUpdateCourse,
+                    onToggleCourseOpen = onToggleCourseOpen,
+                    onDeleteCourse = onDeleteCourse,
+                    onWatchEnrollments = onWatchCourseEnrollments,
+                    onStopWatchingEnrollments = onStopWatchingCourseEnrollments,
+                    onUpdateEnrollmentStatus = onUpdateCourseEnrollmentStatus
                 )
 
                 AdminTabKind.CONTROL -> AdminControlUsersPostsRoomsTab(

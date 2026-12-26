@@ -92,24 +92,44 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.model.AlgerianData
 import com.example.model.MutualFollowStatus
 import com.example.model.Post
 import com.example.model.UserProfile
 import com.example.model.computeMutualFollowStatus
 import com.example.ui.components.FullscreenImageViewerDialog
+import com.example.ui.components.MimoMascot
+import com.example.ui.components.MimoMascotMood
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import com.example.ui.theme.AcademyNavy
+import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
+import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
+import com.example.ui.theme.IbmPlexSansArabicFontFamily
 import com.example.ui.theme.InputBackground
+import com.example.ui.theme.MimoInkBorder
 import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.ObsidianNavy
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ReadexProFontFamily
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueBright
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.RoyalBlueDark
 import com.example.ui.theme.SlateText
-import com.example.ui.theme.SurfaceBackground
 import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
@@ -202,140 +222,243 @@ fun ProfileScreen(
     }
     val gridRows = remember(displayedPosts) { displayedPosts.chunked(2) }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Transparent),
+        contentAlignment = Alignment.TopCenter
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceBackground),
-        contentPadding = PaddingValues(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .widthIn(max = 640.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Instagram-style Profile Header Card
+        // Refined World-Class Student/Teacher Identity Card
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-                colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(26.dp),
+                border = BorderStroke(1.dp, MimoInkBorder),
+                color = CardWhite,
+                shadowElevation = 6.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Subtle signature top gradient ribbon
+                    // Flagship full-bleed Midnight Obsidian gradient hero banner
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
+                            .height(104.dp)
                             .background(
-                                Brush.horizontalGradient(
+                                Brush.linearGradient(
                                     if (profile.verifiedTeacher) {
-                                        listOf(EmeraldGreen, VerifiedGold, RoyalBlue)
+                                        listOf(ObsidianNavy, Color(0xFF064E3B), Color(0xFF1E3A8A))
                                     } else {
-                                        listOf(RoyalBlue, RoyalBlueDark, EmeraldGreen)
+                                        listOf(ObsidianNavy, ObsidianSurface, RoyalBlueDark)
                                     }
                                 )
                             )
-                    )
+                    ) {
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            drawCircle(
+                                color = RoyalBlueBright.copy(alpha = 0.24f),
+                                radius = size.height * 0.9f,
+                                center = Offset(size.width * 0.14f, size.height * 0.12f)
+                            )
+                            drawCircle(
+                                color = EmeraldGreen.copy(alpha = 0.18f),
+                                radius = size.height * 0.72f,
+                                center = Offset(size.width * 0.90f, size.height * 0.92f)
+                            )
+                        }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = if (profile.verifiedTeacher) AmberGold else Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (profile.isTeacherRole) "أستاذ" else "تلميذ",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Top Row: Ringed Avatar + 3 Instagram-style Stat Counters
+                        // Avatar (overlapping subtle cover band) + Balanced 3-Column Stat Bar
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Story-style gradient ring around avatar
                             Box(
                                 modifier = Modifier
-                                    .size(86.dp)
-                                    .border(
-                                        width = 3.dp,
-                                        brush = Brush.linearGradient(
-                                            if (profile.verifiedTeacher) {
-                                                listOf(VerifiedGold, EmeraldGreen, RoyalBlue)
-                                            } else {
-                                                listOf(RoyalBlue, EmeraldGreen)
-                                            }
-                                        ),
-                                        shape = CircleShape
-                                    )
-                                    .padding(4.dp),
+                                    .offset(y = (-24).dp)
+                                    .size(86.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                UserAvatar(
-                                    fullName = profile.fullName,
-                                    isTeacher = profile.verifiedTeacher,
-                                    size = 74.dp,
-                                    avatarBase64 = profile.avatarBase64,
-                                    online = profile.isCurrentlyOnline(),
-                                    onClick = if (isOwnProfile) {
-                                        { showAvatarOptionsDialog = true }
-                                    } else null
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(86.dp)
+                                        .clip(CircleShape)
+                                        .background(CardWhite)
+                                        .padding(3.dp)
+                                        .border(
+                                            width = 2.5.dp,
+                                            brush = Brush.linearGradient(
+                                                if (profile.verifiedTeacher) {
+                                                    listOf(VerifiedGold, EmeraldGreen, RoyalBlue)
+                                                } else {
+                                                    listOf(RoyalBlue, EmeraldGreen)
+                                                }
+                                            ),
+                                            shape = CircleShape
+                                        )
+                                        .padding(4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    UserAvatar(
+                                        fullName = profile.fullName,
+                                        isTeacher = profile.verifiedTeacher,
+                                        size = 72.dp,
+                                        avatarBase64 = profile.avatarBase64,
+                                        online = profile.isCurrentlyOnline(),
+                                        onClick = if (isOwnProfile) {
+                                            { showAvatarOptionsDialog = true }
+                                        } else null
+                                    )
+                                }
                                 if (isOwnProfile) {
-                                    Surface(
-                                        color = RoyalBlue,
-                                        shape = CircleShape,
-                                        shadowElevation = 2.dp,
+                                    Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomStart)
-                                            .size(26.dp)
-                                            .border(2.dp, CardWhite, CircleShape)
+                                            .offset(x = (-6).dp, y = 6.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .size(48.dp)
                                             .clickable { showAvatarOptionsDialog = true }
-                                            .testTag("change_avatar_button")
+                                            .testTag("change_avatar_button"),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Filled.CameraAlt,
-                                                contentDescription = "تغيير الصورة الشخصية",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(14.dp)
-                                            )
+                                        Surface(
+                                            color = RoyalBlue,
+                                            shape = CircleShape,
+                                            shadowElevation = 2.dp,
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .border(2.dp, CardWhite, CircleShape)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CameraAlt,
+                                                    contentDescription = "تغيير الصورة الشخصية",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = InputBackground.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 6.dp)
                             ) {
-                                InstagramStatColumn(label = "منشور", count = effectivePostsCount)
-                                InstagramStatColumn(
-                                    label = "متابِع",
-                                    count = profile.followersCount,
-                                    onClick = onOpenFollowers,
-                                    modifier = Modifier.testTag("profile_followers_stat")
-                                )
-                                InstagramStatColumn(
-                                    label = "أتابع",
-                                    count = profile.followingCount,
-                                    onClick = onOpenFollowing,
-                                    modifier = Modifier.testTag("profile_following_stat")
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ProfileStatItem(
+                                        label = "منشور",
+                                        count = effectivePostsCount,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    VerticalDivider(
+                                        modifier = Modifier.height(26.dp),
+                                        thickness = 1.dp,
+                                        color = MimoInkBorder
+                                    )
+                                    ProfileStatItem(
+                                        label = "متابِع",
+                                        count = profile.followersCount,
+                                        onClick = onOpenFollowers,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("profile_followers_stat")
+                                    )
+                                    VerticalDivider(
+                                        modifier = Modifier.height(26.dp),
+                                        thickness = 1.dp,
+                                        color = MimoInkBorder
+                                    )
+                                    ProfileStatItem(
+                                        label = "أتابع",
+                                        count = profile.followingCount,
+                                        onClick = onOpenFollowing,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("profile_following_stat")
+                                    )
+                                }
                             }
                         }
 
                         // Name, verified badge, copyable handle, academic subtitle & bio
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(
+                            modifier = Modifier.offset(y = (-8).dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = profile.fullName,
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = SlateText
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = AcademyNavy,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 if (profile.verifiedTeacher) {
                                     Icon(
                                         imageVector = Icons.Filled.Verified,
                                         contentDescription = "حساب موثق",
                                         tint = VerifiedGold,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -346,8 +469,10 @@ fun ProfileScreen(
                             ) {
                                 Surface(
                                     color = if (profile.verifiedTeacher) EmeraldGreenContainer else RoyalBlueContainer,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
                                         .clickable {
                                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                             clipboard.setPrimaryClip(ClipData.newPlainText("MIMO DZ ID", profile.shortId))
@@ -356,13 +481,15 @@ fun ProfileScreen(
                                         .testTag("copy_short_id_chip")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "@#${profile.shortId}",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            text = "#${profile.shortId}",
+                                            fontFamily = ReadexProFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.labelMedium,
                                             color = if (profile.verifiedTeacher) EmeraldGreen else RoyalBlue
                                         )
                                         Icon(
@@ -381,6 +508,7 @@ fun ProfileScreen(
 
                             Text(
                                 text = profile.subtitleLabel,
+                                fontFamily = IbmPlexSansArabicFontFamily,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MutedSlate
                             )
@@ -389,8 +517,7 @@ fun ProfileScreen(
                                 val mutualStatus = computeMutualFollowStatus(isFollowing, followsYou)
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(top = 4.dp)
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (mutualStatus != MutualFollowStatus.NONE) {
                                         val (badgeBg, badgeFg) = when (mutualStatus) {
@@ -406,7 +533,9 @@ fun ProfileScreen(
                                         ) {
                                             Text(
                                                 text = mutualStatus.labelAr,
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                fontFamily = ReadexProFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                style = MaterialTheme.typography.labelMedium,
                                                 color = badgeFg,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
@@ -420,7 +549,9 @@ fun ProfileScreen(
                                         ) {
                                             Text(
                                                 text = "محظور",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                fontFamily = ReadexProFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                style = MaterialTheme.typography.labelMedium,
                                                 color = DangerRed,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
@@ -432,29 +563,37 @@ fun ProfileScreen(
                             if (profile.bio.isNotBlank()) {
                                 Text(
                                     text = profile.bio,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = SlateText,
-                                    modifier = Modifier.padding(top = 2.dp)
+                                    fontFamily = IbmPlexSansArabicFontFamily,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = SlateText
                                 )
                             } else if (isOwnProfile) {
-                                Text(
-                                    text = "أضف نبذة تعريفية عن مسارك الدراسي أو موادك المفضلة...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MutedSlate,
+                                Surface(
+                                    color = InputBackground.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
-                                        .padding(top = 2.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable { showEditDialog = true }
-                                )
+                                ) {
+                                    Text(
+                                        text = "أضف نبذة تعريفية قصيرة عن مسارك وأهدافك الدراسية...",
+                                        fontFamily = IbmPlexSansArabicFontFamily,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MutedSlate,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                    )
+                                }
                             }
                         }
 
-                        // Instagram-style Highlights Row
+                        // Cohesive Horizontal Info Pills Strip (replaces oversized raw circles)
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(vertical = 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 1.dp)
                         ) {
                             item {
-                                ProfileHighlightCircle(
+                                ProfileInfoPill(
                                     icon = Icons.Filled.Favorite,
                                     label = "$totalLikesEarned إعجاب",
                                     tint = DangerRed,
@@ -462,7 +601,15 @@ fun ProfileScreen(
                                 )
                             }
                             item {
-                                ProfileHighlightCircle(
+                                ProfileInfoPill(
+                                    icon = Icons.Filled.Star,
+                                    label = "${profile.studyPoints} نقطة",
+                                    tint = VerifiedGold,
+                                    bg = VerifiedGoldContainer
+                                )
+                            }
+                            item {
+                                ProfileInfoPill(
                                     icon = Icons.Filled.LocationOn,
                                     label = profile.wilayaName,
                                     tint = RoyalBlue,
@@ -470,7 +617,7 @@ fun ProfileScreen(
                                 )
                             }
                             item {
-                                ProfileHighlightCircle(
+                                ProfileInfoPill(
                                     icon = Icons.Filled.School,
                                     label = if (profile.isTeacherRole) {
                                         if (profile.level.isNotBlank()) "${profile.subject} • ${profile.level}"
@@ -482,45 +629,35 @@ fun ProfileScreen(
                                     bg = EmeraldGreenContainer
                                 )
                             }
-                            item {
-                                ProfileHighlightCircle(
-                                    icon = Icons.Filled.WorkspacePremium,
-                                    label = if (profile.isTeacherRole) "أستاذ" else "تلميذ",
-                                    tint = VerifiedGold,
-                                    bg = VerifiedGoldContainer
-                                )
-                            }
-                            item {
-                                ProfileHighlightCircle(
-                                    icon = Icons.Filled.Star,
-                                    label = "${profile.studyPoints} نقطة",
-                                    tint = VerifiedGold,
-                                    bg = VerifiedGoldContainer
-                                )
-                            }
                         }
 
-                        // Instagram-style Action Buttons
+                        // Clean Unified Action Buttons (all >= 48dp height)
                         if (isOwnProfile) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Button(
                                     onClick = { showEditDialog = true },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .height(48.dp)
                                         .testTag("edit_profile_button"),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = InputBackground,
-                                        contentColor = SlateText
+                                        containerColor = RoyalBlue,
+                                        contentColor = Color.White
                                     )
                                 ) {
-                                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("تعديل الملف", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        text = "تعديل الملف",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
 
                                 Button(
@@ -537,17 +674,23 @@ fun ProfileScreen(
                                     },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .height(48.dp)
                                         .testTag("share_profile_button"),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = RoyalBlueContainer,
                                         contentColor = RoyalBlue
                                     )
                                 ) {
-                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("مشاركة الحساب", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        text = "مشاركة الحساب",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
@@ -558,47 +701,59 @@ fun ProfileScreen(
                                         .fillMaxWidth()
                                         .height(48.dp)
                                         .testTag("profile_admin_dashboard_button"),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
                                 ) {
                                     Icon(Icons.Filled.AdminPanelSettings, contentDescription = null)
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("لوحة الإدارة والإشراف", fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "لوحة الإدارة والإشراف",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            // Unified sleek quick-links bar (zero cramped outlined button clutter!)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = InputBackground.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MimoInkBorder.copy(alpha = 0.7f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                OutlinedButton(
-                                    onClick = { onOpenAboutPrivacy(0) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("profile_about_button"),
-                                    shape = RoundedCornerShape(10.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Filled.Info, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("حول التطبيق", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = { onOpenAboutPrivacy(1) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("profile_privacy_button"),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(Icons.Filled.PrivacyTip, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("الخصوصية", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = onSignOut,
-                                    modifier = Modifier.testTag("sign_out_button"),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "تسجيل الخروج", tint = DangerRed, modifier = Modifier.size(16.dp))
+                                    ProfileUtilitySegment(
+                                        icon = Icons.Filled.Info,
+                                        label = "حول التطبيق",
+                                        tint = RoyalBlue,
+                                        onClick = { onOpenAboutPrivacy(0) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("profile_about_button")
+                                    )
+                                    VerticalDivider(modifier = Modifier.height(22.dp), color = MimoInkBorder)
+                                    ProfileUtilitySegment(
+                                        icon = Icons.Filled.PrivacyTip,
+                                        label = "الخصوصية",
+                                        tint = EmeraldGreen,
+                                        onClick = { onOpenAboutPrivacy(1) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("profile_privacy_button")
+                                    )
+                                    VerticalDivider(modifier = Modifier.height(22.dp), color = MimoInkBorder)
+                                    ProfileUtilitySegment(
+                                        icon = Icons.AutoMirrored.Filled.ExitToApp,
+                                        label = "خروج",
+                                        tint = DangerRed,
+                                        onClick = onSignOut,
+                                        modifier = Modifier
+                                            .weight(0.8f)
+                                            .testTag("sign_out_button")
+                                    )
                                 }
                             }
                         } else {
@@ -613,7 +768,7 @@ fun ProfileScreen(
                                         .weight(1f)
                                         .height(48.dp)
                                         .testTag("follow_toggle_button"),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isFollowing) InputBackground else RoyalBlue,
                                         contentColor = if (isFollowing) SlateText else Color.White
@@ -625,7 +780,12 @@ fun ProfileScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isFollowing) "إلغاء المتابعة" else "متابعة")
+                                    Text(
+                                        text = if (isFollowing) "إلغاء المتابعة" else "متابعة",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
                                 }
 
                                 Button(
@@ -634,7 +794,7 @@ fun ProfileScreen(
                                         .weight(1f)
                                         .height(48.dp)
                                         .testTag("message_peer_button"),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = EmeraldGreen,
                                         contentColor = Color.White
@@ -646,10 +806,15 @@ fun ProfileScreen(
                                         modifier = Modifier.size(17.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("مراسلة")
+                                    Text(
+                                        text = "مراسلة",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
                                 }
 
-                                OutlinedButton(
+                                Surface(
                                     onClick = {
                                         val shareText = "حساب ${profile.fullName} (#${profile.shortId}) على MIMO DZ"
                                         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -658,10 +823,18 @@ fun ProfileScreen(
                                         }
                                         context.startActivity(Intent.createChooser(intent, "مشاركة الحساب"))
                                     },
-                                    modifier = Modifier.height(48.dp),
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = InputBackground,
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Filled.Share, contentDescription = "مشاركة الحساب")
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Share,
+                                            contentDescription = "مشاركة الحساب",
+                                            tint = AcademyNavy,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -675,7 +848,8 @@ fun ProfileScreen(
                                         .weight(1f)
                                         .height(48.dp)
                                         .testTag("block_user_button"),
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.4f))
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Block,
@@ -686,6 +860,7 @@ fun ProfileScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = if (isBlockedByMe) "إلغاء الحظر" else "حظر المستخدم",
+                                        fontFamily = ReadexProFontFamily,
                                         color = DangerRed,
                                         maxLines = 1
                                     )
@@ -697,7 +872,8 @@ fun ProfileScreen(
                                         .weight(1f)
                                         .height(48.dp)
                                         .testTag("report_user_button"),
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MimoInkBorder)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Flag,
@@ -708,6 +884,7 @@ fun ProfileScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "إبلاغ عن الحساب",
+                                        fontFamily = ReadexProFontFamily,
                                         color = SlateText,
                                         maxLines = 1
                                     )
@@ -719,14 +896,15 @@ fun ProfileScreen(
             }
         }
 
-        // Tabs + Instagram Grid/List Switcher
+        // Sleek Tabs + Grid/List Switcher Card
         item {
-            Card(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = CardWhite)
+                shape = RoundedCornerShape(16.dp),
+                color = CardWhite,
+                border = BorderStroke(1.dp, MimoInkBorder)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -734,30 +912,64 @@ fun ProfileScreen(
                 ) {
                     TabRow(
                         selectedTabIndex = selectedTab,
-                        containerColor = CardWhite,
+                        containerColor = Color.Transparent,
                         contentColor = RoyalBlue,
+                        divider = {},
+                        indicator = { positions ->
+                            if (selectedTab < positions.size) {
+                                TabRowDefaults.SecondaryIndicator(
+                                    modifier = Modifier
+                                        .tabIndicatorOffset(positions[selectedTab])
+                                        .padding(horizontal = 24.dp)
+                                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
+                                    color = RoyalBlue,
+                                    height = 3.dp
+                                )
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
                         Tab(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
-                            text = { Text(if (isOwnProfile) "منشوراتي" else "المنشورات") }
+                            modifier = Modifier.height(48.dp),
+                            text = {
+                                Text(
+                                    text = if (isOwnProfile) "منشوراتي" else "المنشورات",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selectedTab == 0) RoyalBlue else MutedSlate,
+                                    maxLines = 1
+                                )
+                            }
                         )
                         if (isOwnProfile) {
                             Tab(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                icon = null,
-                                text = { Text("المحفوظات") }
+                                modifier = Modifier.height(48.dp),
+                                text = {
+                                    Text(
+                                        text = "المحفوظات",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selectedTab == 1) RoyalBlue else MutedSlate,
+                                        maxLines = 1
+                                    )
+                                }
                             )
                         }
                     }
 
+                    VerticalDivider(
+                        modifier = Modifier.height(24.dp),
+                        thickness = 1.dp,
+                        color = DividerGray
+                    )
+
                     IconButton(
                         onClick = { isGridView = !isGridView },
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .testTag("profile_toggle_grid_button")
+                        modifier = Modifier.testTag("profile_toggle_grid_button")
                     ) {
                         Icon(
                             imageVector = if (isGridView) Icons.Filled.ViewAgenda else Icons.Filled.GridView,
@@ -771,35 +983,40 @@ fun ProfileScreen(
 
         if (displayedPosts.isEmpty()) {
             item {
-                Card(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, MimoInkBorder)
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(28.dp),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (selectedTab == 0) Icons.Filled.GridView else Icons.Filled.Bookmark,
-                                contentDescription = null,
-                                tint = MutedSlate,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                text = if (selectedTab == 0) "لا توجد منشورات بعد" else "لا توجد منشورات محفوظة بعد",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MutedSlate
-                            )
-                        }
+                        MimoMascot(mood = MimoMascotMood.THINKING, size = 64.dp)
+                        Text(
+                            text = if (selectedTab == 0) "لا توجد منشورات بعد" else "لا توجد منشورات محفوظة بعد",
+                            fontFamily = ReadexProFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AcademyNavy
+                        )
+                        Text(
+                            text = if (selectedTab == 0) {
+                                "شارك سؤالك أو ملخصك الأول ليظهر هنا"
+                            } else {
+                                "اضغط على أيقونة الحفظ في أي منشور لتجده هنا"
+                            },
+                            fontFamily = IbmPlexSansArabicFontFamily,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedSlate,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
@@ -857,6 +1074,7 @@ fun ProfileScreen(
                 }
             }
         }
+    }
     }
 
     if (showEditDialog) {
@@ -972,7 +1190,7 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun InstagramStatColumn(
+private fun ProfileStatItem(
     label: String,
     count: Long,
     onClick: (() -> Unit)? = null,
@@ -980,59 +1198,97 @@ private fun InstagramStatColumn(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(10.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {
         Text(
             text = count.toString(),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-            color = SlateText
+            fontFamily = ReadexProFontFamily,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleLarge,
+            color = AcademyNavy
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MutedSlate
+            fontFamily = IbmPlexSansArabicFontFamily,
+            style = MaterialTheme.typography.labelSmall,
+            color = MutedSlate,
+            maxLines = 1
         )
     }
 }
 
 @Composable
-private fun ProfileHighlightCircle(
+private fun ProfileInfoPill(
     icon: ImageVector,
     label: String,
     tint: Color,
     bg: Color
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.width(68.dp)
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = bg,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.16f))
     ) {
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .border(1.5.dp, tint.copy(alpha = 0.45f), CircleShape)
-                .padding(3.dp)
-                .clip(CircleShape)
-                .background(bg),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
+                contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                fontFamily = ReadexProFontFamily,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelMedium,
+                color = AcademyNavy,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun ProfileUtilitySegment(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .height(48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = SlateText,
+            fontFamily = ReadexProFontFamily,
+            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (tint == DangerRed) DangerRed else AcademyNavy,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

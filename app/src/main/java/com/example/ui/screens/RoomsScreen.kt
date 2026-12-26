@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -107,7 +108,7 @@ fun RoomsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceBackground)
+            .background(Color.Transparent)
     ) {
         val sectionTitles = listOf("التحديات المباشرة", "مجموعات الأساتذة")
         val activeSection = selectedSectionIndex.coerceIn(0, 1)
@@ -115,9 +116,15 @@ fun RoomsScreen(
             selectedTabIndex = activeSection,
             containerColor = CardWhite,
             contentColor = RoyalBlue,
+            divider = {
+                androidx.compose.material3.HorizontalDivider(color = com.example.ui.theme.MimoInkBorder, thickness = 1.dp)
+            },
             indicator = { positions ->
                 TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier.tabIndicatorOffset(positions[activeSection]),
+                    modifier = Modifier
+                        .tabIndicatorOffset(positions[activeSection])
+                        .padding(horizontal = 32.dp)
+                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
                     color = RoyalBlue,
                     height = 3.dp
                 )
@@ -127,13 +134,15 @@ fun RoomsScreen(
                 Tab(
                     selected = activeSection == idx,
                     onClick = { onSelectSectionIndex(idx) },
-                    modifier = Modifier.testTag("rooms_section_tab_$idx"),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("rooms_section_tab_$idx"),
                     text = {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (activeSection == idx) FontWeight.Bold else FontWeight.Medium
-                            ),
+                            fontFamily = com.example.ui.theme.ReadexProFontFamily,
+                            fontWeight = if (activeSection == idx) FontWeight.Bold else FontWeight.Medium,
+                            style = MaterialTheme.typography.labelLarge,
                             color = if (activeSection == idx) RoyalBlue else MutedSlate
                         )
                     }
@@ -168,7 +177,8 @@ fun RoomsScreen(
                         .fillMaxWidth()
                         .clickable(onClick = onOpenGeneralChat)
                         .testTag("rooms_open_general_chat"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, com.example.ui.theme.MimoInkBorder),
                     colors = CardDefaults.cardColors(containerColor = RoyalBlueContainer)
                 ) {
                     Row(
@@ -226,7 +236,8 @@ fun RoomsScreen(
                             .fillMaxWidth()
                             .clickable(onClick = onOpenTeacherGroup)
                             .testTag("rooms_open_teacher_group"),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, com.example.ui.theme.MimoInkBorder),
                         colors = CardDefaults.cardColors(containerColor = EmeraldGreenContainer)
                     ) {
                         Row(

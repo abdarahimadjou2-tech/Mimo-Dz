@@ -217,7 +217,7 @@ fun ChallengesHubScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceBackground)
+            .background(Color.Transparent)
             .testTag("competition_arena_hub"),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -228,8 +228,9 @@ fun ChallengesHubScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("arena_player_rank_card"),
-                shape = RoundedCornerShape(18.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.6.dp, com.example.ui.theme.MimoInkBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent)
             ) {
                 Column(
