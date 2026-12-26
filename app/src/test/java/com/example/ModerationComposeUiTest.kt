@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import com.example.model.DirectConversation
 import com.example.model.DirectMessage
@@ -252,8 +253,10 @@ class ModerationComposeUiTest {
             composeRule.onAllNodesWithTag("report_card_image_r1").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("report_card_image_r1").assertIsDisplayed()
-        composeRule.onNodeWithTag("admin_tab_4").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_tab_5").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("admin_images_tab_list").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule.onNodeWithTag("admin_images_tab_list").assertIsDisplayed()
         composeRule.onNodeWithTag("admin_images_tab_list")
