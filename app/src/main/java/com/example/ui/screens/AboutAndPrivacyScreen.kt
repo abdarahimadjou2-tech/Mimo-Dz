@@ -3,10 +3,16 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,24 +21,29 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,27 +77,49 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.AuthRepository
+import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
 import com.example.ui.theme.MimoDzLogo
+import com.example.ui.theme.MimoInkBorder
 import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.ObsidianNavy
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ReadexProFontFamily
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueBright
 import com.example.ui.theme.RoyalBlueContainer
+import com.example.ui.theme.RoyalBlueDark
 import com.example.ui.theme.SlateText
 import com.example.ui.theme.SurfaceBackground
+import com.example.ui.theme.VerifiedGold
 import kotlinx.coroutines.launch
+
+private const val DEVELOPER_PHONE_NUMBER = "0794469236"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -199,65 +233,292 @@ fun AboutAndPrivacyScreen(
                     }
                 }
 
-                // Developer Attribution Card
+                // Flagship Founder & Developer Showcase Card
                 item {
                     Card(
                         modifier = Modifier
                             .widthIn(max = 600.dp)
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = CardWhite),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                            .fillMaxWidth()
+                            .testTag("developer_showcase_card"),
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.28f)),
+                        colors = CardDefaults.cardColors(containerColor = ObsidianNavy),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(ObsidianNavy, ObsidianSurface, RoyalBlueDark)
+                                    )
+                                )
+                                .drawWithCache {
+                                    val goldCenter = Offset(size.width * 0.85f, size.height * 0.12f)
+                                    val goldRadius = (size.width * 0.56f).coerceAtLeast(1f)
+                                    val goldGlow = Brush.radialGradient(
+                                        listOf(AmberGold.copy(alpha = 0.22f), Color.Transparent),
+                                        center = goldCenter,
+                                        radius = goldRadius
+                                    )
+                                    val blueCenter = Offset(size.width * 0.12f, size.height * 0.36f)
+                                    val blueRadius = (size.width * 0.52f).coerceAtLeast(1f)
+                                    val blueGlow = Brush.radialGradient(
+                                        listOf(RoyalBlueBright.copy(alpha = 0.22f), Color.Transparent),
+                                        center = blueCenter,
+                                        radius = blueRadius
+                                    )
+                                    onDrawBehind {
+                                        drawCircle(goldGlow, radius = goldRadius, center = goldCenter)
+                                        drawCircle(blueGlow, radius = blueRadius, center = blueCenter)
+                                    }
+                                }
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            // Top role badge
+                            Surface(
+                                color = Color.White.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.45f)),
+                                shape = RoundedCornerShape(20.dp)
                             ) {
-                                Surface(
-                                    color = EmeraldGreenContainer,
-                                    shape = RoundedCornerShape(10.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Code,
                                         contentDescription = null,
-                                        tint = EmeraldGreen,
-                                        modifier = Modifier
-                                            .padding(8.dp)
-                                            .size(22.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "تطوير وبرمجة التطبيق",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MutedSlate
+                                        tint = AmberGold,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "عجو عبد الرحيم",
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = SlateText,
-                                        modifier = Modifier.testTag("developer_name_text")
+                                        text = "المؤسس ومطور التطبيق الرسمي",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFFFDE68A)
                                     )
                                 }
                             }
 
-                            HorizontalDivider(color = DividerGray)
+                            // Framed real founder portrait with gradient ring and verified badge
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(124.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(116.dp)
+                                        .border(
+                                            width = 3.dp,
+                                            brush = Brush.linearGradient(
+                                                listOf(AmberGold, RoyalBlueBright, EmeraldGreen)
+                                            ),
+                                            shape = CircleShape
+                                        )
+                                        .padding(4.dp)
+                                        .clip(CircleShape)
+                                        .background(ObsidianSurface)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.founder_portrait),
+                                        contentDescription = "صورة المبرمج ومؤسس التطبيق عجو عبد الرحيم",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                    )
+                                }
+                                Surface(
+                                    color = ObsidianNavy,
+                                    shape = CircleShape,
+                                    border = BorderStroke(2.dp, AmberGold),
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .align(Alignment.BottomEnd)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Verified,
+                                            contentDescription = "صاحب التطبيق الموثق",
+                                            tint = AmberGold,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
 
+                            // Name & title
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "عجو عبد الرحيم",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 24.sp,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.testTag("developer_name_text")
+                                )
+                                Text(
+                                    text = "مطور تطبيقات أندرويد • مؤسس منصة MIMO DZ",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+
+                            // Short founder bio
                             Text(
-                                text = "مطور برمجيات وتطبيقات أندرويد تعليمية جزائرية — صُمم هذا التطبيق ليكون خفيف الحجم، سريع الأداء، ومتوافقاً مع معايير الأمان والخصوصية.",
+                                text = "أعمل على بناء منصات تعليمية جزائرية خفيفة، سريعة، وآمنة تخدم التلاميذ والأساتذة في جميع ولايات الوطن وتُسهّل التواصل والتفوق الدراسي.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MutedSlate
+                                color = Color.White.copy(alpha = 0.82f),
+                                textAlign = TextAlign.Center
                             )
 
+                            // Compact highlight chips
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FounderBadgePill("الجزائر 🇩🇿", modifier = Modifier.weight(1f))
+                                FounderBadgePill("أداء سريع", modifier = Modifier.weight(1f))
+                                FounderBadgePill("أمان عالي", modifier = Modifier.weight(1f))
+                            }
+
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+
+                            // Phone Contact Row (Direct Call + Copy)
                             Surface(
-                                color = RoyalBlueContainer.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.45f)),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        color = EmeraldGreen.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Call,
+                                                contentDescription = null,
+                                                tint = Color(0xFF6EE7B7),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                runCatching {
+                                                    val intent = Intent(
+                                                        Intent.ACTION_DIAL,
+                                                        Uri.parse("tel:$DEVELOPER_PHONE_NUMBER")
+                                                    )
+                                                    context.startActivity(intent)
+                                                }.onFailure {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar("رقم الاتصال: $DEVELOPER_PHONE_NUMBER")
+                                                    }
+                                                }
+                                            }
+                                            .testTag("call_developer_phone_button")
+                                    ) {
+                                        Text(
+                                            text = "رقم الهاتف والاتصال المباشر",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.72f)
+                                        )
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Text(
+                                                text = DEVELOPER_PHONE_NUMBER,
+                                                fontFamily = ReadexProFontFamily,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 16.sp,
+                                                color = Color.White,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(
+                                                ClipData.newPlainText(
+                                                    "Developer Phone",
+                                                    DEVELOPER_PHONE_NUMBER
+                                                )
+                                            )
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("تم نسخ رقم الهاتف: $DEVELOPER_PHONE_NUMBER")
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("copy_developer_phone_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = "نسخ رقم الهاتف",
+                                            tint = Color(0xFF6EE7B7),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Primary Direct Call Button
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        val intent = Intent(
+                                            Intent.ACTION_DIAL,
+                                            Uri.parse("tel:$DEVELOPER_PHONE_NUMBER")
+                                        )
+                                        context.startActivity(intent)
+                                    }.onFailure {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("رقم الاتصال: $DEVELOPER_PHONE_NUMBER")
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldGreen,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "اتصال مباشر بصاحب التطبيق",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+
+                            // Email Contact Row (Open Email + Copy)
+                            Surface(
+                                color = Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
@@ -275,19 +536,46 @@ fun AboutAndPrivacyScreen(
                                     .testTag("copy_developer_email_chip")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = AuthRepository.BOOTSTRAPPED_ADMIN_EMAIL,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = RoyalBlue
-                                    )
+                                    Surface(
+                                        color = RoyalBlue.copy(alpha = 0.30f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Email,
+                                                contentDescription = null,
+                                                tint = Color(0xFF93C5FD),
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "البريد الإلكتروني الرسمي",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.72f)
+                                        )
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Text(
+                                                text = AuthRepository.BOOTSTRAPPED_ADMIN_EMAIL,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = Color(0xFFBFDBFE),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
                                         contentDescription = "نسخ البريد الإلكتروني",
-                                        tint = RoyalBlue,
+                                        tint = Color(0xFF93C5FD),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -399,7 +687,7 @@ fun AboutAndPrivacyScreen(
                         icon = Icons.Filled.DeleteForever,
                         iconTint = DangerRed,
                         title = "4. حقوقك (الاطلاع، التصحيح، والمحو النهائي)",
-                        body = "وفق القانون 18-07، يمكنك تعديل بياناتك في أي وقت أو حذف حسابك نهائياً من الزر أدناه، كما يمكنك زيارة مركز الخصوصية ($privacyCenterUrl) أو مراسلة مسؤول المعالجة (عجو عبد الرحيم) عبر: ${AuthRepository.BOOTSTRAPPED_ADMIN_EMAIL}"
+                        body = "وفق القانون 18-07، يمكنك تعديل بياناتك في أي وقت أو حذف حسابك نهائياً من الزر أدناه، كما يمكنك زيارة مركز الخصوصية ($privacyCenterUrl) أو التواصل مع مسؤول المعالجة (عجو عبد الرحيم) عبر البريد: ${AuthRepository.BOOTSTRAPPED_ADMIN_EMAIL} أو الهاتف: $DEVELOPER_PHONE_NUMBER"
                     )
                 }
 
@@ -540,3 +828,26 @@ private fun PolicySectionCard(
         }
     }
 }
+
+@Composable
+private fun FounderBadgePill(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = Color.White.copy(alpha = 0.09f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = Color.White.copy(alpha = 0.92f),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)
+        )
+    }
+}
+
