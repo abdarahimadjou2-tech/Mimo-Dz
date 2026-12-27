@@ -60,14 +60,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.AlgerianData
 import com.example.model.ChallengeDifficulty
 import com.example.model.ChallengeRoom
@@ -75,13 +79,20 @@ import com.example.model.ChallengeRoomMode
 import com.example.model.Post
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldGreenContainer
+import com.example.ui.theme.IndigoAccent
+import com.example.ui.theme.MimoInkBorder
 import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianNavy
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ReadexProFontFamily
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.RoyalBlueDark
@@ -222,89 +233,151 @@ fun ChallengesHubScreen(
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Arena Player Rank & XP Banner
+        // Championship Obsidian Arena Hero Banner
         item(key = "arena_rank_banner") {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("arena_player_rank_card"),
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.6.dp, com.example.ui.theme.MimoInkBorder),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.28f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                colors = CardDefaults.cardColors(containerColor = ObsidianNavy)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
                             Brush.linearGradient(
-                                listOf(RoyalBlueDark, RoyalBlue, Color(0xFF0E9F6E))
+                                listOf(ObsidianNavy, ObsidianSurface, RoyalBlueDark)
                             )
                         )
+                        .drawWithCache {
+                            val goldCenter = Offset(size.width * 0.14f, size.height * 0.18f)
+                            val goldRadius = (size.width * 0.56f).coerceAtLeast(1f)
+                            val goldGlow = Brush.radialGradient(
+                                listOf(AmberGold.copy(alpha = 0.22f), Color.Transparent),
+                                center = goldCenter,
+                                radius = goldRadius
+                            )
+                            val emeraldCenter = Offset(size.width * 0.88f, size.height * 0.85f)
+                            val emeraldRadius = (size.width * 0.52f).coerceAtLeast(1f)
+                            val emeraldGlow = Brush.radialGradient(
+                                listOf(EmeraldGreen.copy(alpha = 0.18f), Color.Transparent),
+                                center = emeraldCenter,
+                                radius = emeraldRadius
+                            )
+                            onDrawBehind {
+                                drawCircle(goldGlow, radius = goldRadius, center = goldCenter)
+                                drawCircle(emeraldGlow, radius = emeraldRadius, center = emeraldCenter)
+                            }
+                        }
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(12.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.linearGradient(listOf(AmberGold, VerifiedGold))
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.EmojiEvents,
                                 contentDescription = null,
-                                tint = Color(0xFFFDE68A),
-                                modifier = Modifier
-                                    .padding(10.dp)
-                                    .size(24.dp)
+                                tint = ObsidianNavy,
+                                modifier = Modifier.size(28.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "ساحة المنافسات والتحديات المباشرة",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                text = "حلبة MIMO للمنافسة",
+                                fontFamily = ReadexProFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 18.sp,
                                 color = Color.White
                             )
                             Text(
-                                text = "رتبتك: $rankTitle • ${currentUser.studyPoints} XP",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                text = rankTitle,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = Color(0xFFFDE68A)
                             )
                         }
                         Surface(
-                            color = Color.White.copy(alpha = 0.18f),
+                            color = EmeraldGreen.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.55f)),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text(
-                                text = "${allDiscoverPublicRooms.size + allMyRooms.size} غرفة",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF34D399))
+                                )
+                                Text(
+                                    text = "${allDiscoverPublicRooms.size} مباشر",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFFD1FAE5)
+                                )
+                            }
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // 3 Compact Arena Stat Pills
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ArenaStatPill(
+                            label = "نقاطك",
+                            value = "${currentUser.studyPoints} XP",
+                            accentColor = AmberGold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ArenaStatPill(
+                            label = "غرفي",
+                            value = "${allMyRooms.size}",
+                            accentColor = Color(0xFF60A5FA),
+                            modifier = Modifier.weight(1f)
+                        )
+                        ArenaStatPill(
+                            label = "مباشرة الآن",
+                            value = "${allDiscoverPublicRooms.size}",
+                            accentColor = Color(0xFF34D399),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         LinearProgressIndicator(
                             progress = { rankProgress },
-                            color = Color(0xFFFDE68A),
-                            trackColor = Color.White.copy(alpha = 0.22f),
+                            color = AmberGold,
+                            trackColor = Color.White.copy(alpha = 0.14f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(6.dp)
+                                .height(7.dp)
                                 .clip(RoundedCornerShape(4.dp))
                         )
                         Text(
                             text = if (currentUser.studyPoints >= 500L) {
-                                "بلغت أعلى رتبة في الساحة! واصل صدارة الترتيب مع زملائك."
+                                "بلغت أعلى رتبة في الحلبة! حافظ على الصدارة مع زملائك."
                             } else {
-                                "اكسب نقاط XP عبر الأسئلة الموقوتة والتحديات (الهدف التالي: $nextRankGoal XP)"
+                                "الهدف القادم: $nextRankGoal XP — شارك في التحديات الموقوتة لصعود المنصة"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.9f)
+                            color = Color.White.copy(alpha = 0.82f)
                         )
                     }
 
@@ -321,20 +394,20 @@ fun ChallengesHubScreen(
                                 showCreateDialog = true
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = RoyalBlueDark
+                                containerColor = AmberGold,
+                                contentColor = ObsidianNavy
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("create_code_challenge_button")
                         ) {
                             Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "تحدي برمز",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                                 maxLines = 1
                             )
                         }
@@ -348,20 +421,20 @@ fun ChallengesHubScreen(
                                 showCreateDialog = true
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF064E3B),
+                                containerColor = RoyalBlue,
                                 contentColor = Color.White
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("create_public_challenge_button")
                         ) {
                             Icon(Icons.Filled.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "نداء للعامة",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                                 maxLines = 1
                             )
                         }
@@ -438,78 +511,88 @@ fun ChallengesHubScreen(
             }
         }
 
-        // Top Live Arena Podium Card
+        // 3-Column Championship Podium Showcase
         if (topArenaLeaders.isNotEmpty()) {
             item(key = "arena_podium_card") {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, VerifiedGold.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
                         .testTag("arena_podium_card"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.35f)),
+                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.EmojiEvents,
-                                contentDescription = null,
-                                tint = VerifiedGold,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.EmojiEvents,
+                                    contentDescription = null,
+                                    tint = AmberGold,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "منصة أبطال التحديات",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White
+                                )
+                            }
                             Text(
-                                text = "أبطال التحديات الآن",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = SlateText
+                                text = "مباشر الآن",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFFFDE68A)
                             )
                         }
-                        topArenaLeaders.forEachIndexed { idx, (_, name, score) ->
-                            val medal = when (idx) {
-                                0 -> "🥇"
-                                1 -> "🥈"
-                                else -> "🥉"
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (idx == 0) VerifiedGoldContainer.copy(alpha = 0.55f) else SurfaceBackground)
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(text = medal, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text = name,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = SlateText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Surface(
-                                    color = RoyalBlueContainer,
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = "$score XP",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = RoyalBlue,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            val second = topArenaLeaders.getOrNull(1)
+                            val first = topArenaLeaders.getOrNull(0)
+                            val third = topArenaLeaders.getOrNull(2)
+
+                            ArenaPodiumColumn(
+                                rankLabel = "2",
+                                medal = "🥈",
+                                name = second?.second ?: "—",
+                                score = second?.third,
+                                pedestalHeight = 56.dp,
+                                accentColor = Color(0xFFCBD5E1),
+                                modifier = Modifier.weight(1f)
+                            )
+                            ArenaPodiumColumn(
+                                rankLabel = "1",
+                                medal = "🥇",
+                                name = first?.second ?: "—",
+                                score = first?.third,
+                                pedestalHeight = 80.dp,
+                                accentColor = AmberGold,
+                                modifier = Modifier.weight(1.15f)
+                            )
+                            ArenaPodiumColumn(
+                                rankLabel = "3",
+                                medal = "🥉",
+                                name = third?.second ?: "—",
+                                score = third?.third,
+                                pedestalHeight = 44.dp,
+                                accentColor = Color(0xFFD97706),
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -775,16 +858,16 @@ private fun PublicChallengeCard(
     onJoinSpeak: () -> Unit,
     onWatchSpectator: () -> Unit
 ) {
-    val thumbBitmap = rememberAsyncBase64Bitmap(room.topicImageBase64)
+    val thumbBitmap = rememberAsyncBase64Bitmap(room.topicImageBase64, maxDecodeDim = 480)
     val diff = room.difficultyEnum()
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, EmeraldGreen.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .border(1.dp, EmeraldGreen.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
             .testTag("public_challenge_card_${room.id}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -1031,4 +1114,105 @@ private fun MyChallengeRoomCard(
         }
     }
 }
+
+@Composable
+private fun ArenaStatPill(
+    label: String,
+    value: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = Color.White.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                fontFamily = ReadexProFontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                color = accentColor,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.72f),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArenaPodiumColumn(
+    rankLabel: String,
+    medal: String,
+    name: String,
+    score: Long?,
+    pedestalHeight: androidx.compose.ui.unit.Dp,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Text(text = medal, fontSize = if (rankLabel == "1") 24.sp else 18.sp)
+        Text(
+            text = name,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = if (score != null) Color.White else Color.White.copy(alpha = 0.4f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(pedestalHeight)
+                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            accentColor.copy(alpha = if (score != null) 0.34f else 0.10f),
+                            ObsidianElevated
+                        )
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    color = accentColor.copy(alpha = if (score != null) 0.55f else 0.16f),
+                    shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "#$rankLabel",
+                    fontFamily = ReadexProFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = if (rankLabel == "1") 18.sp else 14.sp,
+                    color = accentColor
+                )
+                if (score != null) {
+                    Text(
+                        text = "$score XP",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                }
+            }
+        }
+    }
+}
+
 

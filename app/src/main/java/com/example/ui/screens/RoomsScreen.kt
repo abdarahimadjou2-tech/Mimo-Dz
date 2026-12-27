@@ -110,43 +110,68 @@ fun RoomsScreen(
             .fillMaxSize()
             .background(Color.Transparent)
     ) {
-        val sectionTitles = listOf("التحديات المباشرة", "مجموعات الأساتذة")
+        val sectionTitles = listOf("ساحة المنافسة", "مجموعات الأساتذة")
         val activeSection = selectedSectionIndex.coerceIn(0, 1)
-        TabRow(
-            selectedTabIndex = activeSection,
-            containerColor = CardWhite,
-            contentColor = RoyalBlue,
-            divider = {
-                androidx.compose.material3.HorizontalDivider(color = com.example.ui.theme.MimoInkBorder, thickness = 1.dp)
-            },
-            indicator = { positions ->
-                TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier
-                        .tabIndicatorOffset(positions[activeSection])
-                        .padding(horizontal = 32.dp)
-                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
-                    color = RoyalBlue,
-                    height = 3.dp
-                )
-            }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = CardWhite,
+            border = BorderStroke(1.dp, com.example.ui.theme.MimoInkBorder),
+            shadowElevation = 1.dp
         ) {
-            sectionTitles.forEachIndexed { idx, label ->
-                Tab(
-                    selected = activeSection == idx,
-                    onClick = { onSelectSectionIndex(idx) },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("rooms_section_tab_$idx"),
-                    text = {
-                        Text(
-                            text = label,
-                            fontFamily = com.example.ui.theme.ReadexProFontFamily,
-                            fontWeight = if (activeSection == idx) FontWeight.Bold else FontWeight.Medium,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (activeSection == idx) RoyalBlue else MutedSlate
-                        )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                sectionTitles.forEachIndexed { idx, label ->
+                    val isSelected = activeSection == idx
+                    Surface(
+                        onClick = { onSelectSectionIndex(idx) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = when {
+                            isSelected && idx == 0 -> com.example.ui.theme.ObsidianNavy
+                            isSelected -> RoyalBlue
+                            else -> Color.Transparent
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("rooms_section_tab_$idx")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (idx == 0) Icons.Filled.Campaign else Icons.Filled.Groups,
+                                contentDescription = null,
+                                tint = when {
+                                    isSelected && idx == 0 -> com.example.ui.theme.AmberGold
+                                    isSelected -> Color.White
+                                    else -> MutedSlate
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                fontFamily = com.example.ui.theme.ReadexProFontFamily,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) Color.White else MutedSlate,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                )
+                }
             }
         }
 

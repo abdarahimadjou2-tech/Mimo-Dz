@@ -49,9 +49,11 @@ fun MimoMascot(
     modifier: Modifier = Modifier,
     animate: Boolean = true
 ) {
-    val transition = rememberInfiniteTransition(label = "mimo_mascot_idle")
-    val bobOffset by if (animate) {
-        transition.animateFloat(
+    val bobOffset: Float
+    val waveAngle: Float
+    if (animate) {
+        val transition = rememberInfiniteTransition(label = "mimo_mascot_idle")
+        bobOffset = transition.animateFloat(
             initialValue = -2.5f,
             targetValue = 2.5f,
             animationSpec = infiniteRepeatable(
@@ -59,22 +61,21 @@ fun MimoMascot(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "mimo_bob"
-        )
+        ).value
+        waveAngle = if (mood == MimoMascotMood.WAVING) {
+            transition.animateFloat(
+                initialValue = -16f,
+                targetValue = 22f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 620, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "mimo_wave"
+            ).value
+        } else 0f
     } else {
-        androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    }
-    val waveAngle by if (animate && mood == MimoMascotMood.WAVING) {
-        transition.animateFloat(
-            initialValue = -16f,
-            targetValue = 22f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 620, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "mimo_wave"
-        )
-    } else {
-        androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        bobOffset = 0f
+        waveAngle = 0f
     }
 
     Canvas(modifier = modifier.size(size)) {

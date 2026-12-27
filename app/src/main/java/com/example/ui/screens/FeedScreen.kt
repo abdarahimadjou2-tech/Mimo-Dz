@@ -720,7 +720,7 @@ fun FeedScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    MimoMascot(mood = MimoMascotMood.THINKING, size = 72.dp)
+                                    MimoMascot(mood = MimoMascotMood.THINKING, size = 72.dp, animate = false)
                                     Text(
                                         text = if (selectedTab == FeedTab.FOLLOWING) {
                                             "لا توجد منشورات من المتابَعين بعد"

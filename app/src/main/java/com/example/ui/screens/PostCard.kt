@@ -136,7 +136,7 @@ fun PostCard(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
         border = BorderStroke(1.dp, MimoInkBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Header row
@@ -609,7 +609,7 @@ private fun PostPhotoCollage(
     ) {
         when (imagesBase64.size) {
             1 -> {
-                val bmp = rememberAsyncBase64Bitmap(imagesBase64[0])
+                val bmp = rememberAsyncBase64Bitmap(imagesBase64[0], maxDecodeDim = 720)
                 if (bmp != null) {
                     Box(
                         modifier = Modifier
@@ -775,7 +775,7 @@ private fun CollageTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val bmp = rememberAsyncBase64Bitmap(base64)
+    val bmp = rememberAsyncBase64Bitmap(base64, maxDecodeDim = 420)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))

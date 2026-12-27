@@ -75,6 +75,7 @@ import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
+import com.example.ui.theme.StudioBg
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.VerifiedGoldContainer
 import com.example.ui.theme.WarningAmberContainer
@@ -161,7 +162,7 @@ fun RoomDetailScreen(
     }
 
     Scaffold(
-        containerColor = Color.White,
+        containerColor = StudioBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column {

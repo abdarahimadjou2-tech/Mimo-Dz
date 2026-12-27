@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -90,35 +91,28 @@ fun MimoNotebookBackground(
         modifier = modifier
             .fillMaxSize()
             .background(baseColor)
-    ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        RoyalBlue.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.85f, size.height * 0.04f),
-                    radius = size.width * 0.78f
-                ),
-                center = Offset(size.width * 0.85f, size.height * 0.04f),
-                radius = size.width * 0.78f
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        AcademyTeal.copy(alpha = 0.06f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.12f, size.height * 0.18f),
-                    radius = size.width * 0.62f
-                ),
-                center = Offset(size.width * 0.12f, size.height * 0.18f),
-                radius = size.width * 0.62f
-            )
-        }
-        content()
-    }
+            .drawWithCache {
+                val cobaltCenter = Offset(size.width * 0.85f, size.height * 0.04f)
+                val cobaltRadius = (size.width * 0.78f).coerceAtLeast(1f)
+                val cobaltBrush = Brush.radialGradient(
+                    colors = listOf(RoyalBlue.copy(alpha = 0.08f), Color.Transparent),
+                    center = cobaltCenter,
+                    radius = cobaltRadius
+                )
+                val tealCenter = Offset(size.width * 0.12f, size.height * 0.18f)
+                val tealRadius = (size.width * 0.62f).coerceAtLeast(1f)
+                val tealBrush = Brush.radialGradient(
+                    colors = listOf(AcademyTeal.copy(alpha = 0.06f), Color.Transparent),
+                    center = tealCenter,
+                    radius = tealRadius
+                )
+                onDrawBehind {
+                    drawCircle(brush = cobaltBrush, center = cobaltCenter, radius = cobaltRadius)
+                    drawCircle(brush = tealBrush, center = tealCenter, radius = tealRadius)
+                }
+            },
+        content = content
+    )
 }
 
 /**
@@ -145,7 +139,7 @@ fun MimoNotebookCard(
             .fillMaxWidth()
             .then(if (tiltDegrees != 0f) Modifier.rotate(tiltDegrees) else Modifier)
             .shadow(
-                elevation = 8.dp,
+                elevation = 2.dp,
                 shape = shape,
                 ambientColor = shadowColor,
                 spotColor = shadowColor

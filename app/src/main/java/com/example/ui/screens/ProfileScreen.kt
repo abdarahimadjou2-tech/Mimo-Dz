@@ -998,7 +998,7 @@ fun ProfileScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        MimoMascot(mood = MimoMascotMood.THINKING, size = 64.dp)
+                        MimoMascot(mood = MimoMascotMood.THINKING, size = 64.dp, animate = false)
                         Text(
                             text = if (selectedTab == 0) "لا توجد منشورات بعد" else "لا توجد منشورات محفوظة بعد",
                             fontFamily = ReadexProFontFamily,

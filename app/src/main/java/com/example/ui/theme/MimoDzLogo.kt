@@ -226,7 +226,8 @@ fun UserAvatar(
             .joinToString("")
             .ifBlank { "م" }
     }
-    val avatarBitmap = rememberAsyncBase64Bitmap(avatarBase64)
+    val avatarDecodePx = remember(size) { (size.value * 3f).toInt().coerceIn(96, 256) }
+    val avatarBitmap = rememberAsyncBase64Bitmap(avatarBase64, maxDecodeDim = avatarDecodePx)
     val gradient = if (isTeacher) {
         Brush.linearGradient(listOf(EmeraldGreen, Color(0xFF059669)))
     } else {

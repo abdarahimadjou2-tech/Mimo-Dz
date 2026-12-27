@@ -57,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -86,8 +87,12 @@ import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.InputBackground
+import com.example.ui.theme.MimoInkBorder
 import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.ObsidianNavy
+import com.example.ui.theme.ReadexProFontFamily
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.RoyalBlueDark
@@ -102,11 +107,12 @@ import com.example.util.recompressBase64Image
 import com.example.util.rememberAsyncBase64Bitmap
 import kotlinx.coroutines.launch
 
-private val IgIncomingBubble = Color(0xFFEFEFEF)
-private val IgOutgoingStart = Color(0xFF3797F0)
-private val IgOutgoingEnd = Color(0xFF5B5FEF)
+private val IgIncomingBubble = CardWhite
+private val IgOutgoingStart = RoyalBlue
+private val IgOutgoingEnd = IndigoAccent
 private val IgHeartRed = Color(0xFFFF3040)
 private val IgQuickEmojis = listOf("❤️", "😂", "😮", "👏", "🙏", "🔥")
+private val VoiceWaveformBars = listOf(0.35f, 0.72f, 0.48f, 0.92f, 0.62f, 0.80f, 0.38f, 0.96f, 0.56f, 0.86f, 0.44f, 0.76f, 0.52f, 0.88f, 0.40f, 0.68f)
 
 data class PendingChatReply(
     val messageId: String,
@@ -248,7 +254,7 @@ fun InstagramChatBubble(
 ) {
     val context = LocalContext.current
     var showActionDialog by remember { mutableStateOf(false) }
-    val decodedBitmap = rememberAsyncBase64Bitmap(imageBase64)
+    val decodedBitmap = rememberAsyncBase64Bitmap(imageBase64, maxDecodeDim = 560)
     val isPureHeart = remember(content, imageBase64, audioBase64, replyToPreview) {
         content.trim() == "❤️" && imageBase64.isBlank() && audioBase64.isBlank() && replyToPreview.isBlank()
     }
@@ -359,14 +365,14 @@ fun InstagramChatBubble(
                     IconButton(
                         onClick = onReportClick,
                         modifier = Modifier
-                            .size(24.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag(reportButtonTag)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Flag,
                             contentDescription = "إبلاغ",
                             tint = MutedSlate.copy(alpha = 0.45f),
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -408,7 +414,9 @@ fun InstagramChatBubble(
                                 if (isMine) {
                                     Modifier.background(Brush.linearGradient(listOf(IgOutgoingStart, IgOutgoingEnd)))
                                 } else {
-                                    Modifier.background(IgIncomingBubble)
+                                    Modifier
+                                        .background(IgIncomingBubble)
+                                        .border(1.dp, MimoInkBorder, bubbleShape)
                                 }
                             )
                             .combinedClickable(
@@ -535,15 +543,32 @@ fun InstagramChatBubble(
                                                     color = if (isMine) Color.White.copy(alpha = 0.85f) else MutedSlate
                                                 )
                                             }
-                                            LinearProgressIndicator(
-                                                progress = { if (isPlayingVoice) voiceProgress.coerceIn(0.05f, 1f) else 0f },
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(4.dp)
-                                                    .clip(RoundedCornerShape(4.dp)),
-                                                color = if (isMine) Color.White else EmeraldGreen,
-                                                trackColor = if (isMine) Color.White.copy(alpha = 0.30f) else DividerGray
-                                            )
+                                                    .height(18.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                val progressRatio = if (isPlayingVoice) voiceProgress.coerceIn(0.05f, 1f) else 0f
+                                                VoiceWaveformBars.forEachIndexed { idx, amp ->
+                                                    val barFraction = (idx + 1).toFloat() / VoiceWaveformBars.size
+                                                    val filled = progressRatio >= barFraction
+                                                    val barColor = when {
+                                                        isMine && filled -> Color.White
+                                                        isMine -> Color.White.copy(alpha = 0.35f)
+                                                        filled -> EmeraldGreen
+                                                        else -> MimoInkBorder
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height((16f * amp).dp.coerceAtLeast(4.dp))
+                                                            .clip(RoundedCornerShape(2.dp))
+                                                            .background(barColor)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -573,14 +598,14 @@ fun InstagramChatBubble(
                     IconButton(
                         onClick = onReportClick,
                         modifier = Modifier
-                            .size(26.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag(reportButtonTag)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Flag,
                             contentDescription = "إبلاغ",
                             tint = MutedSlate.copy(alpha = 0.65f),
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }

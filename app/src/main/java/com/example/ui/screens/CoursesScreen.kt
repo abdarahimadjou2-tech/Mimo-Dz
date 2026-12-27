@@ -621,7 +621,8 @@ fun CoursesScreen(
                             ) {
                                 MimoMascot(
                                     mood = if (segmentIndex == 1) MimoMascotMood.HAPPY else MimoMascotMood.THINKING,
-                                    size = 76.dp
+                                    size = 76.dp,
+                                    animate = false
                                 )
                                 Text(
                                     text = if (segmentIndex == 1) {

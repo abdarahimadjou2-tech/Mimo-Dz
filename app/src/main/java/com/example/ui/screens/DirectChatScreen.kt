@@ -68,6 +68,7 @@ import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
+import com.example.ui.theme.StudioBg
 import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.theme.formatChatTimeAr
@@ -154,7 +155,7 @@ fun DirectChatScreen(
     }
 
     Scaffold(
-        containerColor = Color.White,
+        containerColor = StudioBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column {

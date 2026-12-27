@@ -30,15 +30,20 @@ import java.io.FileOutputStream
 
 private val decodedBitmapCache = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: String, value: ImageBitmap): Int {
-        return (value.width * value.height * 4).coerceAtLeast(1)
+        // RGB_565 uses 2 bytes per pixel instead of 4 bytes (ARGB_8888)
+        return (value.width * value.height * 2).coerceAtLeast(1)
     }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 private val imageDecodeDispatcher = Dispatchers.IO.limitedParallelism(2)
 
-private fun base64CacheKey(base64: String): String {
-    return "${base64.length}_${base64.hashCode()}_${base64.takeLast(16)}"
+private fun base64CacheKey(base64: String, maxDecodeDim: Int): String {
+    val len = base64.length
+    val mid = base64[len / 2]
+    val q1 = base64[len / 4]
+    val q3 = base64[(len * 3) / 4]
+    return "${maxDecodeDim}_${len}_${q1}${mid}${q3}_${base64.take(16)}_${base64.takeLast(16)}"
 }
 
 private fun calculateInSampleSize(width: Int, height: Int, reqSize: Int): Int {
@@ -348,15 +353,19 @@ fun decodeBase64Bitmap(base64: String, maxDecodeDim: Int = 1080): Bitmap? {
 }
 
 @Composable
-fun rememberAsyncBase64Bitmap(base64: String): ImageBitmap? {
+fun rememberAsyncBase64Bitmap(
+    base64: String,
+    maxDecodeDim: Int = 720
+): ImageBitmap? {
     if (base64.isBlank()) return null
-    val cacheKey = remember(base64) { base64CacheKey(base64) }
+    val safeDim = maxDecodeDim.coerceIn(64, 1440)
+    val cacheKey = remember(base64, safeDim) { base64CacheKey(base64, safeDim) }
     val cached = remember(cacheKey) { decodedBitmapCache.get(cacheKey) }
     if (cached != null) return cached
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = cacheKey) {
         value = withContext(imageDecodeDispatcher) {
             decodedBitmapCache.get(cacheKey)
-                ?: decodeBase64Bitmap(base64)?.asImageBitmap()?.also { img ->
+                ?: decodeBase64Bitmap(base64, maxDecodeDim = safeDim)?.asImageBitmap()?.also { img ->
                     decodedBitmapCache.put(cacheKey, img)
                 }
         }

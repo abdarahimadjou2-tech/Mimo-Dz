@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
 import com.example.model.DirectConversation
 import com.example.model.PrivateRoom
 import com.example.model.UiState
@@ -73,10 +74,14 @@ import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DividerGray
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.InputBackground
+import com.example.ui.theme.MimoInkBorder
 import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.ObsidianNavy
+import com.example.ui.theme.ReadexProFontFamily
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalBlueContainer
 import com.example.ui.theme.SlateText
+import com.example.ui.theme.StudioBg
 import com.example.ui.theme.UserAvatar
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.formatTimestampAr
@@ -121,9 +126,12 @@ fun ChatInboxScreen(
 
     val normalizedShortLookup = searchQuery.trim().removePrefix("#").uppercase()
     val showQuickShortLookup = normalizedShortLookup.startsWith("DZ-") && normalizedShortLookup.length >= 5
+    val unreadThreadsCount = remember(loadedConversations, currentUser.uid) {
+        loadedConversations.count { currentUser.uid in it.unreadBy }
+    }
 
     Scaffold(
-        containerColor = Color.White,
+        containerColor = StudioBg,
         topBar = {
             Column {
                 TopAppBar(
@@ -188,8 +196,9 @@ fun ChatInboxScreen(
             // Instagram-style pill search input
             item(key = "inbox_search") {
                 Surface(
-                    color = InputBackground,
+                    color = CardWhite,
                     shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MimoInkBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -446,11 +455,31 @@ fun ChatInboxScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "الرسائل الخاصة",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = SlateText
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "الرسائل الخاصة",
+                            fontFamily = ReadexProFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = ObsidianNavy
+                        )
+                        if (unreadThreadsCount > 0) {
+                            Surface(
+                                color = RoyalBlue,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = unreadThreadsCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     TextButton(onClick = { showNewChatDialog = true }) {
                         Text("+ رسالة جديدة", color = RoyalBlue, fontWeight = FontWeight.Bold)
                     }
@@ -527,81 +556,94 @@ fun ChatInboxScreen(
                             val peerVerified = peerProfile?.verifiedTeacher ?: (conv.participantVerified[peerUid] == true)
                             val isUnread = currentUser.uid in conv.unreadBy
 
-                            Row(
+                            Surface(
+                                onClick = { onOpenDirectConversation(conv.id) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isUnread) RoyalBlueContainer.copy(alpha = 0.48f) else CardWhite,
+                                border = BorderStroke(
+                                    width = if (isUnread) 1.2.dp else 1.dp,
+                                    color = if (isUnread) RoyalBlue.copy(alpha = 0.35f) else MimoInkBorder
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenDirectConversation(conv.id) }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                                    .testTag("dm_thread_${conv.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                                    .testTag("dm_thread_${conv.id}")
                             ) {
-                                Box(modifier = Modifier.size(54.dp)) {
-                                    UserAvatar(
-                                        fullName = peerName,
-                                        isTeacher = peerVerified,
-                                        size = 54.dp,
-                                        avatarBase64 = peerProfile?.avatarBase64.orEmpty(),
-                                        online = peerProfile?.isCurrentlyOnline() == true
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = peerName,
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontWeight = if (isUnread) FontWeight.ExtraBold else FontWeight.SemiBold
-                                            ),
-                                            color = SlateText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    Box(modifier = Modifier.size(52.dp)) {
+                                        UserAvatar(
+                                            fullName = peerName,
+                                            isTeacher = peerVerified,
+                                            size = 52.dp,
+                                            avatarBase64 = peerProfile?.avatarBase64.orEmpty(),
+                                            online = peerProfile?.isCurrentlyOnline() == true
                                         )
-                                        if (peerVerified) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Verified,
-                                                contentDescription = null,
-                                                tint = VerifiedGold,
-                                                modifier = Modifier.size(14.dp)
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = peerName,
+                                                fontFamily = ReadexProFontFamily,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = if (isUnread) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                ),
+                                                color = SlateText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (peerVerified) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Verified,
+                                                    contentDescription = null,
+                                                    tint = VerifiedGold,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = conv.lastMessageText.ifBlank { "ابدأ المحادثة الآن..." },
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal
+                                                ),
+                                                color = if (isUnread) SlateText else MutedSlate,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Text(
+                                                text = "• ${formatTimestampAr(conv.lastMessageAt)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MutedSlate
                                             )
                                         }
                                     }
 
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = conv.lastMessageText.ifBlank { "ابدأ المحادثة الآن..." },
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal
-                                            ),
-                                            color = if (isUnread) SlateText else MutedSlate,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        Text(
-                                            text = "• ${formatTimestampAr(conv.lastMessageAt)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MutedSlate
+                                    if (isUnread) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(RoyalBlue)
                                         )
                                     }
-                                }
-
-                                if (isUnread) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF3797F0))
-                                    )
                                 }
                             }
                         }
